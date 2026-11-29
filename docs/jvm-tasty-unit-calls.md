@@ -40,6 +40,10 @@ returns inside arguments and numeric field/arithmetic/conversion extensions are
 excluded. Scala's Unit formal uses scala.runtime.BoxedUnit, distinct from a V
 result. No production JVM or frontend extension is required.
 
+Private mutable Long/Float/Double fields and explicit-this primitive writes
+are subsequently covered by the [numeric-field extension](jvm-tasty-numeric-fields.md).
+Numeric immutable fields and constructor parameters remain excluded.
+
 ## Reference and acceptance
 
 The small fixture and looped independent Java/Scala clients exercise five

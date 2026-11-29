@@ -37,6 +37,10 @@ are excluded. Existing independent JVM support is unchanged.
 Unit-returning calls are subsequently covered by the
 [Unit call extension](jvm-tasty-unit-calls.md); Unit parameters remain excluded.
 
+Private mutable Long/Float/Double fields and explicit-this primitive writes
+are subsequently covered by the [numeric-field extension](jvm-tasty-numeric-fields.md).
+Numeric immutable fields and constructor parameters remain excluded.
+
 ## Reference and acceptance
 
 The fixture runner uses the pinned semantic reader rather than its broken raw

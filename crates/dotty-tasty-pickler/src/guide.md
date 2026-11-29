@@ -101,8 +101,8 @@ DEFDEF as other local primitive returns. No scalar value is supplied for a
 proven returning path. Long singleton case binders retain LONGCONST types and
 registered direct references; reads authenticate ownership and case visibility.
 
-Long fields/constructor parameters, arithmetic and conversions remain outside
-this producer slice. Same-class calls with Long arguments/results follow the
+Long constructor parameters, arithmetic and conversions remain outside
+this producer slice. Private mutable Long fields follow the field contract below. Same-class calls with Long arguments/results follow the
 primitive call contract below. Interoperability requires consuming original Rust
 artifacts with Scala 3.9 and executing both original JVM output and from-tasty output; the
 Scala numeric raw printer is not used as the value oracle.
@@ -129,8 +129,9 @@ Unsuffixed decimal/exponent source nodes retain their original Number binding;
 validation bounds the spelling before conversion and checks the same finite f64
 bits produced by the typer. Suffixed literals retain their exact Constant bits.
 
-Fields, constructor parameters, arithmetic, comparison, widening and boxing
-remain unsupported in this paired producer slice. Same-type Long/Float/Double expression ascriptions
+Constructor parameters, arithmetic, comparison, widening and boxing
+remain unsupported in this paired producer slice. Private mutable Float/Double
+fields follow the field contract below. Same-type Long/Float/Double expression ascriptions
 preserve the original TYPED nodes without runtime conversion. Independent JVM
 support does not expand this contract. Runtime NaN checks establish classification;
 raw codec bit preservation does not promise payload fidelity through arbitrary
@@ -241,3 +242,27 @@ This does not add new reference call signatures, numeric arithmetic or conversio
 Long/Double calls retain distinct two-slot kinds; Float retains its one-slot kind.
 Pinned Scala 3.9 checks actual Rust originals and separately rebuilt from-TASTy classes with
 independent looped Java/Scala consumers.
+
+## Private mutable numeric fields
+
+Class-state plans support ordinary private mutable Long/Float/Double fields
+with explicit types and directly matching numeric literal initializers. Preserve
+exact constant values and floating bits, including signed zero and subnormals;
+unsuffixed decimal/exponent Double literals retain their bounded source spelling.
+Numeric immutable fields and new constructor parameter types are not added.
+Existing Int/Boolean fields retain their initializer contracts.
+
+Numeric reads and writes use exact planned field symbols through implicit current
+`this` or explicit unqualified `this`. Assignment results are Unit. A same-named
+method formal remains distinct from the field in `this.value = value`; visible
+locals and parameters cannot be retargeted to fields by spelling. Read-only
+validation authenticates every source/typed edge, metadata, owner, receiver,
+literal and member order before existing VALDEF/SELECT/ASSIGN projection.
+
+Fields compose with supported locals, ascriptions, If/Match values, loops,
+ordinary returns, primitive discard, numeric arguments and Unit setter calls.
+The producer retains limits, determinism and rejection without partial output.
+Computed, self/forward/other-field initializers, new visibility/modifier forms,
+cross-instance fields and numeric conversion/arithmetic remain unsupported.
+Pinned Scala 3.9 consumes actual Rust originals and independently rebuilds their
+TASTy, with Java/Scala execution and unchanged original bytes.

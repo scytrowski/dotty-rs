@@ -22,7 +22,9 @@
 //!
 //! [`ClassStatePicklePlan`] validates source-ordered private primitive fields,
 //! their typed initializers, bounded primary-constructor inputs and ordinary
-//! methods. It also exposes read-only proofs for a private immutable reference
+//! methods. Private mutable Long/Float/Double fields require explicit types and
+//! directly matching literal initializers. Primitive reads/writes retain canonical
+//! implicit or explicit current-this receivers and field/local/formal identities. It also exposes read-only proofs for a private immutable reference
 //! field whose canonical target is a public class in the same source batch;
 //! that proof retains the pending initializer roots but does not authorize
 //! their serialization. [`ValidatedClassStatePlan::pickle`] emits only the

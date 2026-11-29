@@ -175,11 +175,13 @@ An assignment in a class method may target a planned private mutable primitive
 field when its typed `TermRef` identifies that exact class-owned `Field`, the
 field retains the `MUTABLE` flag, its completed type matches the field plan,
 and its receiver is the current class. The source and typed assignment targets
-must retain the same identifier and source binding. Only `Int` and `Boolean`
-field values are supported; RHS validation uses the corresponding existing
-primitive expression validator, and the assignment itself must have Unit type.
-Writes through explicit receivers, to immutable or foreign fields, or through
-stale/mismatched semantic records are rejected.
+must retain the same name, source binding and exact receiver. Int/Boolean and
+private mutable Long/Float/Double fields use their corresponding primitive RHS
+validators; the assignment itself has Unit type. Implicit current `this` and
+explicit unqualified `this` are supported. Writes to immutable or foreign fields,
+through other receivers, or through stale/mismatched records are rejected.
+The [numeric-field extension](jvm-tasty-numeric-fields.md) records the new literal,
+read/write and independent producer acceptance contract.
 
 Scala 3.9 encodes these assignments as
 `ASSIGN(SELECT(QUALTHIS(IDENTtpt(Class)), fieldName), rhs)`, rather than as a
@@ -195,5 +197,5 @@ state, assignment, and increment behavior. This validates TASTy semantics and
 Scala-reader/runtime behavior; it does not claim a JVM backing-field ABI.
 
 The increment does not add writes to constructor parameters, locals represented
-as fields, public/protected fields, explicit receivers, or unsupported
-primitive/reference types. It does not modify `ValidatedPicklePlan` output.
+as fields, public/protected fields, receivers other than current `this`, or
+unsupported primitive/reference types. It does not modify `ValidatedPicklePlan` output.

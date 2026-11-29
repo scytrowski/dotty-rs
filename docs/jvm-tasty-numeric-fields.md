@@ -50,3 +50,27 @@ originals and Scala's from-TASTy classes under Java 21 verification, and require
 unchanged original hashes. Retain only four field declarations and five complete
 semantic method excerpts, not full raw dumps or generated binaries. Reuse the
 existing strict `jvm_tasty_expressions` target and all 38 strict targets/four shards.
+
+## Implemented verification
+
+The 34-method fixture and looped independent Java/Scala clients pass 310 checks
+on each producer. Actual Rust originals and independently rebuilt from-TASTy
+classes pass all four consumer executions, including exact primitive values,
+constructor state, independent instances, name shadowing, conditional/loop writes,
+ordered RHS effects and partial state before an exception. Original hashes remain
+unchanged. The reference retains four field declarations and five method excerpts.
+
+Ten regressions reuse the existing strict expression target. They assert exact
+field flags and J/F/D descriptors, getfield/putfield targets and complete accessor
+instructions, source-ordered constructor stores and raw literal bits, exact
+category-two temporary/stack-map entries, compositions, deterministic single/batch
+output, missing source edges, read-only limits and unsupported boundaries.
+Five focused class-state regressions additionally cover 15 literal forms and
+values, six initializer/metadata corruptions per type, val/constructor/unsafe
+initializer boundaries, exact SELECT/ASSIGN receiver and formal references, and
+locals/formals retargeted to fields. No production frontend or JVM changes were
+needed; generic class-state type/literal projection also remained sufficient.
+
+The complete strict expression target has 75 tests. A local serial run with
+pinned Scala 3.9/JDK 21 passed in 54.96 seconds. The measured estimate changes
+without adding targets, rebalancing shards or regenerating historical baselines.

@@ -34,6 +34,10 @@ Same-class calls with Long/Float/Double arguments and results are now covered by
 [the numeric-call extension](jvm-tasty-numeric-calls.md), including supported
 ascriptions and primitive discard. Other exclusions of this increment remain.
 
+Private mutable Long/Float/Double fields and explicit-this primitive writes
+are subsequently covered by the [numeric-field extension](jvm-tasty-numeric-fields.md).
+Numeric immutable fields and constructor parameters remain excluded.
+
 ## Evidence and acceptance
 
 The fixture oracle is Scala-produced reference evidence. Candidate acceptance must

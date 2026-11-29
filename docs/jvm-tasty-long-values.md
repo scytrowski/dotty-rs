@@ -70,3 +70,7 @@ The source fixture also observes selector/guard evaluation exactly once and
 checks signed extrema and values beyond the Int range. Scala-generated oracle
 bytes are kept separate from Rust-produced artifacts. No Scala printer patch
 or compatibility-version change is used.
+
+Private mutable Long/Float/Double fields and explicit-this primitive writes
+are subsequently covered by the [numeric-field extension](jvm-tasty-numeric-fields.md).
+Numeric immutable fields and constructor parameters remain excluded.
