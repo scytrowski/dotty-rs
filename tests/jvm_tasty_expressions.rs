@@ -398,3 +398,6 @@ mod numeric_calls;
 
 #[path = "support/unit_calls.rs"]
 mod unit_calls;
+
+#[path = "support/numeric_fields.rs"]
+mod numeric_fields;

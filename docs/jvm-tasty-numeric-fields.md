@@ -1,0 +1,52 @@
+# Private mutable numeric fields in JVM and TASTy
+
+Reference: Scala 3.9.0 revision `777528f19a58e794c9954a42f433373472ec57f8`,
+TASTy 28.9.0 and JVM class-file major 65. Base main: `b7274b1caf`.
+
+## Scope and increments
+
+Extend initialized private mutable class-body fields with canonical Long, Float
+and Double types. Require an explicit primitive type and a directly matching
+numeric literal initializer. Preserve existing Int/Boolean field contracts.
+Reads and assignments use implicit current `this` or explicit unqualified `this`;
+explicit-this writes also complete the existing Int/Boolean assignment path.
+
+1. Freeze this contract, a compact Scala reference and first paired rejections.
+2. Validate numeric field kinds and literal initializer identity, type and value.
+3. Complete numeric field reads/writes and explicit-this SELECT/ASSIGN projection.
+4. Verify real source-to-paired output, exact descriptors, frames, identities,
+   effects, limits and deterministic single/batch output.
+5. Require actual Rust originals and independently rebuilt from-TASTy Java/Scala
+   consumers; update docs and run repository/JDK/existing strict TASTy gates.
+
+Numeric fields compose with existing locals, assignments, ascriptions, If/Match
+values, loops, ordinary returns, primitive discard, numeric call arguments and
+Unit-returning setter calls. Same-spelled fields, parameters and locals retain
+separate canonical identities. Preserve exact Long values and floating bits,
+including signed zero; arguments and RHS effects evaluate once in source order.
+An exception preserves preceding writes and prevents the failing and later writes.
+
+TASTy retains class-owned VALDEF with PRIVATE/LOCAL/MUTABLE, existing numeric type
+syntax and literal forms, and name-bearing SELECT reads/writes under ASSIGN.
+Implicit and explicit receivers retain QUALTHIS and THIS respectively. JVM
+lowering already supplies exact J/F/D fields, getfield/putfield and category-two
+Long/Double stack/local widths; no frontend or JVM production extension is needed.
+
+New numeric val fields, constructor parameter types/accessors, computed or
+field-dependent initializers, public/protected/private[this]/lazy/volatile fields,
+cross-instance/inherited/super/static fields, reference fields, numeric arithmetic,
+comparison, conversion, widening and boxing remain outside this increment.
+Keep canonical source/typed identity, exact member order, read-only validation,
+work/depth limits and typed rejection without a partial complete artifact pair.
+
+## Reference and acceptance
+
+The looped independent Java/Scala clients run 310 checks per execution, covering
+constructor literals and independent instances, raw primitive values, field/formal/
+local shadowing, If/Match assignments, loops, calls, returns/discard, RHS effects
+and partial state before an exception. The reference is Scala-produced evidence.
+Producer acceptance separately consumes actual Rust artifacts, runs clients on
+originals and Scala's from-TASTy classes under Java 21 verification, and requires
+unchanged original hashes. Retain only four field declarations and five complete
+semantic method excerpts, not full raw dumps or generated binaries. Reuse the
+existing strict `jvm_tasty_expressions` target and all 38 strict targets/four shards.
