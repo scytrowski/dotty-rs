@@ -49,6 +49,21 @@ impl Validator<'_, '_> {
             );
         }
         if matches!(
+            (&source.kind, &typed.kind),
+            (TreeKind::Apply(_), TreeKind::Apply(_))
+        ) {
+            // The shared call validator charges and records this root, then
+            // authenticates the exact callee/result and ordered argument edges.
+            return self.validate_nested_application(
+                source_id,
+                typed_id,
+                method,
+                result_type,
+                depth,
+                visited,
+            );
+        }
+        if matches!(
             typed.kind,
             TreeKind::Block(_) | TreeKind::If(_) | TreeKind::Match(_)
         ) {

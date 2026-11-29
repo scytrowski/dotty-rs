@@ -32,21 +32,130 @@ const NUMERIC_BLOCKS: &str = "package example\nclass NumericBlocks:\n  def run: 
 const RUN_SCALA_ORACLE: &str = "DOTTY_TASTY_PICKLER_RUN_SCALA_ORACLE";
 
 #[test]
-fn same_class_numeric_calls_reproduce_the_missing_producer_shape() {
+fn same_class_numeric_calls_validate_exact_borrowed_roots() {
     for ty in ["Long", "Float", "Double"] {
         let source = format!(
-            "package example\nclass Calls {{\n def identity(x: {ty}): {ty} = x\n def run(x: {ty}): {ty} = this.identity(x)\n}}"
+            "package example\nclass Calls {{\n def identity(x: {ty}): {ty} = x\n def run(x: {ty}): {ty} = this.identity(identity(x))\n}}"
         );
-        let error = source_outputs_named(&source, "Calls.scala", |_| {}).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                PickleError::Unsupported {
-                    feature: UnsupportedFeature::BodyExpression,
-                    ..
+        let mut validated = false;
+        // Projection is covered independently; this test isolates validation.
+        let _ = source_outputs_named(&source, "Calls.scala", |plan| {
+            let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
+            let checked = plan.validate().unwrap();
+            assert!(std::ptr::eq(checked.plan().store, plan.store));
+            assert_eq!(checked.plan().methods[1].body, plan.methods[1].body);
+            assert_eq!(
+                before,
+                format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
+            );
+            validated = true;
+        });
+        assert!(validated, "{ty}");
+    }
+}
+
+#[test]
+fn same_class_numeric_calls_reject_substituted_edges_read_only() {
+    let source = "package example\nclass Calls {\n def base(x: Long,y: Double): Double = y\n def other(x: Long,y: Double): Double = y\n def run(x: Long,y: Double): Double = this.base(x,y)\n def second(x: Long,y: Double): Double = this.other(x,y)\n}";
+    for mode in 0..10 {
+        let mut validated = false;
+        let error = source_outputs_named_with_tree_edits(
+            source,
+            "Calls.scala",
+            ValidationLimits::default(),
+            |_, typed, _, store| {
+                let calls = typed
+                    .iter()
+                    .filter_map(|(id, node)| {
+                        let TreeKind::Apply(call) = &node.kind else {
+                            return None;
+                        };
+                        let TreeKind::Select(select) = &typed.get(call.function).kind else {
+                            return None;
+                        };
+                        matches!(store.names.resolve(select.name.text()), "base" | "other")
+                            .then_some((id, call.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                let (root, call) = &calls[0];
+                let other_type = typed.get(calls[1].1.function).ty;
+                let long_arg_type = typed.get(call.args[0]).ty;
+                match mode {
+                    1 => typed.get_mut(call.args[1]).ty = long_arg_type,
+                    2 => typed.get_mut(*root).ty = long_arg_type,
+                    3 => typed.get_mut(call.function).ty = other_type,
+                    4 => {
+                        let TreeKind::Select(select) = typed.get(call.function).kind else {
+                            panic!()
+                        };
+                        typed.get_mut(select.qualifier).ty = long_arg_type;
+                    }
+                    _ => {
+                        let mut foreign = AstArena::new();
+                        let mut invalid = foreign.alloc(typed.get(call.args[0]).clone());
+                        for _ in typed.iter() {
+                            invalid = foreign.alloc(typed.get(call.args[0]).clone());
+                        }
+                        let TreeKind::Apply(edit) = &mut typed.get_mut(*root).kind else {
+                            panic!()
+                        };
+                        match mode {
+                            0 => edit.args.swap(0, 1),
+                            5 => edit.args[1] = *root,
+                            6 => edit.args[1] = invalid,
+                            7 => edit.kind = ApplyKind::Using,
+                            8 => {
+                                edit.args.pop();
+                            }
+                            9 => edit.args[1] = edit.args[0],
+                            _ => unreachable!(),
+                        }
+                    }
                 }
-            ),
-            "{ty}: {error:?}"
+            },
+            |plan| {
+                let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
+                assert!(plan.validate().is_err());
+                assert_eq!(
+                    before,
+                    format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
+                );
+                validated = true;
+            },
+        )
+        .unwrap_err();
+        assert!(validated);
+        assert!(
+            match mode {
+                0 => matches!(error, PickleError::BodyBinding { .. }),
+                1 => matches!(
+                    error,
+                    PickleError::Reference {
+                        reason: ReferenceError::NotRegistered,
+                        ..
+                    }
+                ),
+                2 => matches!(error, PickleError::BodyType { .. }),
+                3 => matches!(error, PickleError::NameMismatch { .. }),
+                4 => matches!(
+                    error,
+                    PickleError::Reference {
+                        reason: ReferenceError::Owner,
+                        ..
+                    }
+                ),
+                5 | 9 => matches!(error, PickleError::RepeatedExpression { .. }),
+                6 => matches!(error, PickleError::InvalidTypedTree { .. }),
+                7 | 8 => matches!(
+                    error,
+                    PickleError::Unsupported {
+                        feature: UnsupportedFeature::BodyExpression,
+                        ..
+                    }
+                ),
+                _ => false,
+            },
+            "mode {mode}: {error:?}"
         );
     }
 }
