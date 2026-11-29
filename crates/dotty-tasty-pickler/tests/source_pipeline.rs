@@ -38,8 +38,7 @@ fn same_class_numeric_calls_validate_exact_borrowed_roots() {
             "package example\nclass Calls {{\n def identity(x: {ty}): {ty} = x\n def run(x: {ty}): {ty} = this.identity(identity(x))\n}}"
         );
         let mut validated = false;
-        // Projection is covered independently; this test isolates validation.
-        let _ = source_outputs_named(&source, "Calls.scala", |plan| {
+        source_outputs_named(&source, "Calls.scala", |plan| {
             let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
             let checked = plan.validate().unwrap();
             assert!(std::ptr::eq(checked.plan().store, plan.store));
@@ -49,7 +48,8 @@ fn same_class_numeric_calls_validate_exact_borrowed_roots() {
                 format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
             );
             validated = true;
-        });
+        })
+        .unwrap();
         assert!(validated, "{ty}");
     }
 }
@@ -158,6 +158,89 @@ fn same_class_numeric_calls_reject_substituted_edges_read_only() {
             "mode {mode}: {error:?}"
         );
     }
+}
+
+#[test]
+fn same_class_numeric_call_signatures_keep_exact_types_order_and_receivers() {
+    use dotty_tasty::tasty::*;
+    let mut methods = String::new();
+    for (ty, value) in [("Long", "0L"), ("Float", "0.0f"), ("Double", "0.0d")] {
+        methods.push_str(&format!(
+            "def id{ty}(x: {ty}): {ty} = x\ndef run{ty}(x: {ty}): {ty} = this.id{ty}(x)\ndef empty{ty}(): {ty} = {value}\ndef noarg{ty}(): {ty} = empty{ty}()\n"
+        ));
+    }
+    methods.push_str("def mix(i: Int,j: Long,b: Boolean,f: Float,d: Double,last: Long): Double = d\ndef runMix(i: Int,j: Long,b: Boolean,f: Float,d: Double,last: Long): Double = mix(i,j,b,f,d,last)\n");
+    let source = format!("package example\nclass Calls {{\n{methods}}}");
+    let (_, output) = source_outputs_named(&source, "Calls.scala", |_| {}).unwrap();
+    let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+    let index = file.ast_address_index().unwrap();
+    let mut actual = Vec::new();
+    for node in index.iter().filter(|node| node.tag == SELECTIN_TAG) {
+        let selected = node.decode_select_in().unwrap();
+        let Some(RenderedSignedName::Signed {
+            original,
+            signature,
+        }) = file.render_signed_name(selected.name).unwrap()
+        else {
+            continue;
+        };
+        if original == "<init>" {
+            continue;
+        }
+        let (parameters, result, explicit) = if original == "mix" {
+            (
+                vec![
+                    "scala.Int".into(),
+                    "scala.Long".into(),
+                    "scala.Boolean".into(),
+                    "scala.Float".into(),
+                    "scala.Double".into(),
+                    "scala.Long".into(),
+                ],
+                "scala.Double".to_owned(),
+                false,
+            )
+        } else {
+            let (ty, explicit) = if let Some(ty) = original.strip_prefix("id") {
+                (ty, true)
+            } else {
+                (original.strip_prefix("empty").unwrap(), false)
+            };
+            let name = format!("scala.{ty}");
+            (
+                if explicit { vec![name.clone()] } else { vec![] },
+                name,
+                explicit,
+            )
+        };
+        assert_eq!(
+            signature.parameters,
+            parameters
+                .into_iter()
+                .map(RenderedParamSig::TermParameter)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(signature.result, result);
+        assert!(matches!(selected.underlying_type,
+            RawTree::NatAst { tag: TYPEREFSYMBOL_TAG, value, .. }
+            if value == output.declarations()[0].address));
+        assert!(matches!(selected.qualifier,
+            RawTree::Ast { tag, .. } if tag == if explicit {THIS_TAG} else {QUALTHIS_TAG}));
+        actual.push(original);
+    }
+    actual.sort();
+    assert_eq!(
+        actual,
+        [
+            "emptyDouble",
+            "emptyFloat",
+            "emptyLong",
+            "idDouble",
+            "idFloat",
+            "idLong",
+            "mix"
+        ]
+    );
 }
 
 #[test]
@@ -1729,7 +1812,12 @@ fn source_outputs_named_with_tree_edits_and_pickle_limits(
         assert!(matches!(
             typer.typed_ast().get(body).kind,
             TreeKind::Literal(Literal {
-                value: Constant::Int(_) | Constant::Boolean(_) | Constant::Unit
+                value: Constant::Int(_)
+                    | Constant::Boolean(_)
+                    | Constant::Unit
+                    | Constant::Long(_)
+                    | Constant::FloatBits(_)
+                    | Constant::DoubleBits(_)
             }) | TreeKind::Ident(_)
                 | TreeKind::Select(_)
                 | TreeKind::Apply(_)
