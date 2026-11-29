@@ -1,7 +1,7 @@
 # JVM backend boundary
 
-Ordinary same-class calls with Int/Boolean parameters and results in both outputs
-follow [the same-class call contract](jvm-tasty-boolean-calls.md), including exact
+Ordinary same-class calls with Int/Boolean/Long/Float/Double parameters and results
+in both outputs follow [the primitive call contract](jvm-tasty-numeric-calls.md), including exact
 method identity, mixed parameter order, effects and short-circuit compositions.
 
 Float/Double selectors, signed-zero equality, NaN fallback and canonical floating

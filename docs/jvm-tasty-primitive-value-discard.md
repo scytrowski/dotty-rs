@@ -33,6 +33,10 @@ fields/constructors/ABI shapes, non-local returns and returns inside unsupported
 value/guard/initializer operands. Purity/discard warnings, general reachability
 and identical optimization to Scala are outside this contract.
 
+Same-class calls with Long/Float/Double arguments and results are now covered by
+[the numeric-call extension](jvm-tasty-numeric-calls.md), including supported
+ascriptions and primitive discard. Other exclusions of this increment remain.
+
 ## Identity and output contract
 
 Borrow canonical stores, typed roots and exact source bindings. Expected-Unit

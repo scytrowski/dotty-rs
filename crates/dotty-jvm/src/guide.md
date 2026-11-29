@@ -146,12 +146,13 @@ Unit discard and local returns as well as truth tables. This adds no new call
 signatures or implicit conversions; standalone JVM and paired source subsets
 continue to have separate contracts.
 
-## Paired same-class Int/Boolean calls
+## Paired same-class primitive calls
 
 The paired subset now includes ordinary public calls within the current class,
-with one plain Int/Boolean parameter list and an Int/Boolean result. Existing
-instance-call lowering retains canonical targets, exact mixed descriptors, `Z`
-Boolean identity and Integer verifier categories. Implicit current `this` and
+with one plain Int/Boolean/Long/Float/Double parameter list and a result from the
+same set. Existing instance-call lowering retains canonical targets, exact mixed
+descriptors and distinct verifier kinds. Long/Double use two physical slots and
+one verification entry; Float uses one slot and stays distinct from Int/Boolean. Implicit current `this` and
 explicit unqualified `this` compose with locals, conditions, matches, guards,
 loops and ordinary local returns. Argument order, callee mutations, eager and
 short-circuit effects, exceptions and Unit discard are checked on original JVM

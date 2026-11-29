@@ -431,6 +431,12 @@ impl<'a> EncodingContext<'a> {
             Builtin::Int
         } else if ty == self.definitions.boolean {
             Builtin::Boolean
+        } else if ty == self.definitions.long {
+            Builtin::Long
+        } else if ty == self.definitions.float {
+            Builtin::Float
+        } else if ty == self.definitions.double {
+            Builtin::Double
         } else {
             return Err(PickleError::UnsupportedTypeReference { ty });
         };

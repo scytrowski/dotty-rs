@@ -31,6 +31,10 @@ numeric expression statements are excluded. Qualified, aliased, generic, referen
 and singleton ascription syntax are not added. Existing Int/Boolean/Unit support
 is preserved.
 
+Same-class calls with Long/Float/Double arguments and results are now covered by
+[the numeric-call extension](jvm-tasty-numeric-calls.md), including supported
+ascriptions and primitive discard. Other exclusions of this increment remain.
+
 ## Producer and validation contract
 
 JVM emits the operand's exact primitive value without a conversion instruction.

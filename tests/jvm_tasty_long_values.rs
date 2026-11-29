@@ -558,8 +558,6 @@ fn forged_long_values_bindings_and_flow_are_rejected_without_store_mutation() {
 fn unsupported_long_and_other_category_two_shapes_publish_no_pair() {
     for methods in [
         "private val x: Long = 1L; def f(): Long = x",
-        "def other(): Long = 1L; def f(): Long = other()",
-        "def other(x: Long): Int = 1; def f(x: Long): Int = other(x)",
         "def f(x: Long): Long = x + 1L",
         "def f(): Long = 1",
         "def f(x: Long): Long = { val saved: Long = x; saved = x; saved }",

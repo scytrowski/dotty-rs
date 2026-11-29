@@ -32,6 +32,235 @@ const NUMERIC_BLOCKS: &str = "package example\nclass NumericBlocks:\n  def run: 
 const RUN_SCALA_ORACLE: &str = "DOTTY_TASTY_PICKLER_RUN_SCALA_ORACLE";
 
 #[test]
+fn same_class_numeric_calls_validate_exact_borrowed_roots() {
+    for ty in ["Long", "Float", "Double"] {
+        let source = format!(
+            "package example\nclass Calls {{\n def identity(x: {ty}): {ty} = x\n def run(x: {ty}): {ty} = this.identity(identity(x))\n}}"
+        );
+        let mut validated = false;
+        source_outputs_named(&source, "Calls.scala", |plan| {
+            let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
+            let checked = plan.validate().unwrap();
+            assert!(std::ptr::eq(checked.plan().store, plan.store));
+            assert_eq!(checked.plan().methods[1].body, plan.methods[1].body);
+            assert_eq!(
+                before,
+                format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
+            );
+            validated = true;
+        })
+        .unwrap();
+        assert!(validated, "{ty}");
+        let error = source_outputs_named_with_limits(
+            &source,
+            "Calls.scala",
+            ValidationLimits {
+                max_expression_depth: 0,
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            PickleError::LimitExceeded {
+                kind: LimitKind::ExpressionDepth,
+                limit: 0
+            }
+        );
+    }
+}
+
+#[test]
+fn same_class_numeric_calls_reject_substituted_edges_read_only() {
+    let source = "package example\nclass Calls {\n def base(x: Long,y: Double): Double = y\n def other(x: Long,y: Double): Double = y\n def run(x: Long,y: Double): Double = this.base(x,y)\n def second(x: Long,y: Double): Double = this.other(x,y)\n}";
+    for mode in 0..10 {
+        let mut validated = false;
+        let error = source_outputs_named_with_tree_edits(
+            source,
+            "Calls.scala",
+            ValidationLimits::default(),
+            |_, typed, _, store| {
+                let calls = typed
+                    .iter()
+                    .filter_map(|(id, node)| {
+                        let TreeKind::Apply(call) = &node.kind else {
+                            return None;
+                        };
+                        let TreeKind::Select(select) = &typed.get(call.function).kind else {
+                            return None;
+                        };
+                        matches!(store.names.resolve(select.name.text()), "base" | "other")
+                            .then_some((id, call.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                let (root, call) = &calls[0];
+                let other_type = typed.get(calls[1].1.function).ty;
+                let long_arg_type = typed.get(call.args[0]).ty;
+                match mode {
+                    1 => typed.get_mut(call.args[1]).ty = long_arg_type,
+                    2 => typed.get_mut(*root).ty = long_arg_type,
+                    3 => typed.get_mut(call.function).ty = other_type,
+                    4 => {
+                        let TreeKind::Select(select) = typed.get(call.function).kind else {
+                            panic!()
+                        };
+                        typed.get_mut(select.qualifier).ty = long_arg_type;
+                    }
+                    _ => {
+                        let mut foreign = AstArena::new();
+                        let mut invalid = foreign.alloc(typed.get(call.args[0]).clone());
+                        for _ in typed.iter() {
+                            invalid = foreign.alloc(typed.get(call.args[0]).clone());
+                        }
+                        let TreeKind::Apply(edit) = &mut typed.get_mut(*root).kind else {
+                            panic!()
+                        };
+                        match mode {
+                            0 => edit.args.swap(0, 1),
+                            5 => edit.args[1] = *root,
+                            6 => edit.args[1] = invalid,
+                            7 => edit.kind = ApplyKind::Using,
+                            8 => {
+                                edit.args.pop();
+                            }
+                            9 => edit.args[1] = edit.args[0],
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+            },
+            |plan| {
+                let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
+                assert!(plan.validate().is_err());
+                assert_eq!(
+                    before,
+                    format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
+                );
+                validated = true;
+            },
+        )
+        .unwrap_err();
+        assert!(validated);
+        assert!(
+            match mode {
+                0 => matches!(error, PickleError::BodyBinding { .. }),
+                1 => matches!(
+                    error,
+                    PickleError::Reference {
+                        reason: ReferenceError::NotRegistered,
+                        ..
+                    }
+                ),
+                2 => matches!(error, PickleError::BodyType { .. }),
+                3 => matches!(error, PickleError::NameMismatch { .. }),
+                4 => matches!(
+                    error,
+                    PickleError::Reference {
+                        reason: ReferenceError::Owner,
+                        ..
+                    }
+                ),
+                5 | 9 => matches!(error, PickleError::RepeatedExpression { .. }),
+                6 => matches!(error, PickleError::InvalidTypedTree { .. }),
+                7 | 8 => matches!(
+                    error,
+                    PickleError::Unsupported {
+                        feature: UnsupportedFeature::BodyExpression,
+                        ..
+                    }
+                ),
+                _ => false,
+            },
+            "mode {mode}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn same_class_numeric_call_signatures_keep_exact_types_order_and_receivers() {
+    use dotty_tasty::tasty::*;
+    let mut methods = String::new();
+    for (ty, value) in [("Long", "0L"), ("Float", "0.0f"), ("Double", "0.0d")] {
+        methods.push_str(&format!(
+            "def id{ty}(x: {ty}): {ty} = x\ndef run{ty}(x: {ty}): {ty} = this.id{ty}(x)\ndef empty{ty}(): {ty} = {value}\ndef noarg{ty}(): {ty} = empty{ty}()\n"
+        ));
+    }
+    methods.push_str("def mix(i: Int,j: Long,b: Boolean,f: Float,d: Double,last: Long): Double = d\ndef runMix(i: Int,j: Long,b: Boolean,f: Float,d: Double,last: Long): Double = mix(i,j,b,f,d,last)\n");
+    let source = format!("package example\nclass Calls {{\n{methods}}}");
+    let (_, output) = source_outputs_named(&source, "Calls.scala", |_| {}).unwrap();
+    let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+    let index = file.ast_address_index().unwrap();
+    let mut actual = Vec::new();
+    for node in index.iter().filter(|node| node.tag == SELECTIN_TAG) {
+        let selected = node.decode_select_in().unwrap();
+        let Some(RenderedSignedName::Signed {
+            original,
+            signature,
+        }) = file.render_signed_name(selected.name).unwrap()
+        else {
+            continue;
+        };
+        if original == "<init>" {
+            continue;
+        }
+        let (parameters, result, explicit) = if original == "mix" {
+            (
+                vec![
+                    "scala.Int".into(),
+                    "scala.Long".into(),
+                    "scala.Boolean".into(),
+                    "scala.Float".into(),
+                    "scala.Double".into(),
+                    "scala.Long".into(),
+                ],
+                "scala.Double".to_owned(),
+                false,
+            )
+        } else {
+            let (ty, explicit) = if let Some(ty) = original.strip_prefix("id") {
+                (ty, true)
+            } else {
+                (original.strip_prefix("empty").unwrap(), false)
+            };
+            let name = format!("scala.{ty}");
+            (
+                if explicit { vec![name.clone()] } else { vec![] },
+                name,
+                explicit,
+            )
+        };
+        assert_eq!(
+            signature.parameters,
+            parameters
+                .into_iter()
+                .map(RenderedParamSig::TermParameter)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(signature.result, result);
+        assert!(matches!(selected.underlying_type,
+            RawTree::NatAst { tag: TYPEREFSYMBOL_TAG, value, .. }
+            if value == output.declarations()[0].address));
+        assert!(matches!(selected.qualifier,
+            RawTree::Ast { tag, .. } if tag == if explicit {THIS_TAG} else {QUALTHIS_TAG}));
+        actual.push(original);
+    }
+    actual.sort();
+    assert_eq!(
+        actual,
+        [
+            "emptyDouble",
+            "emptyFloat",
+            "emptyLong",
+            "idDouble",
+            "idFloat",
+            "idLong",
+            "mix"
+        ]
+    );
+}
+
+#[test]
 fn same_class_boolean_calls_validate_exact_borrowed_roots() {
     let source = "package example; class Calls { def identity(b: Boolean): Boolean = b; def ready(): Boolean = true; def run(b: Boolean): Boolean = this.identity(b) && ready() }";
     let mut validated = false;
@@ -1600,7 +1829,12 @@ fn source_outputs_named_with_tree_edits_and_pickle_limits(
         assert!(matches!(
             typer.typed_ast().get(body).kind,
             TreeKind::Literal(Literal {
-                value: Constant::Int(_) | Constant::Boolean(_) | Constant::Unit
+                value: Constant::Int(_)
+                    | Constant::Boolean(_)
+                    | Constant::Unit
+                    | Constant::Long(_)
+                    | Constant::FloatBits(_)
+                    | Constant::DoubleBits(_)
             }) | TreeKind::Ident(_)
                 | TreeKind::Select(_)
                 | TreeKind::Apply(_)

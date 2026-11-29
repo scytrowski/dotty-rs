@@ -1009,7 +1009,15 @@ fn lower_expression_inner(
                 reason: crate::ReferenceError::Owner,
             });
         }
-        if tree.ty != context.definitions().int && tree.ty != context.definitions().boolean {
+        if ![
+            context.definitions().int,
+            context.definitions().boolean,
+            context.definitions().long,
+            context.definitions().float,
+            context.definitions().double,
+        ]
+        .contains(&tree.ty)
+        {
             if application.args.len() != 1 {
                 return Err(PickleError::Unsupported {
                     feature: UnsupportedFeature::BodyExpression,

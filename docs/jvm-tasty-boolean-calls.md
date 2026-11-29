@@ -33,6 +33,10 @@ outside this increment. New calls using Unit/Long/Float/Double/reference signatu
 boxing and conversions are also excluded. Existing operand-return and literal-Unit
 If restrictions remain explicit.
 
+Same-class calls with Long/Float/Double arguments and results are now covered by
+[the numeric-call extension](jvm-tasty-numeric-calls.md), including supported
+ascriptions and primitive discard. Other exclusions of this increment remain.
+
 ## Reference and acceptance
 
 The 30-method `BooleanCalls.scala` fixture and looped Java/Scala clients execute

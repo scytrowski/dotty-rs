@@ -1,0 +1,18 @@
+Scala 3.9.0 / TASTy 28.9.0: semantic numeric call excerpts
+Selected complete definitions; the signed-numeric raw printer is not used.
+
+    def explicitL(`x₂`: scala.Long): scala.Long = this.idL(`x₂`)
+
+    def nestedF(`x₂₅`: scala.Float): scala.Float = NumericCalls.this.idF(NumericCalls.this.idF(`x₂₅`))
+
+    def noargCallD(): scala.Double = NumericCalls.this.noargD()
+
+    def orderedD(`x₅₈`: scala.Double, `y₁₄`: scala.Double): scala.Double = {
+      var `state₃`: scala.Double = `x₅₈`
+      NumericCalls.this.secondD({
+        `state₃` = `y₁₄`
+        `state₃`
+      }, `state₃`)
+    }
+
+    def mixedCall(`i₁₁`: scala.Int, `j₂`: scala.Long, `b₈`: scala.Boolean, `f₂`: scala.Float, `d₂`: scala.Double, `tail₂`: scala.Long): scala.Double = this.mixed(`i₁₁`, `j₂`, `b₈`, `f₂`, `d₂`, `tail₂`)

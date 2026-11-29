@@ -1505,19 +1505,24 @@ impl<'a> EncodingContext<'a> {
                     role: crate::TypeRole::Parameter,
                 });
             };
+            let primitive_types = [
+                c.definitions.int,
+                c.definitions.boolean,
+                c.definitions.long,
+                c.definitions.float,
+                c.definitions.double,
+            ];
             if (signature.kind != dotty_core::MethodKind::Plain
-                && signature.result != c.definitions.int)
-                || ((signature.result == c.definitions.boolean
+                && (signature.result != c.definitions.int
                     || signature
                         .params
                         .iter()
-                        .any(|parameter| parameter.ty == c.definitions.boolean))
-                    && signature.kind != dotty_core::MethodKind::Plain)
+                        .any(|parameter| parameter.ty != c.definitions.int)))
                 || signature.params.len() != parameter_count
                 || signature.params.iter().any(|parameter| {
                     parameter.erased
                         || parameter.varargs
-                        || ![c.definitions.int, c.definitions.boolean].contains(&parameter.ty)
+                        || !primitive_types.contains(&parameter.ty)
                 })
             {
                 return Err(reference(method, ReferenceError::Metadata));
@@ -1539,42 +1544,41 @@ impl<'a> EncodingContext<'a> {
                     }
                 })?);
             }
-            let result_signature =
-                if [c.definitions.int, c.definitions.boolean].contains(&signature.result) {
-                    c.primitive_type_name(signature.result)?
-                } else {
-                    let Type::TypeRef {
-                        prefix,
-                        target: TypeRefTarget::Symbol(result_class),
-                    } = c.ty(signature.result)?
-                    else {
-                        return Err(reference(method, ReferenceError::Metadata));
-                    };
-                    let result_record = c.symbol(*result_class)?;
-                    let result_owner = result_record
-                        .owner
-                        .ok_or(reference(*result_class, ReferenceError::Owner))?;
-                    if !matches!(
-                        c.ty(*prefix)?,
-                        Type::TypeRef {
-                            prefix: package_prefix,
-                            target: TypeRefTarget::Symbol(package),
-                        } if *package_prefix == c.definitions.no_prefix && *package == result_owner
-                    ) || result_record.kind != SymbolKind::Class
-                        || result_record.origin != SymbolOrigin::Source(c.source)
-                        || result_record.visibility != Visibility::Public
-                        || !result_record.flags.is_empty()
-                        || !result_record.annotations.is_empty()
-                    {
-                        return Err(reference(*result_class, ReferenceError::Metadata));
-                    }
-                    if !c.same_source_external.contains(result_class) {
-                        return Err(reference(*result_class, ReferenceError::NotRegistered));
-                    }
-                    let package = c.package_name(result_owner)?;
-                    let result_name = c.utf8(c.text(result_record.name.text())?)?;
-                    c.intern(NameKey::Qualified(package, result_name))?
+            let result_signature = if primitive_types.contains(&signature.result) {
+                c.primitive_type_name(signature.result)?
+            } else {
+                let Type::TypeRef {
+                    prefix,
+                    target: TypeRefTarget::Symbol(result_class),
+                } = c.ty(signature.result)?
+                else {
+                    return Err(reference(method, ReferenceError::Metadata));
                 };
+                let result_record = c.symbol(*result_class)?;
+                let result_owner = result_record
+                    .owner
+                    .ok_or(reference(*result_class, ReferenceError::Owner))?;
+                if !matches!(
+                    c.ty(*prefix)?,
+                    Type::TypeRef {
+                        prefix: package_prefix,
+                        target: TypeRefTarget::Symbol(package),
+                    } if *package_prefix == c.definitions.no_prefix && *package == result_owner
+                ) || result_record.kind != SymbolKind::Class
+                    || result_record.origin != SymbolOrigin::Source(c.source)
+                    || result_record.visibility != Visibility::Public
+                    || !result_record.flags.is_empty()
+                    || !result_record.annotations.is_empty()
+                {
+                    return Err(reference(*result_class, ReferenceError::Metadata));
+                }
+                if !c.same_source_external.contains(result_class) {
+                    return Err(reference(*result_class, ReferenceError::NotRegistered));
+                }
+                let package = c.package_name(result_owner)?;
+                let result_name = c.utf8(c.text(result_record.name.text())?)?;
+                c.intern(NameKey::Qualified(package, result_name))?
+            };
             let signed_name = c.intern(NameKey::SignedMany(
                 method_name,
                 result_signature,

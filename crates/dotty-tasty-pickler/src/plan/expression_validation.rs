@@ -910,6 +910,13 @@ impl Validator<'_, '_> {
                 role: TypeRole::Parameter,
             });
         };
+        let primitive_types = [
+            p.definitions.int,
+            p.definitions.boolean,
+            p.definitions.long,
+            p.definitions.float,
+            p.definitions.double,
+        ];
         if !matches!(
             (application, signature.kind),
             (ApplyKind::Regular, MethodKind::Plain | MethodKind::Implicit)
@@ -918,12 +925,12 @@ impl Validator<'_, '_> {
                     MethodKind::Contextual | MethodKind::Implicit
                 )
         ) || signature.params.len() != target_method.parameter_clauses[0].len()
-            || ![p.definitions.int, p.definitions.boolean].contains(&signature.result)
-            || ((signature.result == p.definitions.boolean
+            || !primitive_types.contains(&signature.result)
+            || ((signature.result != p.definitions.int
                 || signature
                     .params
                     .iter()
-                    .any(|formal| formal.ty == p.definitions.boolean))
+                    .any(|formal| formal.ty != p.definitions.int))
                 && (signature.kind != MethodKind::Plain || application != ApplyKind::Regular))
         {
             return Err(PickleError::MalformedType {
@@ -937,7 +944,7 @@ impl Validator<'_, '_> {
             .zip(&target_method.parameter_clauses[0])
         {
             if formal.name.as_name() != &self.symbol(parameter)?.name
-                || ![p.definitions.int, p.definitions.boolean].contains(&formal.ty)
+                || !primitive_types.contains(&formal.ty)
                 || formal.erased
                 || formal.varargs
                 || self.complete(parameter)? != formal.ty
@@ -1152,11 +1159,20 @@ impl Validator<'_, '_> {
                     argument_depth,
                     visited,
                 )?;
-            } else {
+            } else if formal.ty == p.definitions.int {
                 self.validate_int_expression(
                     source_arg,
                     typed_arg,
                     current_method,
+                    argument_depth,
+                    visited,
+                )?;
+            } else {
+                self.validate_numeric_value(
+                    source_arg,
+                    typed_arg,
+                    current_method,
+                    formal.ty,
                     argument_depth,
                     visited,
                 )?;

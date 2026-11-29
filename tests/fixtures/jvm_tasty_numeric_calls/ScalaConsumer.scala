@@ -1,0 +1,92 @@
+object ScalaConsumer {
+  def main(args: Array[String]): Unit = {
+    val p = new example.NumericCalls()
+    var checks = 0
+    def check(ok: Boolean): Unit = { checks += 1; assert(ok, "check " + checks) }
+    def eqF(a: Float, b: Float): Boolean = java.lang.Float.floatToRawIntBits(a) == java.lang.Float.floatToRawIntBits(b) || a.isNaN && b.isNaN
+    def eqD(a: Double, b: Double): Boolean = java.lang.Double.doubleToRawLongBits(a) == java.lang.Double.doubleToRawLongBits(b) || a.isNaN && b.isNaN
+    for (x <- Array[Long](Long.MinValue, Long.MaxValue, -9000000000L, 9000000000L, -1L, 0L, 7L)) {
+      check(p.idL(x) == x)
+      check(p.explicitL(x) == x)
+      check(p.nestedL(x) == x)
+      check(p.localL(x) == x)
+      check(p.assignL(x) == x)
+      check(p.returnedL(x) == x)
+      check(p.ascribedL(x) == x)
+      check(p.loopL(x) == x)
+      check(p.chooseL(true,x) == x)
+      check(p.argumentL(true,x) == x)
+      check(p.chooseL(false,x) == 7L)
+      check(p.argumentL(false,x) == 7L)
+      check(p.matchedL(0,x) == x)
+      check(p.matchArgL(0,x) == x)
+      check(p.guardedL(0,x) == x)
+      check(p.matchedL(1,x) == 7L)
+      check(p.matchArgL(1,x) == 7L)
+      check(p.guardedL(1,x) == 7L)
+      check(p.orderedL(x,7L) == 7L)
+      check(p.onceL(x,7L) == 7L)
+      check(p.noargCallL() == 7L)
+      p.discardL(x); check(p.callIntL(x) == 2)
+      check(!p.skippedL(x,0))
+      try { p.exceptionalL(x,0); assert(false) } catch {case _: ArithmeticException => checks += 1}
+    }
+    for (x <- Array[Float](0.0f, -0.0f, java.lang.Float.MIN_VALUE, java.lang.Float.MAX_VALUE, Float.PositiveInfinity, Float.NegativeInfinity, java.lang.Float.intBitsToFloat(0x7fc01234))) {
+      check(eqF(p.idF(x),x))
+      check(eqF(p.explicitF(x),x))
+      check(eqF(p.nestedF(x),x))
+      check(eqF(p.localF(x),x))
+      check(eqF(p.assignF(x),x))
+      check(eqF(p.returnedF(x),x))
+      check(eqF(p.ascribedF(x),x))
+      check(eqF(p.loopF(x),x))
+      check(eqF(p.chooseF(true,x),x))
+      check(eqF(p.argumentF(true,x),x))
+      check(eqF(p.chooseF(false,x),1.5f))
+      check(eqF(p.argumentF(false,x),1.5f))
+      check(eqF(p.matchedF(0,x),x))
+      check(eqF(p.matchArgF(0,x),x))
+      check(eqF(p.guardedF(0,x),x))
+      check(eqF(p.matchedF(1,x),1.5f))
+      check(eqF(p.matchArgF(1,x),1.5f))
+      check(eqF(p.guardedF(1,x),1.5f))
+      check(eqF(p.orderedF(x,1.5f),1.5f))
+      check(eqF(p.onceF(x,1.5f),1.5f))
+      check(eqF(p.noargCallF(),1.5f))
+      p.discardF(x); check(p.callIntF(x) == 2)
+      check(!p.skippedF(x,0))
+      try { p.exceptionalF(x,0); assert(false) } catch {case _: ArithmeticException => checks += 1}
+    }
+    for (x <- Array[Double](0.0d, -0.0d, java.lang.Double.MIN_VALUE, java.lang.Double.MAX_VALUE, Double.PositiveInfinity, Double.NegativeInfinity, java.lang.Double.longBitsToDouble(0x7ff8000000001234L))) {
+      check(eqD(p.idD(x),x))
+      check(eqD(p.explicitD(x),x))
+      check(eqD(p.nestedD(x),x))
+      check(eqD(p.localD(x),x))
+      check(eqD(p.assignD(x),x))
+      check(eqD(p.returnedD(x),x))
+      check(eqD(p.ascribedD(x),x))
+      check(eqD(p.loopD(x),x))
+      check(eqD(p.chooseD(true,x),x))
+      check(eqD(p.argumentD(true,x),x))
+      check(eqD(p.chooseD(false,x),1.5d))
+      check(eqD(p.argumentD(false,x),1.5d))
+      check(eqD(p.matchedD(0,x),x))
+      check(eqD(p.matchArgD(0,x),x))
+      check(eqD(p.guardedD(0,x),x))
+      check(eqD(p.matchedD(1,x),1.5d))
+      check(eqD(p.matchArgD(1,x),1.5d))
+      check(eqD(p.guardedD(1,x),1.5d))
+      check(eqD(p.orderedD(x,1.5d),1.5d))
+      check(eqD(p.onceD(x,1.5d),1.5d))
+      check(eqD(p.noargCallD(),1.5d))
+      p.discardD(x); check(p.callIntD(x) == 2)
+      check(!p.skippedD(x,0))
+      try { p.exceptionalD(x,0); assert(false) } catch {case _: ArithmeticException => checks += 1}
+    }
+    check(eqD(p.mixedCall(4,Long.MinValue,true,-0.0f,-0.0d,Long.MaxValue),-0.0d))
+    check(p.calleeEffects(1L, -0.0f, -0.0d) == 3)
+    check(!p.skippedNumeric(2L)); check(p.read() == 3)
+    try { p.earlyFailure(0); assert(false) } catch {case _: ArithmeticException => checks += 1}
+    check(p.read() == 0)
+    println("OK " + checks + " checks")
+}}
