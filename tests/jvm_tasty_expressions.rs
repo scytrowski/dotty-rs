@@ -305,8 +305,20 @@ fn jdk_available() -> bool {
 }
 
 fn run_java(pair: &dotty::jvm_tasty_artifacts::PairedJvmTastyArtifacts, name: &str, source: &str) {
-    let directory =
-        std::env::temp_dir().join(format!("dotty-expressions-{}-{name}", std::process::id()));
+    run_java_expected(pair, name, source, "expression parity ok");
+}
+
+fn run_java_expected(
+    pair: &dotty::jvm_tasty_artifacts::PairedJvmTastyArtifacts,
+    name: &str,
+    source: &str,
+    expected: &str,
+) {
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-expressions-{}-{name}-{}",
+        std::process::id(),
+        pair.classfile_path().replace('/', "_")
+    ));
     std::fs::create_dir_all(directory.join("example")).unwrap();
     std::fs::write(
         directory.join(pair.classfile_path()),
@@ -340,10 +352,7 @@ fn run_java(pair: &dotty::jvm_tasty_artifacts::PairedJvmTastyArtifacts, name: &s
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout).trim(),
-        "expression parity ok"
-    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), expected);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
