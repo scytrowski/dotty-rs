@@ -331,7 +331,7 @@ fn numeric_calls_reject_unsupported_signatures_and_arguments_before_artifacts() 
 }
 
 #[test]
-fn numeric_calls_require_each_source_edge_and_enforce_projection_depth() {
+fn primitive_calls_require_each_source_edge_and_enforce_projection_depth() {
     use dotty::core::{TreeId, Typed, Untyped, ast::TreeKind};
     use dotty_tasty_pickler::{
         ClassStatePicklePlan, LimitKind, PickleError, PickleLimits, ProjectionLimits,
@@ -350,10 +350,15 @@ fn numeric_calls_require_each_source_edge_and_enforce_projection_depth() {
             }
         }
     }
-    for ty in ["Long", "Float", "Double"] {
-        let source = format!(
-            "package example; class NumericCalls {{def id(x: {ty}): {ty} = x; def f(x: {ty}): {ty} = this.id(id(x))}}"
-        );
+    for result in ["Long", "Float", "Double", "Unit"] {
+        let ty = if result == "Unit" { "Long" } else { result };
+        let source = if result == "Unit" {
+            "package example; class NumericCalls {def id(x: Long): Long = x; def sink(x: Long): Unit = (); def f(x: Long): Unit = this.sink(id(x))}".to_owned()
+        } else {
+            format!(
+                "package example; class NumericCalls {{def id(x: {ty}): {ty} = x; def f(x: {ty}): {ty} = this.id(id(x))}}"
+            )
+        };
         dotty::jvm_tasty_plan::with_paired_jvm_tasty_class_plan(
             &source, "NumericCalls.scala", SOURCE_ID, |paired| {
                 let raw = paired.tasty_plan.plan();
