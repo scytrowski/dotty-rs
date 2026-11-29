@@ -38,7 +38,7 @@ New Unit parameters/locals, boxing, cross-class/inherited/super/private/getter/
 inferred-result/curried/contextual/by-name/default/varargs/polymorphic calls,
 returns inside arguments and numeric field/arithmetic/conversion extensions are
 excluded. Scala's Unit formal uses scala.runtime.BoxedUnit, distinct from a V
-result. No production JVM or frontend extension is anticipated.
+result. No production JVM or frontend extension is required.
 
 ## Reference and acceptance
 
@@ -50,3 +50,23 @@ consumes actual Rust .class/.tasty files and runs Java/Scala clients on original
 and Scala's from-TASTy classes under Java 21 verification. Original hashes must
 remain unchanged. Keep only five complete semantic oracle excerpts and reuse
 the existing strict `jvm_tasty_expressions` target.
+
+## Implemented verification
+
+The 27-method fixture and independent looped clients pass 70 checks per
+execution on actual Rust originals and separately rebuilt from-TASTy classes,
+four Java/Scala consumer runs. They observe normally completing and skipped
+calls, virtual callee effects, argument exceptions and exact primitive values.
+
+Eight regressions reuse the existing strict expression target. They cover fresh
+sessions and deterministic batches, mandatory JDK execution, pinned Scala
+consumers, exact `(IJZFD)V`/`()V` loads and invocation targets, void returns
+without result disposal, exact Unit If frame PCs and empty stacks, supported
+compositions and typed rejection. The existing primitive-call binding/projection
+limit test additionally covers a Unit callee. Focused method-only pickler tests
+check exact scala.Unit signatures, receiver/class identity, read-only validation,
+depth limits, ten substituted call edges and forged Unit If result types.
+
+The complete strict expression target has 65 tests. A local pinned Scala 3.9/
+JDK 21 serial run passed in 48.30 seconds; its estimate is updated without
+changing the 38-target inventory, four shard assignments or historical baseline.

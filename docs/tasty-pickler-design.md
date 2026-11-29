@@ -1119,3 +1119,19 @@ argument-join frames, supported compositions, rejected signatures, missing edges
 limits and fresh-session single/batch determinism. Previously rejected numeric
 call ascriptions and Unit adaptations are now positive cases. No JVM production
 instruction, frontend contract or codec shape changes are required.
+
+## Same-class Unit-returning method calls
+
+The [Unit call contract](jvm-tasty-unit-calls.md) permits explicit Unit results
+with existing Int/Boolean/Long/Float/Double formals or an empty plain clause.
+Signature validation keeps result kinds separate from formal kinds: Unit is a
+supported result but not a formal parameter. Projection uses the existing
+Builtin::Unit and signed scala.Unit result, not a source-class reference factory.
+Ordinary calls retain SELECTin/APPLY and exact implicit/explicit current-this
+identity. Unit If dispatch shares existing checked flow joins, including literal
+branches without returns. No new wire tags or frontend/JVM production code is needed.
+
+The compact reference and actual Rust producer gate each execute independent
+Java/Scala clients against originals and rebuilt from-TASTy classes. Tests check
+V descriptors, exact loads/call targets, empty join stacks, ordered argument and
+callee effects, exceptions, bindings, read-only failure, limits and determinism.

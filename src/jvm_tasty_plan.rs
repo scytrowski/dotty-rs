@@ -501,11 +501,13 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// Primitive operators and supported primitive-selector matches are accepted
 /// only when both producers validate the same roots.
 /// Ordinary same-class applications support one plain list of
-/// Int/Boolean/Long/Float/Double parameters and a result from the same set,
+/// Int/Boolean/Long/Float/Double parameters and a result from that set or Unit,
 /// with implicit current `this` or explicit unqualified `this`. Function, receiver
 /// and argument bindings retain their canonical identities
-/// and source order. General cross-class calls, Unit/reference call signatures,
-/// numeric arithmetic, conversions and returns inside arguments remain outside
+/// and source order. Unit calls compose with blocks, If/Match, loops and local returns;
+/// their JVM result is void, without boxing. General cross-class calls, Unit parameters,
+/// new reference call signatures, numeric arithmetic, conversions and returns
+/// inside arguments remain outside
 /// this subset.
 /// Boolean matches may omit a final fallback only when authenticated unguarded cases cover both values and the final case has no guard; guarded cases guarantee no coverage.
 /// The callback keeps the borrowed session alive

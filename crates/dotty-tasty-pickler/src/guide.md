@@ -213,14 +213,14 @@ and separately rebuilds their TASTy with independent Java/Scala execution.
 This remains the existing infix subset: explicit operator application syntax,
 universal/reference equality, boxing and cross-class Boolean calls are unsupported.
 Singleton case binders may supply RHS values; using such a binder as an operator
-receiver remains a source-typer limitation. The independent pre-existing
-literal-Unit If branch limitation also remains explicit.
+receiver remains a source-typer limitation. Unit-valued If expressions, including
+literal-only branches and an omitted else, use the existing Unit flow validator.
 
 ## Same-class primitive calls
 
 Ordinary public source methods may call planned methods of the same class with
 one plain parameter list, including `()`, canonical Int/Boolean/Long/Float/Double
-parameters and a result from the same set. Implicit current `this` and explicit
+parameters and a result from that set or Unit. Implicit current `this` and explicit
 unqualified `this` retain QUALTHIS and THIS respectively under signed SELECTin/APPLY. Parameter signatures
 keep their original order; arguments retain their exact source/typed bindings.
 Canonical method/class/formal identity is checked before encoding.
@@ -234,7 +234,10 @@ session and retains scope, work/depth limits and failure without partial output.
 Existing Int contextual calls and bounded reference factories keep their contracts.
 New cross-class, inherited/super, private, inferred-result, parameterless-getter,
 curried/contextual, by-name/default/varargs and polymorphic shapes are excluded.
-This does not add Unit/reference call signatures, numeric arithmetic or conversions.
+Unit results retain scala.Unit signed names and ordinary APPLY trees, compose with
+Unit-valued branches, blocks, loops, ascriptions and local returns, and produce
+no operand value on the JVM. Unit parameters/locals and boxing remain unsupported.
+This does not add new reference call signatures, numeric arithmetic or conversions.
 Long/Double calls retain distinct two-slot kinds; Float retains its one-slot kind.
 Pinned Scala 3.9 checks actual Rust originals and separately rebuilt from-TASTy classes with
 independent looped Java/Scala consumers.
