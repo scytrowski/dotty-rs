@@ -392,3 +392,6 @@ mod boolean_operators;
 
 #[path = "support/boolean_calls.rs"]
 mod boolean_calls;
+
+#[path = "support/numeric_calls.rs"]
+mod numeric_calls;

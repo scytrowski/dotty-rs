@@ -51,6 +51,23 @@ fn same_class_numeric_calls_validate_exact_borrowed_roots() {
         })
         .unwrap();
         assert!(validated, "{ty}");
+        let error = source_outputs_named_with_limits(
+            &source,
+            "Calls.scala",
+            ValidationLimits {
+                max_expression_depth: 0,
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            PickleError::LimitExceeded {
+                kind: LimitKind::ExpressionDepth,
+                limit: 0
+            }
+        );
     }
 }
 

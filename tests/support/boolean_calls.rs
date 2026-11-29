@@ -201,8 +201,6 @@ fn boolean_call_boundaries_reject_before_emitting_artifacts() {
         "private def truth(b: Boolean): Boolean = b; def f(b: Boolean): Boolean = truth(b)",
         "def truth(b: Boolean) = b; def f(b: Boolean): Boolean = truth(b)",
         "def truth: Boolean = true; def f(): Boolean = truth",
-        "def truth(x: Long): Boolean = true; def f(x: Long): Boolean = truth(x)",
-        "def identity(x: Long): Long = x; def f(x: Long): Long = identity(x)",
         "def sink(b: Boolean): Unit = (); def f(b: Boolean): Unit = sink(b)",
         "def truth(b: Boolean): Boolean = b; def f(x: Int): Boolean = truth(x)",
         "def truth(b: Boolean): Boolean = b; def f(b: Boolean): Boolean = truth({return b; b})",
