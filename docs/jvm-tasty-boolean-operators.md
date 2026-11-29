@@ -29,9 +29,9 @@ Any/reference equality, boxing, conversions, numeric arithmetic, missing Int
 guard/initializer returns, non-local returns and unsupported ordinary nested
 same-name shadowing. A singleton-typed case binder may supply an RHS value, but
 using it as an operator receiver remains unsupported by the source typer.
-The independent pre-existing TASTy failure for literal-Unit
-If branches (`if flag then () else ()`) remains outside this increment; supported
-Unit assignments, adaptations and matches retain their existing contracts.
+The historical TASTy failure for literal-Unit If branches is fixed by the later
+[Unit call extension](jvm-tasty-unit-calls.md). Unit assignments, adaptations and
+matches retain their existing contracts.
 
 ## Identity and producer contract
 

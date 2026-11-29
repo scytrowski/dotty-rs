@@ -1300,6 +1300,14 @@ impl Validator<'_, '_> {
                 )
                 .map(|_| ())
             }
+            (TreeKind::Apply(_), TreeKind::Apply(_)) => self.validate_nested_application(
+                source_id,
+                typed_id,
+                method,
+                self.plan.definitions.unit,
+                depth,
+                visited,
+            ),
             (TreeKind::Literal(_), TreeKind::Literal(_)) => self.validate_method_expression_inner(
                 Some(source_id),
                 Some(typed_id),

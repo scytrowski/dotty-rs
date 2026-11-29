@@ -32,6 +32,158 @@ const NUMERIC_BLOCKS: &str = "package example\nclass NumericBlocks:\n  def run: 
 const RUN_SCALA_ORACLE: &str = "DOTTY_TASTY_PICKLER_RUN_SCALA_ORACLE";
 
 #[test]
+fn same_class_unit_call_signatures_keep_primitive_parameters_unit_result_and_receivers() {
+    use dotty_tasty::tasty::*;
+    let source = "package example\nclass Calls {\ndef sink(i: Int,l: Long,b: Boolean,f: Float,d: Double): Unit = ()\ndef qualified(i: Int,l: Long,b: Boolean,f: Float,d: Double): Unit = this.sink(i,l,b,f,d)\ndef unqualified(i: Int,l: Long,b: Boolean,f: Float,d: Double): Unit = sink(i,l,b,f,d)\ndef ping(): Unit = ()\ndef run(): Unit = ping()\n}";
+    let (_, output) = source_outputs_named(source, "Calls.scala", |_| {}).unwrap();
+    let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+    let index = file.ast_address_index().unwrap();
+    let mut calls = vec![];
+    for node in index.iter().filter(|node| node.tag == SELECTIN_TAG) {
+        let selected = node.decode_select_in().unwrap();
+        let Some(RenderedSignedName::Signed {
+            original,
+            signature,
+        }) = file.render_signed_name(selected.name).unwrap()
+        else {
+            panic!()
+        };
+        if original == "<init>" {
+            continue;
+        }
+        assert_eq!(signature.result, "scala.Unit");
+        let params = if original == "sink" {
+            vec![
+                "scala.Int",
+                "scala.Long",
+                "scala.Boolean",
+                "scala.Float",
+                "scala.Double",
+            ]
+        } else {
+            assert_eq!(original, "ping");
+            vec![]
+        };
+        assert_eq!(
+            signature.parameters,
+            params
+                .into_iter()
+                .map(|ty| RenderedParamSig::TermParameter(ty.into()))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            matches!(selected.underlying_type,RawTree::NatAst{tag:TYPEREFSYMBOL_TAG,value,..} if value==output.declarations()[0].address)
+        );
+        let RawTree::Ast { tag, .. } = selected.qualifier else {
+            panic!()
+        };
+        calls.push((original, tag));
+    }
+    assert_eq!(
+        calls,
+        [
+            ("sink".into(), THIS_TAG),
+            ("sink".into(), QUALTHIS_TAG),
+            ("ping".into(), QUALTHIS_TAG)
+        ]
+    );
+}
+
+#[test]
+fn same_class_unit_calls_validate_exact_borrowed_roots_and_limits() {
+    for (ty, value) in [
+        ("Int", "1"),
+        ("Boolean", "true"),
+        ("Long", "2L"),
+        ("Float", "0f"),
+        ("Double", "0d"),
+    ] {
+        let source = format!(
+            "package example\nclass Calls {{\ndef sink(x: {ty}): Unit = ()\ndef run(x: {ty}): Unit = {{this.sink(x); sink({value})}}\n}}"
+        );
+        let mut validated = false;
+        let _output = source_outputs_named(&source, "Calls.scala", |plan| {
+            let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
+            let checked = plan.validate().unwrap();
+            assert!(std::ptr::eq(checked.plan().store, plan.store));
+            assert_eq!(checked.plan().methods[1].body, plan.methods[1].body);
+            assert_eq!(
+                before,
+                format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
+            );
+            validated = true;
+        })
+        .unwrap();
+        assert!(validated, "{ty}");
+        let error = source_outputs_named_with_limits(
+            &source,
+            "Calls.scala",
+            ValidationLimits {
+                max_expression_depth: 0,
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            PickleError::LimitExceeded {
+                kind: LimitKind::ExpressionDepth,
+                limit: 0
+            }
+        );
+    }
+}
+
+#[test]
+fn unit_if_without_returns_validates_literal_branches_and_exact_join() {
+    for rhs in ["if b then () else ()", "if b then ()"] {
+        let source =
+            format!("package example\nclass Calls {{\ndef f(b: Boolean): Unit = {rhs}\n}}");
+        source_outputs_named(&source, "Calls.scala", |_| {}).unwrap();
+        let error = source_outputs_named_with_tree_edits(
+            &source,
+            "Calls.scala",
+            ValidationLimits::default(),
+            |_, typed, _, store| {
+                let boolean = typed
+                    .iter()
+                    .find_map(|(_, n)| match store.types.get(n.ty) {
+                        Type::TermRef {
+                            target: TermRefTarget::Symbol(s),
+                            ..
+                        } => match store.symbols.get(*s).info {
+                            SymbolInfo::Complete(ty)
+                                if matches!(store.types.get(ty), Type::TypeRef { .. }) =>
+                            {
+                                Some(ty)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .unwrap();
+                let root = typed
+                    .iter()
+                    .find_map(|(id, n)| matches!(n.kind, TreeKind::If(_)).then_some(id))
+                    .unwrap();
+                typed.get_mut(root).ty = boolean;
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(matches!(error, PickleError::BodyType { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn same_class_unit_calls_reject_substituted_edges_read_only() {
+    assert_rejected_same_class_call_edges(
+        "package example\nclass Calls {\n def base(x: Long,y: Double): Unit = ()\n def other(x: Long,y: Double): Unit = ()\n def run(x: Long,y: Double): Unit = this.base(x,y)\n def second(x: Long,y: Double): Unit = this.other(x,y)\n}",
+    );
+}
+
+#[test]
 fn same_class_numeric_calls_validate_exact_borrowed_roots() {
     for ty in ["Long", "Float", "Double"] {
         let source = format!(
@@ -73,7 +225,12 @@ fn same_class_numeric_calls_validate_exact_borrowed_roots() {
 
 #[test]
 fn same_class_numeric_calls_reject_substituted_edges_read_only() {
-    let source = "package example\nclass Calls {\n def base(x: Long,y: Double): Double = y\n def other(x: Long,y: Double): Double = y\n def run(x: Long,y: Double): Double = this.base(x,y)\n def second(x: Long,y: Double): Double = this.other(x,y)\n}";
+    assert_rejected_same_class_call_edges(
+        "package example\nclass Calls {\n def base(x: Long,y: Double): Double = y\n def other(x: Long,y: Double): Double = y\n def run(x: Long,y: Double): Double = this.base(x,y)\n def second(x: Long,y: Double): Double = this.other(x,y)\n}",
+    );
+}
+
+fn assert_rejected_same_class_call_edges(source: &str) {
     for mode in 0..10 {
         let mut validated = false;
         let error = source_outputs_named_with_tree_edits(

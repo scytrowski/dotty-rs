@@ -35,7 +35,8 @@ If restrictions remain explicit.
 
 Same-class calls with Long/Float/Double arguments and results are now covered by
 [the numeric-call extension](jvm-tasty-numeric-calls.md), including supported
-ascriptions and primitive discard. Other exclusions of this increment remain.
+ascriptions and primitive discard. Unit-returning calls and literal-Unit If branches are covered by the
+[Unit call extension](jvm-tasty-unit-calls.md). Other exclusions of this increment remain.
 
 ## Reference and acceptance
 

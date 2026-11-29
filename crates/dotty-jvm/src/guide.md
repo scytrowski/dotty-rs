@@ -149,8 +149,10 @@ continue to have separate contracts.
 ## Paired same-class primitive calls
 
 The paired subset now includes ordinary public calls within the current class,
-with one plain Int/Boolean/Long/Float/Double parameter list and a result from the
-same set. Existing instance-call lowering retains canonical targets, exact mixed
+with one plain Int/Boolean/Long/Float/Double parameter list and a result from that
+set or Unit. Unit results use V descriptors, require no pop or boxing, and join
+with empty operand stacks. Unit formal parameters remain outside the paired subset.
+Existing instance-call lowering retains canonical targets, exact mixed
 descriptors and distinct verifier kinds. Long/Double use two physical slots and
 one verification entry; Float uses one slot and stays distinct from Int/Boolean. Implicit current `this` and
 explicit unqualified `this` compose with locals, conditions, matches, guards,
