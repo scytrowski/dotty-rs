@@ -32,6 +32,26 @@ const NUMERIC_BLOCKS: &str = "package example\nclass NumericBlocks:\n  def run: 
 const RUN_SCALA_ORACLE: &str = "DOTTY_TASTY_PICKLER_RUN_SCALA_ORACLE";
 
 #[test]
+fn same_class_numeric_calls_reproduce_the_missing_producer_shape() {
+    for ty in ["Long", "Float", "Double"] {
+        let source = format!(
+            "package example\nclass Calls {{\n def identity(x: {ty}): {ty} = x\n def run(x: {ty}): {ty} = this.identity(x)\n}}"
+        );
+        let error = source_outputs_named(&source, "Calls.scala", |_| {}).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PickleError::Unsupported {
+                    feature: UnsupportedFeature::BodyExpression,
+                    ..
+                }
+            ),
+            "{ty}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn same_class_boolean_calls_validate_exact_borrowed_roots() {
     let source = "package example; class Calls { def identity(b: Boolean): Boolean = b; def ready(): Boolean = true; def run(b: Boolean): Boolean = this.identity(b) && ready() }";
     let mut validated = false;
