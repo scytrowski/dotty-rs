@@ -2,8 +2,9 @@
 //!
 //! The base [`ValidatedPicklePlan`] validates a public, ordinary top-level class in one explicit
 //! package, its default constructor and bounded primitive method expressions.
-//! Ordinary same-class applications support one plain clause of Int/Boolean
-//! parameters and an Int/Boolean result, including an explicit empty clause.
+//! Ordinary same-class applications support one plain clause of
+//! Int/Boolean/Long/Float/Double parameters and a result from the same set,
+//! including an explicit empty clause.
 //! Calls retain the exact planned method, parameter order and current-this receiver;
 //! cross-class calls require separate bounded proofs.
 //! [`EncodingContext`] projects names, types and canonical references into owned

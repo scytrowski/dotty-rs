@@ -498,13 +498,15 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// Methods with canonical Unit results use the frontend's expected-Unit adaptation
 /// before either plan borrows its exact body root. Primitive discarded statements
 /// preserve evaluation order and exceptions without introducing boxed Unit values.
-/// Primitive operators and bounded Int/Boolean-selector matches are accepted
+/// Primitive operators and supported primitive-selector matches are accepted
 /// only when both producers validate the same roots.
-/// Ordinary same-class applications support one plain list of Int/Boolean parameters
-/// and an Int/Boolean result, with implicit current `this` or explicit unqualified
-/// `this`. Function, receiver and argument bindings retain their canonical identities
-/// and source order. General cross-class calls and new numeric call signatures are
-/// outside this subset.
+/// Ordinary same-class applications support one plain list of
+/// Int/Boolean/Long/Float/Double parameters and a result from the same set,
+/// with implicit current `this` or explicit unqualified `this`. Function, receiver
+/// and argument bindings retain their canonical identities
+/// and source order. General cross-class calls, Unit/reference call signatures,
+/// numeric arithmetic, conversions and returns inside arguments remain outside
+/// this subset.
 /// Boolean matches may omit a final fallback only when authenticated unguarded cases cover both values and the final case has no guard; guarded cases guarantee no coverage.
 /// The callback keeps the borrowed session alive
 /// for the entire planning receipt lifetime.

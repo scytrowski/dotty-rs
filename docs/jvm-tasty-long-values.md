@@ -26,6 +26,10 @@ Existing independent JVM support for those field/call shapes is unchanged.
 Same-type Long/Float/Double expression ascriptions are covered by
 [the numeric-ascription contract](jvm-tasty-numeric-ascriptions.md).
 
+Same-class calls with Long/Float/Double arguments and results are now covered by
+[the numeric-call extension](jvm-tasty-numeric-calls.md), including supported
+ascriptions and primitive discard. Other exclusions of this increment remain.
+
 ## Oracle boundary
 
 Scala 3.9 TastyPrinter reads signed numeric payloads with readNat. Large Long

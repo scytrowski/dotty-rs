@@ -101,10 +101,10 @@ DEFDEF as other local primitive returns. No scalar value is supplied for a
 proven returning path. Long singleton case binders retain LONGCONST types and
 registered direct references; reads authenticate ownership and case visibility.
 
-Calls with Long arguments or results, Long fields/constructor parameters, arithmetic,
-conversions remain outside
-this producer slice. Interoperability requires consuming original Rust artifacts
-with Scala 3.9 and executing both original JVM output and from-tasty output; the
+Long fields/constructor parameters, arithmetic and conversions remain outside
+this producer slice. Same-class calls with Long arguments/results follow the
+primitive call contract below. Interoperability requires consuming original Rust
+artifacts with Scala 3.9 and executing both original JVM output and from-tasty output; the
 Scala numeric raw printer is not used as the value oracle.
 
 ## Literal alternative patterns
@@ -129,9 +129,8 @@ Unsuffixed decimal/exponent source nodes retain their original Number binding;
 validation bounds the spelling before conversion and checks the same finite f64
 bits produced by the typer. Suffixed literals retain their exact Constant bits.
 
-Fields, constructor parameters, calls taking/returning floating values, arithmetic,
-comparison, widening and boxing remain unsupported
-in this paired producer slice. Same-type Long/Float/Double expression ascriptions
+Fields, constructor parameters, arithmetic, comparison, widening and boxing
+remain unsupported in this paired producer slice. Same-type Long/Float/Double expression ascriptions
 preserve the original TYPED nodes without runtime conversion. Independent JVM
 support does not expand this contract. Runtime NaN checks establish classification;
 raw codec bit preservation does not promise payload fidelity through arbitrary
@@ -217,12 +216,12 @@ Singleton case binders may supply RHS values; using such a binder as an operator
 receiver remains a source-typer limitation. The independent pre-existing
 literal-Unit If branch limitation also remains explicit.
 
-## Same-class Int/Boolean calls
+## Same-class primitive calls
 
 Ordinary public source methods may call planned methods of the same class with
-one plain parameter list, including `()`, canonical Int/Boolean parameters and an
-Int/Boolean result. Implicit current `this` and explicit unqualified `this` retain
-QUALTHIS and THIS respectively under signed SELECTin/APPLY. Parameter signatures
+one plain parameter list, including `()`, canonical Int/Boolean/Long/Float/Double
+parameters and a result from the same set. Implicit current `this` and explicit
+unqualified `this` retain QUALTHIS and THIS respectively under signed SELECTin/APPLY. Parameter signatures
 keep their original order; arguments retain their exact source/typed bindings.
 Canonical method/class/formal identity is checked before encoding.
 
@@ -235,6 +234,7 @@ session and retains scope, work/depth limits and failure without partial output.
 Existing Int contextual calls and bounded reference factories keep their contracts.
 New cross-class, inherited/super, private, inferred-result, parameterless-getter,
 curried/contextual, by-name/default/varargs and polymorphic shapes are excluded.
-This does not add Unit/Long/Float/Double/reference call signatures. Pinned Scala 3.9
-checks actual Rust originals and separately rebuilt from-TASTy classes with
+This does not add Unit/reference call signatures, numeric arithmetic or conversions.
+Long/Double calls retain distinct two-slot kinds; Float retains its one-slot kind.
+Pinned Scala 3.9 checks actual Rust originals and separately rebuilt from-TASTy classes with
 independent looped Java/Scala consumers.

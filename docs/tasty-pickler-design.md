@@ -1101,3 +1101,21 @@ Mutating callees, argument order, skipped/eager effects, exceptions, guards, loo
 Unit discard and ordinary returns are covered. The existing strict expression target
 also checks exact JVM targets/descriptors/stacks, TASTy signatures/owners/receiver
 syntax, malformed bindings and types, limits and deterministic single/batch output.
+
+## Same-class numeric method calls
+
+The [numeric call contract](jvm-tasty-numeric-calls.md) extends the shared ordinary
+application validator and SELECTin/APPLY projection to canonical Long/Float/Double
+parameters/results, mixed with Int/Boolean. It preserves the existing contextual
+Int and bounded reference-factory contracts without introducing new call proofs.
+Numeric value dispatch delegates before charging/inserting the call root, so
+nested applications share exact source/typed bindings, repeated-node checks and
+work/depth limits. Primitive signed names authenticate the original builtins;
+Long/Double signatures remain distinct despite their equal JVM width.
+
+Nine regressions in the existing strict expression target cover original Rust and
+from-TASTy consumers (four runs of 510 checks), exact invocation descriptors,
+argument-join frames, supported compositions, rejected signatures, missing edges,
+limits and fresh-session single/batch determinism. Previously rejected numeric
+call ascriptions and Unit adaptations are now positive cases. No JVM production
+instruction, frontend contract or codec shape changes are required.

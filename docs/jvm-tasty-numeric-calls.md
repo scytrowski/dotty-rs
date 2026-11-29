@@ -48,3 +48,23 @@ consumes original Rust .class/.tasty files and runs Java/Scala clients on both
 originals and Scala's from-TASTy classes, with Java 21 verification enabled.
 Original hashes must remain unchanged. Reuse the strict `jvm_tasty_expressions`
 target; do not add another shard or store full raw oracle dumps.
+
+## Implemented verification
+
+The 81-method fixture and independent looped Java/Scala clients perform 510
+checks per execution. Actual Rust originals and separately rebuilt from-TASTy
+classes pass all four consumer runs, including numeric callee mutations, skipped
+calls and an earlier argument exception preventing a later callee effect.
+
+Nine integration regressions cover fresh-session single/batch determinism,
+mandatory JDK execution, pinned Scala consumers, exact `(J)J`/`(F)F`/`(D)D`,
+empty and mixed `(IJZFDJ)D` invocation descriptors, physical stack/local widths,
+argument-If frame PCs and exact Float/Long/Double verification entries, supported
+compositions, rejected signatures, missing source edges and projection depth.
+Focused method-only pickler tests additionally check read-only validation,
+validation depth, signed names and explicit/implicit receivers, and ten corruptions
+of target, arguments, receiver, application kind, result type and tree identity.
+
+The complete strict expression target now has 57 tests. A pinned Scala 3.9/JDK 21
+serial run passed in 41.00 seconds. Its measured estimate is updated without
+changing the 38-target inventory, four shard assignments or historical baseline.
