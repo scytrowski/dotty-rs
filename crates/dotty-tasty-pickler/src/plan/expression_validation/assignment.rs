@@ -303,16 +303,20 @@ impl Validator<'_, '_> {
                     tree: typed_assign.lhs,
                 },
             )?;
-            let (TreeKind::Ident(source_ident), TreeKind::Ident(typed_ident)) =
-                (&source_lhs.kind, &typed_lhs.kind)
-            else {
-                return Err(
-                    self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
-                );
-            };
-            if source_ident.name != typed_ident.name
-                || source_ident.backquoted != typed_ident.backquoted
-            {
+            let (source_name, source_backquoted, typed_name, typed_backquoted) =
+                match (&source_lhs.kind, &typed_lhs.kind) {
+                    (TreeKind::Ident(source), TreeKind::Ident(typed)) => {
+                        (source.name, source.backquoted, typed.name, typed.backquoted)
+                    }
+                    (TreeKind::Select(source), TreeKind::Select(typed)) => {
+                        (source.name, source.backquoted, typed.name, typed.backquoted)
+                    }
+                    _ => {
+                        return Err(self
+                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
+                    }
+                };
+            if source_name != typed_name || source_backquoted != typed_backquoted {
                 return Err(PickleError::SourceShape {
                     tree: source_assign.lhs,
                     expected: SourceRole::Body,
@@ -340,14 +344,20 @@ impl Validator<'_, '_> {
             }
             let field_type = self.complete(target)?;
             if field_type != field.declared_type
-                || (field_type != self.plan.definitions.int
-                    && field_type != self.plan.definitions.boolean)
+                || ![
+                    self.plan.definitions.int,
+                    self.plan.definitions.boolean,
+                    self.plan.definitions.long,
+                    self.plan.definitions.float,
+                    self.plan.definitions.double,
+                ]
+                .contains(&field_type)
             {
                 return Err(PickleError::UnsupportedTypeReference { ty: field_type });
             }
             self.same_class_field_target(
                 target,
-                source_ident.name,
+                source_name,
                 *prefix,
                 typed_assign.lhs,
                 field_type,

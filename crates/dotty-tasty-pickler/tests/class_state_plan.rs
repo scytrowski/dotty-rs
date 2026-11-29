@@ -2535,3 +2535,113 @@ fn numeric_field_increment_preserves_val_constructor_and_unsafe_initializer_boun
         }
     }
 }
+
+#[test]
+fn primitive_field_reads_and_assignments_preserve_receiver_and_shadowed_formal_identity() {
+    for (ty, value) in [
+        ("Int", "0"),
+        ("Boolean", "true"),
+        ("Long", "0L"),
+        ("Float", "0f"),
+        ("Double", "0.0"),
+    ] {
+        let source = format!(
+            "package example;class C {{private var value: {ty} = {value};def get(): {ty} = value;def explicit(): {ty} = this.value;def set(value: {ty}): Unit = this.value = value;def assign(x: {ty}): Unit = value = x}}"
+        );
+        let output = emit_class_state_source(&source, "C", "C.scala", None).unwrap();
+        let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+        let index = file.ast_address_index().unwrap();
+        let field = output.declarations()[2];
+        for (declaration, explicit) in output.declarations()[3..]
+            .iter()
+            .zip([false, true, true, false])
+        {
+            let method = index
+                .get(declaration.address)
+                .unwrap()
+                .decode_defdef_body()
+                .unwrap();
+            let rhs = method.rhs.unwrap();
+            let selected = if matches!(
+                file.render_name(method.name).unwrap().as_str(),
+                "set" | "assign"
+            ) {
+                let RawTree::LengthNode(assign) = rhs else {
+                    panic!()
+                };
+                let assigned = assign.decode_assign().unwrap();
+                let RawTree::Leaf(ref reference) = assigned.right else {
+                    panic!()
+                };
+                assert_eq!(reference.tag, TERMREFDIRECT_TAG);
+                // The parameter address must be a method-owned PARAM, not the field VALDEF.
+                let TermValue::AstRef(address) = reference.value else {
+                    panic!()
+                };
+                assert_ne!(address, field.address);
+                let parameter = output
+                    .declarations()
+                    .iter()
+                    .find(|p| {
+                        p.owner == declaration.symbol
+                            && index.get(p.address).unwrap().tag == PARAM_TAG
+                    })
+                    .unwrap();
+                assert_eq!(address, parameter.address);
+                assigned.left
+            } else {
+                rhs
+            };
+            let RawTree::NatAst {
+                tag,
+                value: field_name,
+                child,
+                ..
+            } = selected
+            else {
+                panic!()
+            };
+            assert_eq!(tag, SELECT_TAG);
+            assert_eq!(file.render_name(field_name).unwrap(), "value");
+            assert!(
+                matches!(*child,RawTree::Ast{tag,..} if tag==if explicit {THIS_TAG}else{QUALTHIS_TAG})
+            );
+        }
+    }
+}
+
+#[test]
+fn numeric_field_reads_reject_locals_and_formals_retargeted_to_the_field() {
+    for (ty, value) in [("Long", "1L"), ("Float", "-0.0f"), ("Double", "1.25")] {
+        let source = format!(
+            "package example;class C {{private var seed: {ty} = {value};def read(): {ty} = seed;def take(seed: {ty}): {ty} = seed;def local(): {ty} = {{val seed: {ty} = {value};seed}}}}"
+        );
+        for method in ["take", "local"] {
+            let error = emit_class_state_source(
+                &source,
+                "C",
+                "C.scala",
+                Some(TestCorruption::ShadowedFieldTarget {
+                    method,
+                    field_reader: "read",
+                    identifier: "seed",
+                }),
+            )
+            .unwrap_err();
+            assert!(
+                match method {
+                    "take" => matches!(
+                        error,
+                        PickleError::Reference {
+                            reason: ReferenceError::NotRegistered,
+                            ..
+                        }
+                    ),
+                    "local" => matches!(error, PickleError::BodyType { .. }),
+                    _ => false,
+                },
+                "{ty} {method}: {error:?}"
+            );
+        }
+    }
+}
