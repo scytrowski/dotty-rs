@@ -281,7 +281,6 @@ fn numeric_calls_reject_unsupported_signatures_and_arguments_before_artifacts() 
             format!("def id(x: {ty})(y: {ty}): {ty} = y; def f(x: {ty}): {ty} = id(x)(x)"),
             format!("def id(x: {ty}): {ty} = x; def f(x: Int): {ty} = id(x)"),
             format!("def id(x: {ty}): {ty} = x; def f(x: {ty}): {ty} = id({{return x; x}})"),
-            format!("def sink(x: {ty}): Unit = (); def f(x: {ty}): Unit = sink(x)"),
         ]
         .into_iter()
         .enumerate()
@@ -314,13 +313,6 @@ fn numeric_calls_reject_unsupported_signatures_and_arguments_before_artifacts() 
                 1 => UnsupportedFeature::ResultTypeSyntax,
                 2 | 3 => UnsupportedFeature::ParameterClauses,
                 5 => UnsupportedFeature::BodyExpression,
-                6 => {
-                    assert!(
-                        matches!(detail, PickleError::BodyType { .. }),
-                        "{methods}: {detail:?}"
-                    );
-                    continue;
-                }
                 _ => unreachable!(),
             };
             assert!(

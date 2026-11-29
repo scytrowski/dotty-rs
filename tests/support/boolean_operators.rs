@@ -356,7 +356,6 @@ fn unsupported_boolean_shapes_reject_before_artifacts() {
         "def f(a: Boolean,b: Boolean): Int = a match {case n if a ^ {return 3; b} => 1;case _ => 2}",
         "def f(a: Boolean,b: Boolean): Int = {val x = {a & {return 3; b}; 7}; x}",
         "def f(a: Boolean,b: Boolean): Boolean = a match {case n => n & b;case _ => n | b}",
-        "def f(a: Boolean,b: Boolean): Unit = if a && b then () else ()",
         "def f(a: Int,b: Int): Int = a | b",
         "def f(b: Boolean): Boolean = true match {case n => n & b}",
     ] {

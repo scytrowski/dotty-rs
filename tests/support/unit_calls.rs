@@ -2,7 +2,11 @@ use dotty::core::SourceId;
 use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_class;
 #[test]
 fn unit_if_literals_compose_without_method_returns() {
-    for rhs in ["if b then () else ()", "if b then ()"] {
+    for rhs in [
+        "if b then () else ()",
+        "if b then ()",
+        "if b && b then () else ()",
+    ] {
         emit_paired_jvm_tasty_class(
             &format!("package example; class UnitCalls {{def f(b: Boolean): Unit = {rhs}}}"),
             "UnitCalls.scala",

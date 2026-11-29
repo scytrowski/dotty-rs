@@ -32,6 +32,64 @@ const NUMERIC_BLOCKS: &str = "package example\nclass NumericBlocks:\n  def run: 
 const RUN_SCALA_ORACLE: &str = "DOTTY_TASTY_PICKLER_RUN_SCALA_ORACLE";
 
 #[test]
+fn same_class_unit_call_signatures_keep_primitive_parameters_unit_result_and_receivers() {
+    use dotty_tasty::tasty::*;
+    let source = "package example\nclass Calls {\ndef sink(i: Int,l: Long,b: Boolean,f: Float,d: Double): Unit = ()\ndef qualified(i: Int,l: Long,b: Boolean,f: Float,d: Double): Unit = this.sink(i,l,b,f,d)\ndef unqualified(i: Int,l: Long,b: Boolean,f: Float,d: Double): Unit = sink(i,l,b,f,d)\ndef ping(): Unit = ()\ndef run(): Unit = ping()\n}";
+    let (_, output) = source_outputs_named(source, "Calls.scala", |_| {}).unwrap();
+    let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+    let index = file.ast_address_index().unwrap();
+    let mut calls = vec![];
+    for node in index.iter().filter(|node| node.tag == SELECTIN_TAG) {
+        let selected = node.decode_select_in().unwrap();
+        let Some(RenderedSignedName::Signed {
+            original,
+            signature,
+        }) = file.render_signed_name(selected.name).unwrap()
+        else {
+            panic!()
+        };
+        if original == "<init>" {
+            continue;
+        }
+        assert_eq!(signature.result, "scala.Unit");
+        let params = if original == "sink" {
+            vec![
+                "scala.Int",
+                "scala.Long",
+                "scala.Boolean",
+                "scala.Float",
+                "scala.Double",
+            ]
+        } else {
+            assert_eq!(original, "ping");
+            vec![]
+        };
+        assert_eq!(
+            signature.parameters,
+            params
+                .into_iter()
+                .map(|ty| RenderedParamSig::TermParameter(ty.into()))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            matches!(selected.underlying_type,RawTree::NatAst{tag:TYPEREFSYMBOL_TAG,value,..} if value==output.declarations()[0].address)
+        );
+        let RawTree::Ast { tag, .. } = selected.qualifier else {
+            panic!()
+        };
+        calls.push((original, tag));
+    }
+    assert_eq!(
+        calls,
+        [
+            ("sink".into(), THIS_TAG),
+            ("sink".into(), QUALTHIS_TAG),
+            ("ping".into(), QUALTHIS_TAG)
+        ]
+    );
+}
+
+#[test]
 fn same_class_unit_calls_validate_exact_borrowed_roots_and_limits() {
     for (ty, value) in [
         ("Int", "1"),
@@ -44,7 +102,6 @@ fn same_class_unit_calls_validate_exact_borrowed_roots_and_limits() {
             "package example\nclass Calls {{\ndef sink(x: {ty}): Unit = ()\ndef run(x: {ty}): Unit = {{this.sink(x); sink({value})}}\n}}"
         );
         let mut validated = false;
-        // Exercise the validation contract independently of subsequent encoding.
         let _output = source_outputs_named(&source, "Calls.scala", |plan| {
             let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
             let checked = plan.validate().unwrap();
@@ -55,7 +112,8 @@ fn same_class_unit_calls_validate_exact_borrowed_roots_and_limits() {
                 format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
             );
             validated = true;
-        });
+        })
+        .unwrap();
         assert!(validated, "{ty}");
         let error = source_outputs_named_with_limits(
             &source,

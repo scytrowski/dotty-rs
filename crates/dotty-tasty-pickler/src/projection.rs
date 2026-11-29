@@ -1544,7 +1544,9 @@ impl<'a> EncodingContext<'a> {
                     }
                 })?);
             }
-            let result_signature = if primitive_types.contains(&signature.result) {
+            let result_signature = if primitive_types.contains(&signature.result)
+                || signature.result == c.definitions.unit
+            {
                 c.primitive_type_name(signature.result)?
             } else {
                 let Type::TypeRef {

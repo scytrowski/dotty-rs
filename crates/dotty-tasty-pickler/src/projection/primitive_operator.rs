@@ -437,6 +437,8 @@ impl<'a> EncodingContext<'a> {
             Builtin::Float
         } else if ty == self.definitions.double {
             Builtin::Double
+        } else if ty == self.definitions.unit {
+            Builtin::Unit
         } else {
             return Err(PickleError::UnsupportedTypeReference { ty });
         };

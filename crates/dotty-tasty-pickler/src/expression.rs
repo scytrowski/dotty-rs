@@ -1015,6 +1015,7 @@ fn lower_expression_inner(
             context.definitions().long,
             context.definitions().float,
             context.definitions().double,
+            context.definitions().unit,
         ]
         .contains(&tree.ty)
         {
