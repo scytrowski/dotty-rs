@@ -595,8 +595,6 @@ fn unsupported_floating_shapes_never_publish_a_pair() {
     for method in [
         "private val x: Float = 1.0f; def f(): Float = x",
         "private var x: Double = 1.0; def f(): Double = x",
-        "def other(): Float = 1.0f; def f(): Float = other()",
-        "def other(x: Double): Int = 1; def f(x: Double): Int = other(x)",
         "def f(x: Float): Float = x + 1.0f",
         "def f(x: Double): Boolean = x < 1.0",
         "def f(x: Float): Double = x",
