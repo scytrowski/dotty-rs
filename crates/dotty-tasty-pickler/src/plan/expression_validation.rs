@@ -566,8 +566,14 @@ impl Validator<'_, '_> {
         let immutable_planned_reference_field = self.reference_fields.contains(&target)
             && record.flags.is_empty()
             && self.is_planned_sibling_class_type(field.declared_type, None);
-        if result_type != p.definitions.int
-            && result_type != p.definitions.boolean
+        if ![
+            p.definitions.int,
+            p.definitions.boolean,
+            p.definitions.long,
+            p.definitions.float,
+            p.definitions.double,
+        ]
+        .contains(&result_type)
             && !immutable_planned_reference_field
         {
             return Err(PickleError::UnsupportedTypeReference { ty: result_type });

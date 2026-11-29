@@ -164,6 +164,21 @@ impl Validator<'_, '_> {
                     });
                 };
                 let symbol = self.symbol(*target)?;
+                if symbol.kind == SymbolKind::Field && self.class_members.is_some() {
+                    if self.unqualified_name_is_shadowed(source.name, method) {
+                        return Err(PickleError::Reference {
+                            symbol: *target,
+                            reason: crate::ReferenceError::NotRegistered,
+                        });
+                    }
+                    return self.same_class_field_target(
+                        *target,
+                        source.name,
+                        *prefix,
+                        typed_id,
+                        result_type,
+                    );
+                }
                 let formal = symbol.kind == SymbolKind::Parameter
                     && method
                         .parameter_clauses
@@ -199,6 +214,57 @@ impl Validator<'_, '_> {
                         reason: crate::ReferenceError::NotRegistered,
                     });
                 }
+            }
+            (TreeKind::Select(source), TreeKind::Select(value)) => {
+                if source.name != value.name || source.backquoted != value.backquoted {
+                    return Err(PickleError::SourceShape {
+                        tree: source_id,
+                        expected: SourceRole::Body,
+                    });
+                }
+                self.charge(1)?;
+                if !visited.insert(value.qualifier) {
+                    return Err(PickleError::RepeatedExpression {
+                        tree: value.qualifier,
+                    });
+                }
+                let source_receiver = self.source_tree(source.qualifier)?;
+                let receiver =
+                    p.typed_ast
+                        .try_get(value.qualifier)
+                        .ok_or(PickleError::InvalidTypedTree {
+                            tree: value.qualifier,
+                        })?;
+                if !matches!(source_receiver.kind, TreeKind::This(this) if this.qual.is_none())
+                    || !matches!(receiver.kind, TreeKind::This(this) if this.qual.is_none())
+                {
+                    return Err(
+                        self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
+                    );
+                }
+                self.source_typed_binding(source.qualifier, value.qualifier)?;
+                self.paired_source_typed_span(
+                    source_receiver.position,
+                    receiver.position,
+                    value.qualifier,
+                )?;
+                let Type::TermRef {
+                    prefix,
+                    target: TermRefTarget::Symbol(target),
+                } = self.ty(typed.ty)?
+                else {
+                    return Err(PickleError::BodyType {
+                        tree: typed_id,
+                        ty: typed.ty,
+                    });
+                };
+                if !matches!(self.ty(receiver.ty)?, Type::ThisType {class} if *class == p.class) {
+                    return Err(PickleError::Reference {
+                        symbol: *target,
+                        reason: crate::ReferenceError::Owner,
+                    });
+                }
+                self.same_class_field_target(*target, source.name, *prefix, typed_id, result_type)?;
             }
             _ => {
                 return Err(

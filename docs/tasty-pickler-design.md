@@ -1135,3 +1135,20 @@ The compact reference and actual Rust producer gate each execute independent
 Java/Scala clients against originals and rebuilt from-TASTy classes. Tests check
 V descriptors, exact loads/call targets, empty join stacks, ordered argument and
 callee effects, exceptions, bindings, read-only failure, limits and determinism.
+
+## Private mutable numeric fields
+
+The [numeric-field contract](jvm-tasty-numeric-fields.md) extends class-state
+validation to explicit private mutable Long/Float/Double fields with directly
+matching literals. It authenticates exact typed constants and source values,
+including floating bits and bounded unsuffixed Double spelling. Constructor
+parameter and immutable-field lanes retain their earlier bounds.
+
+Canonical field-target checks now serve numeric leaves and assignment targets.
+Explicit-this assignments also complete the Int/Boolean field path, retaining
+separate field/formal/local identities. Projection reuses reserved field labels,
+existing numeric type/literal forms and name-bearing SELECT under ASSIGN; no new
+wire model is introduced. Integration verifies initialization order, J/F/D
+Fieldrefs, one/two-slot kinds and exact branch frames, effects/exceptions, limits,
+read-only rejection and deterministic output. Actual Rust originals and separate
+from-TASTy classes pass independent pinned Scala/Java consumers.

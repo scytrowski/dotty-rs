@@ -500,6 +500,11 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// preserve evaluation order and exceptions without introducing boxed Unit values.
 /// Primitive operators and supported primitive-selector matches are accepted
 /// only when both producers validate the same roots.
+/// Private mutable fields may have explicit Int/Boolean/Long/Float/Double types.
+/// New numeric fields require directly matching literal initializers; no numeric
+/// constructor parameter types or immutable numeric fields are added. Reads and
+/// writes use implicit current `this` or explicit unqualified `this`, preserving
+/// field/formal/local identity even when names shadow one another.
 /// Ordinary same-class applications support one plain list of
 /// Int/Boolean/Long/Float/Double parameters and a result from that set or Unit,
 /// with implicit current `this` or explicit unqualified `this`. Function, receiver
@@ -512,6 +517,16 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// Boolean matches may omit a final fallback only when authenticated unguarded cases cover both values and the final case has no guard; guarded cases guarantee no coverage.
 /// The callback keeps the borrowed session alive
 /// for the entire planning receipt lifetime.
+///
+/// ```
+/// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_class};
+/// let source = "package example; class State { private var value: Double = -0.0d; \
+///     def set(value: Double): Unit = this.value = value; def get(): Double = value }";
+/// let pair = emit_paired_jvm_tasty_class(source, "State.scala", SourceId::from_index(0))?;
+/// assert_eq!(pair.classfile_path(), "example/State.class");
+/// assert_eq!(pair.tasty_path(), "example/State.tasty");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn with_paired_jvm_tasty_class_plan<R>(
     source_text: &str,
     source_name: &str,

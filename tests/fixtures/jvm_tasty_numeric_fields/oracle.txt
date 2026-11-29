@@ -1,0 +1,28 @@
+Scala 3.9.0 / TASTy 28.9.0: semantic numeric field excerpts
+Selected complete definitions; the signed-numeric raw printer is not used.
+
+    private[this] var whole: scala.Long = 9000000000L
+    private[this] var fraction: scala.Float = -0.0f
+    private[this] var precise: scala.Double = 4.9E-324
+    private[this] var copied: scala.Long = -9223372036854775808L
+
+    def explicitL(): scala.Long = this.whole
+
+    def setL(whole: scala.Long): scala.Unit = this.whole = whole
+
+    def chooseSet(`b₄`: scala.Boolean, `l₂`: scala.Long, `f₂`: scala.Float, `d₂`: scala.Double): scala.Unit = {
+      NumericFields.this.whole = if (`b₄`) `l₂` else NumericFields.this.whole
+      NumericFields.this.fraction = if (`b₄`) `f₂` else NumericFields.this.fraction
+      NumericFields.this.precise = if (`b₄`) `d₂` else NumericFields.this.precise
+    }
+
+    def copy(): scala.Long = {
+      NumericFields.this.copied = NumericFields.this.whole
+      NumericFields.this.copied
+    }
+
+    def exceptional(`l₅`: scala.Long, `z₂`: scala.Int, `d₅`: scala.Double): scala.Unit = {
+      NumericFields.this.whole = NumericFields.this.markL(`l₅`)
+      NumericFields.this.fraction = NumericFields.this.failF(`z₂`)
+      NumericFields.this.precise = NumericFields.this.markD(`d₅`)
+    }

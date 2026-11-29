@@ -1320,8 +1320,7 @@ impl<'a> EncodingContext<'a> {
                     info: field_record.info,
                 });
             };
-            let primitive_field = field_type == context.definitions.int
-                || field_type == context.definitions.boolean;
+            let primitive_field = [context.definitions.int, context.definitions.boolean, context.definitions.long, context.definitions.float, context.definitions.double].contains(&field_type);
             let same_package_reference_field = field_record.flags.is_empty()
                 && matches!(
                     context.store.types.try_get(field_type),

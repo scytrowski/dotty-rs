@@ -307,11 +307,29 @@ fn lower_expression_inner(
             .ok_or(PickleError::InvalidTypedTree {
                 tree: assignment.lhs,
             })?;
-        let TreeKind::Ident(ident) = &lhs.kind else {
-            return Err(PickleError::Unsupported {
-                feature: UnsupportedFeature::BodyExpression,
-                symbol: Some(method),
-            });
+        let (name, receiver_type) = match &lhs.kind {
+            TreeKind::Ident(ident) => (ident.name, None),
+            TreeKind::Select(select) => {
+                budget.visit(select.qualifier, depth)?;
+                let receiver =
+                    ast.try_get(select.qualifier)
+                        .ok_or(PickleError::InvalidTypedTree {
+                            tree: select.qualifier,
+                        })?;
+                if !matches!(receiver.kind, TreeKind::This(this) if this.qual.is_none()) {
+                    return Err(PickleError::Unsupported {
+                        feature: UnsupportedFeature::BodyExpression,
+                        symbol: Some(method),
+                    });
+                }
+                (select.name, Some(receiver.ty))
+            }
+            _ => {
+                return Err(PickleError::Unsupported {
+                    feature: UnsupportedFeature::BodyExpression,
+                    symbol: Some(method),
+                });
+            }
         };
         let Some(Type::TermRef {
             prefix,
@@ -364,13 +382,16 @@ fn lower_expression_inner(
         let authenticated_mutable_reference_assignment =
             mutable_counter_assignment.is_some() || conditional_mutable_assignment.is_some();
         let lhs = match symbol.kind {
-            dotty_core::SymbolKind::Local if authenticated_mutable_reference_assignment => {
+            dotty_core::SymbolKind::Local
+                if authenticated_mutable_reference_assignment && receiver_type.is_none() =>
+            {
                 context.local_reference(target, None)?
             }
             dotty_core::SymbolKind::Local
-                if symbol.owner == Some(method)
+                if receiver_type.is_none()
+                    && symbol.owner == Some(method)
                     && symbol.flags == dotty_core::SymbolFlags::MUTABLE
-                    && symbol.name == ident.name
+                    && symbol.name == name
                     && *prefix == context.definitions().no_prefix
                     && matches!(symbol.info, SymbolInfo::Complete(ty) if ty == context.definitions().boolean || ty == context.definitions().int || ty == context.definitions().long || ty == context.definitions().float || ty == context.definitions().double) =>
             {
@@ -391,20 +412,20 @@ fn lower_expression_inner(
                 };
                 if symbol.owner != Some(class)
                     || symbol.flags != dotty_core::SymbolFlags::MUTABLE
-                    || symbol.name != ident.name
+                    || symbol.name != name
                     || !matches!(
                         store.types.try_get(*prefix),
                         Some(Type::ThisType { class: prefix_class }) if *prefix_class == class
                     )
-                    || (field_type != context.definitions().int
-                        && field_type != context.definitions().boolean)
+                    || receiver_type.is_some_and(|ty| !matches!(store.types.try_get(ty), Some(Type::ThisType {class: receiver_class}) if *receiver_class == class))
+                    || ![context.definitions().int, context.definitions().boolean, context.definitions().long, context.definitions().float, context.definitions().double].contains(&field_type)
                 {
                     return Err(PickleError::Reference {
                         symbol: target,
                         reason: crate::ReferenceError::Metadata,
                     });
                 }
-                context.same_class_field_select(class, target, false)?
+                context.same_class_field_select(class, target, receiver_type.is_some())?
             }
             _ => {
                 return Err(PickleError::Reference {

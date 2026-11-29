@@ -236,10 +236,14 @@ pub enum ClassMemberPicklePlan {
     },
 }
 
-/// Additive, read-only class-state contract. This plan deliberately has no
-/// serializer entry point yet: #1390 validates the producer facts needed by
-/// subsequent field and constructor emission increments while preserving the
-/// existing output path byte-for-byte.
+/// Borrowed source-ordered class-state input for validation and bounded TASTy output.
+/// [`Self::validate`] checks canonical field, method and constructor identities;
+/// the resulting receipt can serialize the supported class through
+/// [`ValidatedClassStatePlan::pickle`]. Private Int/Boolean fields retain their
+/// existing literal/constructor-input contracts. Mutable Long/Float/Double fields
+/// require explicit types and directly matching literals, with exact floating bits.
+/// This does not widen immutable numeric fields or constructor parameter types.
+/// Validation is read-only; all stores, roots and bindings must share one session.
 pub struct ClassStatePicklePlan<'a> {
     /// Borrowed canonical semantic store; all plan identities must belong to it.
     pub store: &'a SemanticStore,
@@ -313,6 +317,32 @@ impl ClassStateValidator<'_, '_> {
             } else {
                 value
             })
+        }
+    }
+
+    fn source_double_literal(&self, literal: &dotty_core::ast::NumberLiteral) -> Option<u64> {
+        if !matches!(literal.kind, NumberKind::Decimal | NumberKind::Floating) {
+            return None;
+        }
+        let text = self.plan.store.names.try_resolve(literal.text)?;
+        if text.len() > self.limits.max_name_bytes {
+            return None;
+        }
+        text.replace('_', "")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(f64::to_bits)
+    }
+
+    fn constant_has_type(&self, value: &Constant, expected: TypeId) -> bool {
+        match value {
+            Constant::Int(_) => expected == self.plan.definitions.int,
+            Constant::Boolean(_) => expected == self.plan.definitions.boolean,
+            Constant::Long(_) => expected == self.plan.definitions.long,
+            Constant::FloatBits(_) => expected == self.plan.definitions.float,
+            Constant::DoubleBits(_) => expected == self.plan.definitions.double,
+            _ => false,
         }
     }
 
@@ -500,11 +530,7 @@ impl ClassStateValidator<'_, '_> {
                 matches!(
                     &initializer.kind,
                     TreeKind::Literal(literal) if &literal.value == value
-                ) && match value {
-                    Constant::Int(_) => expected == self.plan.definitions.int,
-                    Constant::Boolean(_) => expected == self.plan.definitions.boolean,
-                    _ => false,
-                }
+                ) && self.constant_has_type(value, expected)
             }
             _ => self.same_canonical_type(actual, expected),
         }
@@ -2096,7 +2122,22 @@ impl ClassStateValidator<'_, '_> {
         let is_int = self.same_canonical_type(field.declared_type, self.plan.definitions.int);
         let is_boolean =
             self.same_canonical_type(field.declared_type, self.plan.definitions.boolean);
-        let reference_field = if !is_int && !is_boolean {
+        let is_numeric = [
+            self.plan.definitions.long,
+            self.plan.definitions.float,
+            self.plan.definitions.double,
+        ]
+        .iter()
+        .any(|&ty| self.same_canonical_type(field.declared_type, ty));
+        // This increment adds mutable numeric fields, without widening the
+        // existing immutable-reference or constructor-input contracts.
+        if is_numeric && !is_var {
+            return Err(PickleError::Unsupported {
+                feature: UnsupportedFeature::ClassField,
+                symbol: Some(field.symbol),
+            });
+        }
+        let reference_field = if !is_int && !is_boolean && !is_numeric {
             let is_var = definition.metadata.modifiers.as_slice() == [Modifier::Var];
             if is_var {
                 return Err(PickleError::Unsupported {
@@ -2187,16 +2228,16 @@ impl ClassStateValidator<'_, '_> {
             (
                 TreeKind::PhaseSpecific(UntypedNode::Number(source_literal)),
                 TreeKind::Literal(literal),
-            ) if is_int
-                && matches!(literal.value, Constant::Int(value) if self.source_int_literal(source_literal) == Some(value)) =>
+            ) if (is_int
+                && matches!(literal.value, Constant::Int(value) if self.source_int_literal(source_literal) == Some(value)))
+                || (field.declared_type == self.plan.definitions.double
+                    && matches!(literal.value, Constant::DoubleBits(bits) if self.source_double_literal(source_literal) == Some(bits))) =>
                 {}
             (TreeKind::Literal(source_literal), TreeKind::Literal(literal))
-                if matches!(
-                    (&literal.value, is_int),
-                    (Constant::Int(_), true) | (Constant::Boolean(_), false)
-                ) && source_literal.value == literal.value => {}
+                if self.constant_has_type(&literal.value, field.declared_type)
+                    && source_literal.value == literal.value => {}
             (TreeKind::Ident(source_ident), TreeKind::Ident(typed_ident))
-                if source_ident.name == typed_ident.name =>
+                if !is_numeric && source_ident.name == typed_ident.name =>
             {
                 let Some(Type::TermRef {
                     prefix,
@@ -2226,7 +2267,7 @@ impl ClassStateValidator<'_, '_> {
                 }
             }
             (TreeKind::Ident(source_ident), TreeKind::Literal(literal))
-                if !is_int
+                if is_boolean
                     && matches!(literal.value, Constant::Boolean(value)
                         if self.plan.store.names.try_resolve(source_ident.name.text())
                             == Some(if value { "true" } else { "false" })) => {}

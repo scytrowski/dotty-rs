@@ -159,3 +159,16 @@ explicit unqualified `this` compose with locals, conditions, matches, guards,
 loops and ordinary local returns. Argument order, callee mutations, eager and
 short-circuit effects, exceptions and Unit discard are checked on original JVM
 output and classes rebuilt independently from Rust TASTy by pinned Scala 3.9.
+
+## Paired private numeric fields
+
+The paired source subset includes private mutable Long/Float/Double fields with
+explicit types and matching literal initializers. Existing lowering retains J/F/D
+descriptors, private mutable storage, source initialization order, exact getfield/
+putfield targets, temporary kinds and Long/Double two-slot widths. Primitive
+field reads and writes support implicit or explicit current `this`, including
+setters whose parameter shadows the field name. No lowering instruction or
+frontend contract is added. Numeric constructor parameters, immutable numeric
+fields and computed/field-dependent initializers remain outside this paired
+increment. Independent Scala/Java clients execute original Rust and separately
+rebuilt from-TASTy classes with JDK verification enabled.
