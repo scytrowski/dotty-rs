@@ -1,0 +1,12 @@
+Scala 3.9.0 / TASTy 28.9.0: semantic Unit call excerpts
+Selected complete definitions; the signed-numeric raw printer is not used.
+
+    def forward(`i₂`: scala.Int, `l₂`: scala.Long, `b₂`: scala.Boolean, `f₂`: scala.Float, `d₂`: scala.Double): scala.Unit = this.sink(`i₂`, `l₂`, `b₂`, `f₂`, `d₂`)
+
+    def ordered(`i₃`: scala.Int, `l₃`: scala.Long, `b₃`: scala.Boolean, `f₃`: scala.Float, `d₃`: scala.Double): scala.Unit = UnitCalls.this.sink(UnitCalls.this.markI(`i₃`), UnitCalls.this.markL(`l₃`), UnitCalls.this.markB(`b₃`), UnitCalls.this.markF(`f₃`), UnitCalls.this.markD(`d₃`))
+
+    def noarg(): scala.Unit = UnitCalls.this.ping()
+
+    def choose(`b₄`: scala.Boolean): scala.Unit = if (`b₄`) UnitCalls.this.ping() else this.ping()
+
+    def returned(): scala.Unit = return UnitCalls.this.ping()
