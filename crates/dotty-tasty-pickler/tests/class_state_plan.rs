@@ -2250,3 +2250,288 @@ fn signed_and_full_width_int_literals_keep_exact_source_values() {
         .unwrap();
     });
 }
+
+#[test]
+fn numeric_mutable_field_literals_preserve_exact_values_and_modifiers() {
+    for (ty, literal, tag, expected) in [
+        (
+            "Long",
+            "-9223372036854775808L",
+            LONGCONST_TAG,
+            TermValue::LongInt(i64::MIN),
+        ),
+        (
+            "Long",
+            "9223372036854775807L",
+            LONGCONST_TAG,
+            TermValue::LongInt(i64::MAX),
+        ),
+        (
+            "Long",
+            "0xffffffffffffffffL",
+            LONGCONST_TAG,
+            TermValue::LongInt(-1),
+        ),
+        (
+            "Long",
+            "0x8000000000000000L",
+            LONGCONST_TAG,
+            TermValue::LongInt(i64::MIN),
+        ),
+        (
+            "Long",
+            "9_000_000_000L",
+            LONGCONST_TAG,
+            TermValue::LongInt(9_000_000_000),
+        ),
+        ("Float", "0.0f", FLOATCONST_TAG, TermValue::Int(0)),
+        ("Float", "-0.0f", FLOATCONST_TAG, TermValue::Int(i32::MIN)),
+        ("Float", "1.4e-45f", FLOATCONST_TAG, TermValue::Int(1)),
+        (
+            "Float",
+            "3.4028235e38f",
+            FLOATCONST_TAG,
+            TermValue::Int(0x7f7fffff),
+        ),
+        (
+            "Float",
+            "-1.5F",
+            FLOATCONST_TAG,
+            TermValue::Int((-1.5f32).to_bits() as i32),
+        ),
+        ("Double", "0.0d", DOUBLECONST_TAG, TermValue::LongInt(0)),
+        (
+            "Double",
+            "-0.0d",
+            DOUBLECONST_TAG,
+            TermValue::LongInt(i64::MIN),
+        ),
+        ("Double", "4.9e-324", DOUBLECONST_TAG, TermValue::LongInt(1)),
+        (
+            "Double",
+            "1.7976931348623157e308",
+            DOUBLECONST_TAG,
+            TermValue::LongInt(0x7fefffffffffffff),
+        ),
+        (
+            "Double",
+            "1.25",
+            DOUBLECONST_TAG,
+            TermValue::LongInt(1.25f64.to_bits() as i64),
+        ),
+    ] {
+        let source = format!("package example;class C {{private var x: {ty} = {literal}}}");
+        let output = emit_class_state_source(&source, "C", "C.scala", None).unwrap();
+        let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+        let index = file.ast_address_index().unwrap();
+        let DefinitionBody::ValDef {
+            type_tree,
+            rhs,
+            tail,
+            ..
+        } = index
+            .get(output.declarations()[2].address)
+            .unwrap()
+            .decode_definition_body()
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(raw_tree_tag(&type_tree), IDENTTPT_TAG);
+        let RawTree::Leaf(value) = rhs.unwrap() else {
+            panic!()
+        };
+        assert_eq!((value.tag, value.value), (tag, expected), "{ty} {literal}");
+        assert_eq!(
+            tail.iter()
+                .map(|t| match t {
+                    DefinitionTail::Modifier(tag) => *tag,
+                    _ => panic!(),
+                })
+                .collect::<Vec<_>>(),
+            [PRIVATE_TAG, LOCAL_TAG, MUTABLE_TAG]
+        );
+    }
+}
+
+fn with_numeric_field_plan(text: &str, f: impl FnOnce(&ClassStatePicklePlan<'_>)) {
+    with_frontend(text, |ast, source, index, definitions, typer| {
+        let (class, members, constructor, bindings) =
+            class_state_plan(ast, source, index, definitions, typer, "C", "C.scala");
+        f(&ClassStatePicklePlan {
+            store: typer.store(),
+            definitions,
+            source_ast: ast,
+            typed_ast: typer.typed_ast(),
+            source_index: index,
+            typed_bindings: &bindings,
+            source: SourceMetadata {
+                id: source,
+                name: "C.scala".into(),
+            },
+            class,
+            class_tree: class_tree_for(ast, source, index, class),
+            constructor,
+            members: &members,
+        });
+    });
+}
+
+#[test]
+fn numeric_field_validation_rejects_corrupt_initializers_and_metadata_read_only() {
+    for (ty, value) in [("Long", "9L"), ("Float", "-0.0f"), ("Double", "1.25")] {
+        let source = format!(
+            "package example;class C {{private var x: {ty} = {value};private var other: Double = 2.5}}"
+        );
+        with_numeric_field_plan(&source, |plan| {
+            let before = format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast);
+            let checked = plan.validate().unwrap();
+            assert!(std::ptr::eq(checked.plan().store, plan.store));
+            let ClassMemberPicklePlan::Field(field) = plan.members[0] else {
+                panic!()
+            };
+            let ClassMemberPicklePlan::Field(other) = plan.members[1] else {
+                panic!()
+            };
+            let TreeKind::ValDef(def) = &plan.source_ast.get(field.source_tree).kind else {
+                panic!()
+            };
+            let rhs = def.rhs.unwrap();
+            for mode in 0..6 {
+                let mut typed = clone_typed_ast(plan.typed_ast);
+                let mut source = clone_untyped_ast(plan.source_ast);
+                let mut bindings = Bindings::default();
+                for (id, _) in plan.source_ast.iter() {
+                    if let Some(t) = plan.typed_bindings.typed_at(plan.source.id, id) {
+                        bindings.0.insert((plan.source.id, id), t);
+                    }
+                }
+                let members = plan.members.to_vec();
+                match mode {
+                    0 => {
+                        let TreeKind::Literal(l) = &mut typed.get_mut(field.typed_initializer).kind
+                        else {
+                            panic!()
+                        };
+                        l.value = Constant::Boolean(true);
+                    }
+                    1 => typed.get_mut(field.typed_initializer).ty = plan.definitions.boolean,
+                    2 => {
+                        typed.get_mut(field.typed_initializer).position =
+                            typed.get(other.typed_initializer).position
+                    }
+                    3 => {
+                        bindings.0.remove(&(plan.source.id, rhs));
+                    }
+                    4 => {
+                        source.get_mut(rhs).kind = plan
+                            .source_ast
+                            .get({
+                                let TreeKind::ValDef(d) =
+                                    &plan.source_ast.get(other.source_tree).kind
+                                else {
+                                    panic!()
+                                };
+                                d.rhs.unwrap()
+                            })
+                            .kind
+                            .clone()
+                    }
+                    5 => {
+                        let TreeKind::ValDef(d) = &mut source.get_mut(field.source_tree).kind
+                        else {
+                            panic!()
+                        };
+                        d.metadata.visibility = None;
+                    }
+                    _ => unreachable!(),
+                }
+                let candidate = ClassStatePicklePlan {
+                    source_ast: &source,
+                    typed_ast: &typed,
+                    typed_bindings: &bindings,
+                    members: &members,
+                    source: plan.source.clone(),
+                    constructor: plan.constructor.clone(),
+                    ..*plan
+                };
+                let error = candidate.validate().err().unwrap();
+                assert!(
+                    match mode {
+                        0 | 4 => matches!(
+                            error,
+                            PickleError::Unsupported {
+                                feature: UnsupportedFeature::UnsafeFieldInitializer,
+                                ..
+                            }
+                        ),
+                        1 => matches!(error, PickleError::FieldType { .. }),
+                        2 => matches!(error, PickleError::FieldInitializerSpan { .. }),
+                        3 => matches!(error, PickleError::FieldInitializerBinding { .. }),
+                        5 => matches!(
+                            error,
+                            PickleError::Unsupported {
+                                feature: UnsupportedFeature::ClassField,
+                                ..
+                            }
+                        ),
+                        _ => false,
+                    },
+                    "{ty} mode {mode}: {error:?}"
+                );
+            }
+            assert!(matches!(
+                plan.validate_with_limits(ValidationLimits {
+                    max_items: 0,
+                    ..Default::default()
+                }),
+                Err(PickleError::LimitExceeded {
+                    kind: LimitKind::Items,
+                    limit: 0
+                })
+            ));
+            assert_eq!(
+                before,
+                format!("{:?}{:?}{:?}", plan.store, plan.source_ast, plan.typed_ast)
+            );
+        });
+    }
+}
+
+#[test]
+fn numeric_field_increment_preserves_val_constructor_and_unsafe_initializer_boundaries() {
+    for (ty, value) in [("Long", "1L"), ("Float", "1f"), ("Double", "1.0")] {
+        let immutable = format!("package example;class C {{private val x: {ty} = {value}}}");
+        let error = emit_class_state_source(&immutable, "C", "C.scala", None).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PickleError::Unsupported {
+                    feature: UnsupportedFeature::ClassField,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        let constructor =
+            format!("package example;class C(x: {ty}) {{private var y: {ty} = {value}}}");
+        with_numeric_field_plan(&constructor, |plan| {
+            assert!(matches!(
+                plan.validate(),
+                Err(PickleError::UnsupportedTypeReference { .. })
+            ))
+        });
+        for initializer in ["x".to_owned(), format!("{{val y: {ty} = {value};y}}")] {
+            let source = format!("package example;class C {{private var x: {ty} = {initializer}}}");
+            with_numeric_field_plan(&source, |plan| {
+                assert!(matches!(
+                    plan.validate(),
+                    Err(PickleError::Unsupported {
+                        feature: UnsupportedFeature::UnsafeFieldInitializer,
+                        ..
+                    })
+                ))
+            });
+        }
+    }
+}

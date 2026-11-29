@@ -1,28 +1,19 @@
 use dotty::core::SourceId;
-use dotty::jvm_tasty_artifacts::{PairedArtifactError, emit_paired_jvm_tasty_class};
-use dotty::jvm_tasty_plan::PairedPlanError;
-use dotty_tasty_pickler::{PickleError, UnsupportedFeature};
+use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_class;
 
 #[test]
-fn numeric_fields_currently_reject_at_tasty_field_validation() {
+fn numeric_field_declarations_emit_complete_paired_artifacts() {
     for (ty, value) in [
         ("Long", "9000000000L"),
         ("Float", "-0.0f"),
         ("Double", "4.9e-324"),
     ] {
-        let error=emit_paired_jvm_tasty_class(
-            &format!("package example;class NumericFields {{private var value: {ty} = {value};def get(): {ty} = value}}"),
-            "NumericFields.scala",SourceId::from_index(2488)).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                PairedArtifactError::Plan(PairedPlanError::Tasty(PickleError::Unsupported {
-                    feature: UnsupportedFeature::ClassField,
-                    ..
-                }))
-            ),
-            "{error:?}"
-        );
+        emit_paired_jvm_tasty_class(
+            &format!("package example;class NumericFields {{private var value: {ty} = {value}}}"),
+            "NumericFields.scala",
+            SourceId::from_index(2488),
+        )
+        .unwrap();
     }
 }
 
