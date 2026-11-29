@@ -925,7 +925,8 @@ impl Validator<'_, '_> {
                     MethodKind::Contextual | MethodKind::Implicit
                 )
         ) || signature.params.len() != target_method.parameter_clauses[0].len()
-            || !primitive_types.contains(&signature.result)
+            || (!primitive_types.contains(&signature.result)
+                && signature.result != p.definitions.unit)
             || ((signature.result != p.definitions.int
                 || signature
                     .params
@@ -1910,8 +1911,10 @@ impl Validator<'_, '_> {
             return self.validate_unit_expression(rhs, body, method, depth, seen);
         }
         if result_type == p.definitions.unit
-            && matches!(source_rhs.kind, TreeKind::Block(_))
-            && matches!(node.kind, TreeKind::Block(_))
+            && matches!(
+                (&source_rhs.kind, &node.kind),
+                (TreeKind::Block(_), TreeKind::Block(_)) | (TreeKind::If(_), TreeKind::If(_))
+            )
         {
             let mut local_visited = HashSet::new();
             let seen = visited.as_deref_mut().unwrap_or(&mut local_visited);
@@ -2210,7 +2213,9 @@ impl Validator<'_, '_> {
                 None
             }
             (TreeKind::Apply(_), TreeKind::Apply(_)) => {
-                if ![p.definitions.int, p.definitions.boolean].contains(&result_type) {
+                if ![p.definitions.int, p.definitions.boolean, p.definitions.unit]
+                    .contains(&result_type)
+                {
                     return Err(PickleError::BodyType {
                         tree: body,
                         ty: node.ty,
