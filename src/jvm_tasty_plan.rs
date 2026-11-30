@@ -1206,6 +1206,7 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
         .map(|source_class| source_class.class)
         .collect::<Vec<_>>();
     let mut drafts = Vec::with_capacity(source_classes.len());
+    let mut primitive_local_values = Vec::new();
     for (class_index, source_class) in source_classes.into_iter().enumerate() {
         let TreeKind::TypeDef(class_definition) = &parsed.ast.get(source_class.tree).kind else {
             return Err(PairedPlanError::BatchClass {
@@ -1443,7 +1444,7 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                     // constructor-result Blocks. The cross-class contract
                     // authenticates the ordered Counter.set statements and
                     // local initializer receipts before acceptance.
-                    let locals = match &parsed.ast.get(rhs).kind {
+                    let mut locals = match &parsed.ast.get(rhs).kind {
                         TreeKind::Block(block)
                             if (1..=2).contains(&block.stats.len())
                                 && block.stats.iter().all(|declaration| {
@@ -1613,6 +1614,59 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                         }
                         _ => Vec::new(),
                     };
+                    // Ordinary primitive locals use the same canonical typer
+                    // bindings as the one-class coordinator. Reference locals
+                    // still require the bounded constructor receipts above.
+                    for (source_tree, _) in parsed.ast.iter() {
+                        let Some(binding) = typer.typed_local_binding_at(source_id, source_tree)
+                        else {
+                            continue;
+                        };
+                        let symbol = typer.store().symbols.get(binding.symbol());
+                        let SymbolInfo::Complete(ty) = symbol.info else {
+                            continue;
+                        };
+                        if symbol.owner != Some(method)
+                            || !([
+                                definitions.int,
+                                definitions.boolean,
+                                definitions.long,
+                                definitions.float,
+                                definitions.double,
+                            ]
+                            .contains(&ty)
+                                || matches!(
+                                    typer.store().types.try_get(ty),
+                                    Some(Type::Constant(
+                                        dotty_core::Constant::Int(_)
+                                            | dotty_core::Constant::Boolean(_)
+                                            | dotty_core::Constant::Long(_)
+                                            | dotty_core::Constant::FloatBits(_)
+                                            | dotty_core::Constant::DoubleBits(_)
+                                    ))
+                                ))
+                        {
+                            continue;
+                        }
+                        if !locals.iter().any(|local| local.symbol == binding.symbol()) {
+                            locals.push(JvmLocalBinding::ordinary(
+                                binding.declaration(),
+                                binding.symbol(),
+                                symbol.flags.contains(SymbolFlags::MUTABLE),
+                            ));
+                        }
+                        primitive_local_values.push((
+                            source_id,
+                            method,
+                            LocalValueBinding {
+                                source_tree,
+                                symbol: binding.symbol(),
+                                typed_declaration: binding.declaration(),
+                                scope: binding.scope(),
+                            },
+                        ));
+                    }
+                    locals.sort_unstable_by_key(|local| local.declaration.index());
                     jvm_methods.push(JvmMethodPlan {
                         method,
                         parameters,
@@ -2044,7 +2098,7 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                     })
             })
             .collect(),
-        local_values: constructor_call_proofs
+        local_values: primitive_local_values.into_iter().chain(constructor_call_proofs
             .iter()
             .flat_map(|proof| {
                 let mut locals = if let Some(local) = proof.argument_proof().local_val() {
@@ -2103,7 +2157,7 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                     )
                 })
             })
-            .collect(),
+            ).collect(),
         local_counter_initializers: constructor_call_proofs
             .iter()
             .flat_map(|proof| {
