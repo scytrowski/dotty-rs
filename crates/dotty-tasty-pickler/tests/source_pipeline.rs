@@ -6455,3 +6455,52 @@ fn boolean_eager_operators_reject_forged_trees_and_limits() {
         );
     }
 }
+
+#[test]
+fn method_only_plans_accept_unary_primitive_constructor_inputs() {
+    use dotty_tasty::tasty::*;
+    for ty in ["Int", "Boolean", "Long", "Float", "Double"] {
+        let source = format!(
+            "package example;class Input(seed: {ty}) {{def identity(seed: {ty}): {ty} = seed}}"
+        );
+        let (skeleton, output) = source_outputs_named(&source, "Input.scala", |_| {}).unwrap();
+        let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+        let index = file.ast_address_index().unwrap();
+        let parameters = skeleton
+            .declarations()
+            .iter()
+            .filter(|d| index.get(d.address).unwrap().tag == PARAM_TAG)
+            .collect::<Vec<_>>();
+        assert_eq!(parameters.len(), 3);
+        assert_ne!(parameters[0].owner, parameters[1].owner);
+        for parameter in parameters {
+            let body = index
+                .get(parameter.address)
+                .unwrap()
+                .decode_parameter()
+                .unwrap()
+                .decode_body()
+                .unwrap();
+            let RawTree::NatAst { value, .. } = body.type_tree else {
+                panic!()
+            };
+            assert_eq!(file.render_name(value).unwrap(), ty);
+        }
+    }
+}
+
+#[test]
+fn method_only_non_int_constructor_inputs_retain_unary_bound() {
+    for ty in ["Boolean", "Long", "Float", "Double"] {
+        let source = format!(
+            "package example;class Input(first: {ty},second: Int) {{def identity(value: {ty}): {ty} = value}}"
+        );
+        assert!(matches!(
+            source_outputs_named(&source, "Input.scala", |_| {}),
+            Err(PickleError::Unsupported {
+                feature: UnsupportedFeature::PrimaryConstructorInput,
+                ..
+            })
+        ));
+    }
+}

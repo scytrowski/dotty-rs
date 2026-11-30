@@ -1473,6 +1473,22 @@ impl<'a> Validator<'_, 'a> {
         Ok(*symbol)
     }
 
+    // Exact canonical primitive identities shared by constructor declaration and
+    // selected-constructor argument checks. Unit is never an input type.
+    fn primitive_constructor_input(&self, ty: TypeId) -> Result<Option<SymbolId>, PickleError> {
+        [
+            (self.plan.definitions.int, Builtin::Int, "Int"),
+            (self.plan.definitions.boolean, Builtin::Boolean, "Boolean"),
+            (self.plan.definitions.long, Builtin::Long, "Long"),
+            (self.plan.definitions.float, Builtin::Float, "Float"),
+            (self.plan.definitions.double, Builtin::Double, "Double"),
+        ]
+        .into_iter()
+        .find(|(expected, _, _)| ty == *expected)
+        .map(|(ty, builtin, name)| self.builtin(builtin, ty, name))
+        .transpose()
+    }
+
     fn scope(&self, owner: SymbolId) -> Result<&'a dotty_core::Scope, PickleError> {
         let scope = self
             .plan
@@ -2372,8 +2388,6 @@ impl<'a> Validator<'_, 'a> {
                 role: TypeRole::ConstructorSignature,
             });
         };
-        let int = self.builtin(Builtin::Int, self.plan.definitions.int, "Int")?;
-        let int_name = self.symbol(int)?.name;
         let mut seen_constructor = HashSet::new();
         let mut seen_template = HashSet::new();
         let mut reference_class = None;
@@ -2509,8 +2523,20 @@ impl<'a> Validator<'_, 'a> {
                     }
                 };
                 let signature_parameter = signature.params[signature_index];
-                let is_int = semantic_type == self.plan.definitions.int;
-                let _is_reference = if is_int {
+                let primitive = self.primitive_constructor_input(semantic_type)?;
+                if primitive.is_some()
+                    && semantic_type != self.plan.definitions.int
+                    && actual_parameters != 1
+                {
+                    return Err(self.unsupported(
+                        UnsupportedFeature::PrimaryConstructorInput,
+                        Some(constructor),
+                    ));
+                }
+                let primitive_name = primitive
+                    .map(|symbol| self.symbol(symbol).map(|symbol| symbol.name))
+                    .transpose()?;
+                let _is_reference = if primitive.is_some() {
                     false
                 } else {
                     let Type::TypeRef {
@@ -2580,15 +2606,14 @@ impl<'a> Validator<'_, 'a> {
                     }
                     true
                 };
-                if (is_int
-                    && (parameter_type.name != int_name
+                if (primitive.is_some()
+                    && (Some(parameter_type.name) != primitive_name
                         || !matches!(self.ty(signature_parameter.ty)?, Type::TypeRef { prefix, target: TypeRefTarget::Symbol(symbol) }
-                            if *prefix == self.plan.definitions.no_prefix && *symbol == int)
-                        || template_type.is_some_and(|ty| ty != self.plan.definitions.int)))
+                            if *prefix == self.plan.definitions.no_prefix && Some(*symbol) == primitive)
+                        || template_type.is_some_and(|ty| ty != semantic_type)))
                     || signature_parameter.name.as_name() != parameter.name.as_name()
                     || signature_parameter.erased
                     || signature_parameter.varargs
-                    || (is_int && semantic_type != self.plan.definitions.int)
                     || self
                         .scope(constructor)?
                         .lookup_all(parameter.name.as_name())

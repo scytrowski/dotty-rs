@@ -95,7 +95,15 @@ pub(crate) fn constructor_parameter_type_syntax<P: ConstructorParameterSource>(
 ) -> Result<AstLabel, PickleError> {
     let store = plan.store();
     let parameter_type = complete_type(store, parameter)?;
-    if parameter_type == plan.definitions().int {
+    if [
+        plan.definitions().int,
+        plan.definitions().boolean,
+        plan.definitions().long,
+        plan.definitions().float,
+        plan.definitions().double,
+    ]
+    .contains(&parameter_type)
+    {
         return if template_parameter {
             context.lower_type(parameter_type)
         } else {

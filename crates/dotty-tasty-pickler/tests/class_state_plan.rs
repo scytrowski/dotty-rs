@@ -2538,15 +2538,12 @@ fn numeric_field_validation_rejects_corrupt_initializers_and_metadata_read_only(
 }
 
 #[test]
-fn numeric_fields_preserve_constructor_and_unsafe_initializer_boundaries() {
+fn numeric_fields_preserve_unsafe_initializer_boundaries() {
     for (ty, value) in [("Long", "1L"), ("Float", "1f"), ("Double", "1.0")] {
         let constructor =
             format!("package example;class C(x: {ty}) {{private var y: {ty} = {value}}}");
         with_numeric_field_plan(&constructor, |plan| {
-            assert!(matches!(
-                plan.validate(),
-                Err(PickleError::UnsupportedTypeReference { .. })
-            ))
+            plan.validate().unwrap();
         });
         for (kind, initializer) in ["val", "var"].into_iter().flat_map(|kind| {
             ["x".to_owned(), format!("{{val y: {ty} = {value};y}}")]
@@ -2927,5 +2924,270 @@ fn field_copy_validation_authenticates_reference_and_receiver_edges_read_only() 
                 },
             );
         }
+    }
+}
+
+#[test]
+fn unary_primitive_inputs_keep_distinct_binders_and_exact_field_initializer_reference() {
+    for ty in ["Int", "Boolean", "Long", "Float", "Double"] {
+        for kind in ["val", "var"] {
+            let source = format!(
+                "package example;class C(seed: {ty}) {{private {kind} value: {ty} = seed}}"
+            );
+            with_numeric_field_plan(&source, |plan| {
+                let before = plan.store.checkpoint();
+                let constructor_parameter = plan.constructor.parameter_clauses[0][0];
+                let TreeKind::DefDef(constructor) =
+                    &plan.source_ast.get(plan.constructor.source_tree).kind
+                else {
+                    panic!()
+                };
+                let template_parameter = plan
+                    .source_index
+                    .symbol_at(plan.source.id, constructor.value_param_clauses[0][0])
+                    .unwrap();
+                assert_ne!(template_parameter, constructor_parameter);
+                let output = plan.validate().unwrap().pickle().unwrap();
+                let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+                let index = file.ast_address_index().unwrap();
+                let declaration = |symbol| {
+                    output
+                        .declarations()
+                        .iter()
+                        .find(|d| d.symbol == symbol)
+                        .unwrap()
+                };
+                let template = declaration(template_parameter);
+                let parameter = declaration(constructor_parameter);
+                assert_eq!(template.owner, plan.class);
+                assert_eq!(parameter.owner, plan.constructor.symbol);
+                assert_ne!(template.address, parameter.address);
+                for (declaration, expected_tag, expected_flags) in [
+                    (template, TYPEREF_TAG, vec![PRIVATE_TAG, LOCAL_TAG]),
+                    (parameter, IDENTTPT_TAG, vec![]),
+                ] {
+                    let body = index
+                        .get(declaration.address)
+                        .unwrap()
+                        .decode_parameter()
+                        .unwrap()
+                        .decode_body()
+                        .unwrap();
+                    let RawTree::NatAst { tag, value, .. } = body.type_tree else {
+                        panic!()
+                    };
+                    assert_eq!(tag, expected_tag);
+                    assert_eq!(file.render_name(value).unwrap(), ty);
+                    assert_eq!(
+                        body.tail
+                            .iter()
+                            .map(|t| match t {
+                                DefinitionTail::Modifier(tag) => *tag,
+                                _ => panic!(),
+                            })
+                            .collect::<Vec<_>>(),
+                        expected_flags
+                    );
+                }
+                let ClassMemberPicklePlan::Field(field) = plan.members[0] else {
+                    panic!()
+                };
+                let DefinitionBody::ValDef {
+                    rhs: Some(RawTree::Leaf(value)),
+                    ..
+                } = index
+                    .get(declaration(field.symbol).address)
+                    .unwrap()
+                    .decode_definition_body()
+                    .unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(
+                    (value.tag, value.value),
+                    (TERMREFDIRECT_TAG, TermValue::AstRef(parameter.address))
+                );
+                assert_eq!(before, plan.store.checkpoint());
+            });
+        }
+    }
+}
+
+#[test]
+fn unary_primitive_constructor_corruption_is_rejected_read_only() {
+    for ty in ["Int", "Boolean", "Long", "Float", "Double"] {
+        let source =
+            format!("package example;class C(seed: {ty}) {{private val value: {ty} = seed}}");
+        with_mutable_frontend(
+            &source,
+            "C",
+            "C.scala",
+            |store,
+             ast,
+             source,
+             index,
+             definitions,
+             typed_ast,
+             class,
+             members,
+             constructor,
+             bindings| {
+                let parameter = constructor.parameter_clauses[0][0];
+                let TreeKind::DefDef(definition) = &ast.get(constructor.source_tree).kind else {
+                    panic!()
+                };
+                let parameter_tree = definition.value_param_clauses[0][0];
+                let template_parameter = index.symbol_at(source, parameter_tree).unwrap();
+                let original_parameter = store.symbols.get(parameter).clone();
+                let original_template = store.symbols.get(template_parameter).clone();
+                let original_constructor = store.symbols.get(constructor.symbol).clone();
+                let ClassMemberPicklePlan::Field(field) = members[0] else {
+                    panic!()
+                };
+                let TreeKind::ValDef(field_definition) = &ast.get(field.source_tree).kind else {
+                    panic!()
+                };
+                let rhs = field_definition.rhs.unwrap();
+                let wrong_type = if ty == "Int" {
+                    definitions.boolean
+                } else {
+                    definitions.int
+                };
+                for mode in 0..10 {
+                    let mut typed = clone_typed_ast(typed_ast);
+                    let mut source_ast = clone_untyped_ast(ast);
+                    let mut edges = bindings.clone();
+                    match mode {
+                        0 => {
+                            store.symbols.get_mut(parameter).info = SymbolInfo::Complete(wrong_type)
+                        }
+                        1 => {
+                            let SymbolInfo::Complete(signature) = original_constructor.info else {
+                                panic!()
+                            };
+                            let Type::Method(mut signature) = store.types.get(signature).clone()
+                            else {
+                                panic!()
+                            };
+                            signature.params[0].ty = wrong_type;
+                            store.symbols.get_mut(constructor.symbol).info =
+                                SymbolInfo::Complete(store.types.alloc(Type::Method(signature)));
+                        }
+                        2 => {
+                            store.symbols.get_mut(template_parameter).info =
+                                SymbolInfo::Complete(wrong_type)
+                        }
+                        3 | 4 => {
+                            typed.get_mut(field.typed_initializer).ty =
+                                store.types.alloc(Type::TermRef {
+                                    prefix: if mode == 3 {
+                                        definitions.no_prefix
+                                    } else {
+                                        definitions.object_type
+                                    },
+                                    target: TermRefTarget::Symbol(if mode == 3 {
+                                        template_parameter
+                                    } else {
+                                        parameter
+                                    }),
+                                })
+                        }
+                        5 => {
+                            let TreeKind::Ident(ident) =
+                                &mut typed.get_mut(field.typed_initializer).kind
+                            else {
+                                panic!()
+                            };
+                            ident.name = store.symbols.get(field.symbol).name;
+                        }
+                        6 => {
+                            edges.0.remove(&(source, rhs));
+                        }
+                        7 => typed.get_mut(field.typed_initializer).position = None,
+                        8 => store.symbols.get_mut(parameter).owner = Some(class),
+                        9 => {
+                            let TreeKind::ValDef(def) = &ast.get(parameter_tree).kind else {
+                                panic!()
+                            };
+                            let TreeKind::Ident(ident) = &mut source_ast.get_mut(def.tpt).kind
+                            else {
+                                panic!()
+                            };
+                            ident.name = store
+                                .types
+                                .get(wrong_type)
+                                .reference_symbol()
+                                .map(|s| store.symbols.get(s).name)
+                                .unwrap();
+                        }
+                        _ => unreachable!(),
+                    }
+                    let before = format!("{store:?}{typed:?}{source_ast:?}");
+                    let candidate = ClassStatePicklePlan {
+                        store,
+                        definitions,
+                        source_ast: &source_ast,
+                        typed_ast: &typed,
+                        source_index: index,
+                        typed_bindings: &edges,
+                        source: SourceMetadata {
+                            id: source,
+                            name: "C.scala".into(),
+                        },
+                        class,
+                        class_tree: class_tree_for(ast, source, index, class),
+                        constructor: constructor.clone(),
+                        members: &members,
+                    };
+                    let error = candidate
+                        .validate()
+                        .err()
+                        .expect("forged constructor input must fail");
+                    assert!(
+                        match mode {
+                            0..=2 | 9 =>
+                                matches!(error, PickleError::UnsupportedTypeReference { .. }),
+                            3..=5 => matches!(
+                                error,
+                                PickleError::Unsupported {
+                                    feature: UnsupportedFeature::UnsafeFieldInitializer,
+                                    ..
+                                }
+                            ),
+                            6 => matches!(
+                                error,
+                                PickleError::FieldInitializerBinding { actual: None, .. }
+                            ),
+                            7 => matches!(error, PickleError::FieldInitializerSpan { .. }),
+                            8 => matches!(error, PickleError::Owner { .. }),
+                            _ => false,
+                        },
+                        "{ty} mode {mode}: {error:?}"
+                    );
+                    assert_eq!(before, format!("{store:?}{typed:?}{source_ast:?}"));
+                    *store.symbols.get_mut(parameter) = original_parameter.clone();
+                    *store.symbols.get_mut(template_parameter) = original_template.clone();
+                    *store.symbols.get_mut(constructor.symbol) = original_constructor.clone();
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn non_int_primitive_inputs_do_not_expand_constructor_arity() {
+    for ty in ["Boolean", "Long", "Float", "Double"] {
+        let source = format!(
+            "package example;class C(first: {ty},second: Int) {{private val value: {ty} = first}}"
+        );
+        with_numeric_field_plan(&source, |plan| {
+            assert!(matches!(
+                plan.validate(),
+                Err(PickleError::Unsupported {
+                    feature: UnsupportedFeature::PrimaryConstructorInput,
+                    ..
+                })
+            ))
+        });
     }
 }

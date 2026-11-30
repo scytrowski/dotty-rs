@@ -13,7 +13,7 @@ use dotty_core::{
 };
 
 use crate::{
-    Builtin, LimitKind, PickleError, SourceRole, SourceTypedBindings, TypeRole, UnsupportedFeature,
+    LimitKind, PickleError, SourceRole, SourceTypedBindings, TypeRole, UnsupportedFeature,
 };
 
 use super::{SourceMetadata, ValidationLimits};
@@ -1120,22 +1120,6 @@ impl ClassStateValidator<'_, '_> {
         let mut signature_index = 0;
         let mut reference_parameter_count = 0usize;
         let mut reference_class = None;
-        let int_name = self
-            .plan
-            .store
-            .symbols
-            .get(
-                self.plan
-                    .store
-                    .types
-                    .get(self.plan.definitions.int)
-                    .reference_symbol()
-                    .ok_or(PickleError::BuiltinIdentity {
-                        builtin: Builtin::Int,
-                        ty: self.plan.definitions.int,
-                    })?,
-            )
-            .name;
         for (clause_index, (trees, symbols)) in definition
             .value_param_clauses
             .iter()
@@ -1269,8 +1253,26 @@ impl ClassStateValidator<'_, '_> {
                 };
                 let signature_param = signature.params[signature_index];
                 let parameter_type = self.completed(symbol)?;
-                let is_int = self.same_canonical_type(parameter_type, self.plan.definitions.int);
-                let is_reference = if is_int {
+                let primitive = [
+                    self.plan.definitions.int,
+                    self.plan.definitions.boolean,
+                    self.plan.definitions.long,
+                    self.plan.definitions.float,
+                    self.plan.definitions.double,
+                ]
+                .into_iter()
+                .find(|&ty| self.same_canonical_type(parameter_type, ty));
+                if primitive.is_some_and(|ty| ty != self.plan.definitions.int) && item_count != 1 {
+                    return Err(PickleError::Unsupported {
+                        feature: UnsupportedFeature::PrimaryConstructorInput,
+                        symbol: Some(plan.symbol),
+                    });
+                }
+                let primitive_name = primitive
+                    .and_then(|ty| self.plan.store.types.get(ty).reference_symbol())
+                    .map(|symbol| self.symbol(symbol).map(|symbol| symbol.name))
+                    .transpose()?;
+                let is_reference = if primitive.is_some() {
                     false
                 } else {
                     let (target_class, _) =
@@ -1289,8 +1291,8 @@ impl ClassStateValidator<'_, '_> {
                         ) {
                             return Err(PickleError::IncompleteType { ty });
                         }
-                        if is_int {
-                            if !self.same_canonical_type(ty, self.plan.definitions.int) {
+                        if let Some(expected) = primitive {
+                            if !self.same_canonical_type(ty, expected) {
                                 return Err(PickleError::UnsupportedTypeReference { ty });
                             }
                         } else if !self.same_exact_type_ref(ty, parameter_type) {
@@ -1313,12 +1315,13 @@ impl ClassStateValidator<'_, '_> {
                     }
                     reference_parameter_count += 1;
                 }
-                if (is_int && tpt.name != int_name)
+                if (primitive.is_some() && Some(tpt.name) != primitive_name)
                     || signature_param.name.as_name() != parameter.name.as_name()
                     || signature_param.erased
                     || signature_param.varargs
-                    || (is_int
-                        && !self.same_canonical_type(signature_param.ty, self.plan.definitions.int))
+                    || primitive.is_some_and(|expected| {
+                        !self.same_canonical_type(signature_param.ty, expected)
+                    })
                 {
                     return Err(PickleError::UnsupportedTypeReference { ty: parameter_type });
                 }
@@ -2352,8 +2355,7 @@ impl ClassStateValidator<'_, '_> {
                         fields_seen,
                         source_rhs,
                     )?;
-                } else if is_numeric
-                    || *prefix != self.plan.definitions.no_prefix
+                } else if *prefix != self.plan.definitions.no_prefix
                     || fields_seen.contains(target)
                     || self.symbol(*target)?.kind != SymbolKind::Parameter
                     || self.symbol(*target)?.owner != Some(constructor.symbol)
