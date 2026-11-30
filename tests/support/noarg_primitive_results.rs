@@ -61,9 +61,50 @@ fn noarg_result_matrix_characterizes_the_existing_paired_boundary() {
             );
             assert_eq!(
                 result.is_ok(),
-                ty == "Int",
+                ["Int", "Boolean"].contains(&ty),
                 "{ty}, style {style}: {result:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn noarg_tasty_selections_preserve_exact_result_and_owner() {
+    use dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan;
+    use dotty_tasty::tasty::*;
+    for (ty, literal) in RESULTS {
+        for style in 0..7 {
+            with_paired_jvm_tasty_batch_plan(
+                &source(ty, literal, style),
+                "Results.scala",
+                SOURCE_ID,
+                |batch| {
+                    let validated = batch.classes[1].tasty_plan.plan().validate().unwrap();
+                    let output = validated.pickle().unwrap();
+                    let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+                    let index = file.ast_address_index().unwrap();
+                    let signed: Vec<_> = index
+                        .iter()
+                        .filter(|n| n.tag == SELECTIN_TAG)
+                        .filter_map(|n| {
+                            file.names()
+                                .render_signed_name(n.decode_select_in().unwrap().name)
+                                .unwrap()
+                        })
+                        .collect();
+                    assert!(
+                        signed.contains(&RenderedSignedName::Signed {
+                            original: "get".into(),
+                            signature: RenderedNameSignature {
+                                result: format!("scala.{ty}"),
+                                parameters: vec![],
+                            }
+                        }),
+                        "{ty}: {signed:?}"
+                    );
+                },
+            )
+            .unwrap();
         }
     }
 }

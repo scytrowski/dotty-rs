@@ -1683,7 +1683,16 @@ impl<'a> EncodingContext<'a> {
                         && signature.params[0].ty == c.definitions.int
                         && signature.result == c.definitions.unit
                 } else {
-                    signature.params.is_empty() && signature.result == c.definitions.int
+                    signature.params.is_empty()
+                        && [
+                            c.definitions.int,
+                            c.definitions.boolean,
+                            c.definitions.long,
+                            c.definitions.float,
+                            c.definitions.double,
+                            c.definitions.unit,
+                        ]
+                        .contains(&signature.result)
                 };
             if !signature_matches {
                 return Err(reference(method, ReferenceError::Metadata));
@@ -1693,9 +1702,10 @@ impl<'a> EncodingContext<'a> {
             // table and therefore to frozen TASTy bytes and linked UUIDs.
             let method_name = c.utf8(c.text(method_record.name.text())?)?;
             let scala = c.utf8("scala")?;
-            let int = c.utf8("Int")?;
-            let int_signature = c.intern(NameKey::Qualified(scala, int))?;
+            let result_type = signature.result;
             let (result_signature, parameters) = if unit_argument_call {
+                let int = c.utf8("Int")?;
+                let int_signature = c.intern(NameKey::Qualified(scala, int))?;
                 let unit = c.utf8("Unit")?;
                 let unit_signature = c.intern(NameKey::Qualified(scala, unit))?;
                 (
@@ -1708,7 +1718,7 @@ impl<'a> EncodingContext<'a> {
                     ],
                 )
             } else {
-                (int_signature, Vec::new())
+                (c.primitive_type_name(result_type)?, Vec::new())
             };
             let signed = c.intern(NameKey::SignedMany(
                 method_name,
