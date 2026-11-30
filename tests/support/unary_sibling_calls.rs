@@ -288,3 +288,273 @@ fn unary_sibling_encoded_calls_authenticate_slots_opcodes_refs_and_bounds() {
         }
     }
 }
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = emit_paired_jvm_tasty_batch(
+        include_str!("../fixtures/jvm_tasty_unary_sibling_calls/UnaryCalls.scala"),
+        "UnaryCalls.scala",
+        SOURCE_ID,
+    )
+    .unwrap();
+    assert_eq!(output.classes().len(), 11);
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-unary-sibling-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn unary_sibling_arguments_results_effects_aliases_and_nulls_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    let directory = write_fixture("java");
+    let compiled = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_unary_sibling_calls/JavaConsumer.java"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("JavaConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "OK 1124 checks"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn unary_sibling_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_unary_sibling_calls/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains("Original Rust unary sibling calls accepted by pinned Scala 3.9"));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn unary_sibling_missing_edges_and_foreign_formals_fail_read_only() {
+    use dotty::core::{
+        SymbolId, TreeId,
+        ast::{AstArena, TreeKind, Typed, Untyped},
+    };
+    use dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan;
+    use dotty_tasty_pickler::{
+        ClassMemberPicklePlan, ClassStatePicklePlan, PickleError, SourceTypedBindings,
+    };
+    struct Missing<'a> {
+        base: &'a dyn SourceTypedBindings,
+        removed: TreeId<Untyped>,
+    }
+    impl SourceTypedBindings for Missing<'_> {
+        fn typed_at(&self, s: SourceId, t: TreeId<Untyped>) -> Option<TreeId<Typed>> {
+            if t == self.removed {
+                None
+            } else {
+                self.base.typed_at(s, t)
+            }
+        }
+        fn planned_class_symbols(&self) -> &[SymbolId] {
+            self.base.planned_class_symbols()
+        }
+        fn planned_method_symbols(&self) -> &[SymbolId] {
+            self.base.planned_method_symbols()
+        }
+    }
+    for (input, literal, _) in &TYPES[..5] {
+        for style in [0, 2, 3] {
+            with_paired_jvm_tasty_batch_plan(&source(input,input,literal,style),"Unary.scala",SOURCE_ID,|batch| {
+                let raw=batch.classes[1].tasty_plan.plan();
+                let method=&batch.jvm_unit.classes[1].methods[0];
+                let root=method.body.unwrap();
+                let TreeKind::Apply(call)=&raw.typed_ast.get(root).kind else {panic!()};
+                let TreeKind::Select(select)=&raw.typed_ast.get(call.function).kind else {panic!()};
+                let ClassMemberPicklePlan::Method {source_tree,..}=raw.members.iter().find(|m|matches!(m,ClassMemberPicklePlan::Method {..})).unwrap() else {panic!()};
+                let TreeKind::DefDef(def)=&raw.source_ast.get(*source_tree).kind else {panic!()};
+                let rhs=def.rhs.unwrap();
+                let TreeKind::Apply(source_call)=&raw.source_ast.get(rhs).kind else {panic!()};
+                let TreeKind::Select(source_select)=&raw.source_ast.get(source_call.function).kind else {panic!()};
+                let before=raw.store.checkpoint();
+                for removed in [rhs,source_call.function,source_select.qualifier,source_call.args[0]] {
+                    let bindings=Missing {base:raw.typed_bindings,removed};
+                    let candidate=ClassStatePicklePlan {typed_bindings:&bindings,source:raw.source.clone(),constructor:raw.constructor.clone(),..*raw};
+                    let error=candidate.validate().and_then(|p|p.validate_method_bodies()).unwrap_err();
+                    assert!(matches!(error,PickleError::BodyBinding {tree,actual:None,..} if tree==removed) || matches!(error,PickleError::MissingBody {..}),"{input}/{style}: {error:?}");
+                }
+                for mutation in 0..3 {
+                    let mut typed=AstArena::new();for (_,node) in raw.typed_ast.iter(){typed.alloc(node.clone());}
+                    match mutation {
+                        0=>typed.get_mut(call.args[0]).ty=raw.typed_ast.get(batch.jvm_unit.classes[0].methods[0].body.unwrap()).ty,
+                        1=>typed.get_mut(select.qualifier).ty=raw.definitions.int,
+                        2=>typed.get_mut(root).ty=if *input=="Int" {raw.definitions.boolean}else{raw.definitions.int},
+                        _=>unreachable!(),
+                    }
+                    let candidate=ClassStatePicklePlan {typed_ast:&typed,source:raw.source.clone(),constructor:raw.constructor.clone(),..*raw};
+                    let error=candidate.validate().and_then(|p|p.validate_method_bodies()).unwrap_err();
+                    assert!(matches!(error,PickleError::Reference {..}|PickleError::BodyType {..}|PickleError::Unsupported {..}),"{input}/{style}/{mutation}: {error:?}");
+                }
+                assert_eq!(raw.store.checkpoint(),before);
+                batch.classes[1].tasty_plan.pickle().unwrap();
+            }).unwrap();
+        }
+    }
+}
+
+#[test]
+fn unary_sibling_output_is_deterministic_order_independent_and_limited_read_only() {
+    use dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan;
+    use dotty_tasty_pickler::{
+        LimitKind, PickleError, PickleLimits, ProjectionLimits, ValidationLimits,
+    };
+    for (input, literal, _) in &TYPES[..5] {
+        let source = source(input, input, literal, 5);
+        let a = emit_paired_jvm_tasty_batch(&source, "Unary.scala", SOURCE_ID).unwrap();
+        let b = emit_paired_jvm_tasty_batch(&source, "Unary.scala", SOURCE_ID).unwrap();
+        for (a, b) in a.classes().iter().zip(b.classes()) {
+            assert_eq!(a.classfile_bytes(), b.classfile_bytes());
+            assert_eq!(a.tasty_bytes(), b.tasty_bytes());
+        }
+        let (target, reader) = source.split_once(";class Reader").unwrap();
+        let renamed = format!(
+            "package example;class Reader{reader};{}",
+            target.strip_prefix("package example;").unwrap()
+        )
+        .replace("Target", "Provider")
+        .replace("Reader", "Client")
+        .replace("accept", "forwarded");
+        assert_eq!(
+            emit_paired_jvm_tasty_batch(&renamed, "Renamed.scala", SOURCE_ID)
+                .unwrap()
+                .classes()[0]
+                .classfile_path(),
+            "example/Client.class"
+        );
+        with_paired_jvm_tasty_batch_plan(&source, "Unary.scala", SOURCE_ID, |batch| {
+            let checked = batch.classes[1].tasty_plan;
+            let raw = checked.plan();
+            let before = raw.store.checkpoint();
+            assert_eq!(
+                raw.validate_with_limits(ValidationLimits {
+                    max_items: 0,
+                    ..Default::default()
+                })
+                .err()
+                .unwrap(),
+                PickleError::LimitExceeded {
+                    kind: LimitKind::Items,
+                    limit: 0
+                }
+            );
+            assert!(
+                checked
+                    .pickle_with_limits(PickleLimits {
+                        projection: ProjectionLimits {
+                            max_items: 0,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .is_err()
+            );
+            assert_eq!(before, raw.store.checkpoint());
+            checked.pickle().unwrap();
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn unary_sibling_calls_retain_argument_receiver_and_expression_boundaries() {
+    for (input, literal, _) in &TYPES[..5] {
+        let original = source(input, input, literal, 3);
+        for body in [
+            format!("inner.accept({literal})"),
+            "inner.accept((value))".into(),
+            format!("inner.accept((value: {input}))"),
+            "this.inner.accept(value)".into(),
+            "{inner.accept(value)}".into(),
+            "return inner.accept(value)".into(),
+            "if true then inner.accept(value) else inner.accept(value)".into(),
+            format!("{{val saved: {input} = value;inner.accept(saved)}}"),
+            "inner.accept(value,value)".into(),
+            "inner.accept()".into(),
+        ] {
+            let changed = original.replace("inner.accept(value)", &body);
+            assert!(
+                emit_paired_jvm_tasty_batch(&changed, "Unary.scala", SOURCE_ID).is_err(),
+                "{changed}"
+            );
+        }
+        let discarded = original.replace(
+            &format!("call(value: {input}): {input}"),
+            &format!("call(value: {input}): Unit"),
+        );
+        assert!(emit_paired_jvm_tasty_batch(&discarded, "Unary.scala", SOURCE_ID).is_err());
+        for changed in [
+            source(input, input, literal, 0).replace(
+                &format!("target: Target,value: {input}"),
+                &format!("target: Target,value: {input},unused: Int"),
+            ),
+            original.replace("def accept(", "private def accept("),
+            original.replace(
+                "class Target {",
+                &format!(
+                    "class Target {{def accept(extra: {}): {input} = {literal};",
+                    if *input == "Int" { "Boolean" } else { "Int" }
+                ),
+            ),
+        ] {
+            assert!(
+                emit_paired_jvm_tasty_batch(&changed, "Unary.scala", SOURCE_ID).is_err(),
+                "{changed}"
+            );
+        }
+    }
+}

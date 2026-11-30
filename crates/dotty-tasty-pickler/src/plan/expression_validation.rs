@@ -4530,6 +4530,55 @@ mod cross_class_target_signature_tests {
     use dotty_core::MethodType;
 
     #[test]
+    fn unary_signature_requires_exact_parameter_result_kind_and_flags() {
+        let mut store = dotty_core::SemanticStore::new();
+        let input = store.types.alloc(Type::NoType);
+        let output = store.types.alloc(Type::NoType);
+        let other = store.types.alloc(Type::NoType);
+        let signature_type = store.types.alloc(Type::NoType);
+        let name = dotty_core::TermName::new(store.names.intern("value"));
+        let signature = MethodType {
+            params: vec![dotty_core::MethodParam {
+                name,
+                ty: input,
+                erased: false,
+                varargs: false,
+            }],
+            result: output,
+            kind: MethodKind::Plain,
+        };
+        assert_eq!(
+            validate_cross_class_target_signature(signature_type, &signature, output, Some(input)),
+            Ok(())
+        );
+        for mutation in 0..7 {
+            let mut candidate = signature.clone();
+            match mutation {
+                0 => candidate.params[0].ty = other,
+                1 => candidate.result = other,
+                2 => candidate.kind = MethodKind::Contextual,
+                3 => candidate.params[0].erased = true,
+                4 => candidate.params[0].varargs = true,
+                5 => candidate.params.clear(),
+                6 => candidate.params.push(candidate.params[0].clone()),
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                validate_cross_class_target_signature(
+                    signature_type,
+                    &candidate,
+                    output,
+                    Some(input)
+                ),
+                Err(PickleError::MalformedType {
+                    ty: signature_type,
+                    role: TypeRole::Parameter
+                })
+            );
+        }
+    }
+
+    #[test]
     fn rejects_a_selected_method_with_a_nonempty_parameter_list() {
         let mut store = dotty_core::SemanticStore::new();
         let int_type = store.types.alloc(Type::NoType);
