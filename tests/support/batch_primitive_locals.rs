@@ -4,15 +4,12 @@ use dotty::jvm_tasty_artifacts::{emit_paired_jvm_tasty_batch, emit_paired_jvm_ta
 const SOURCE_ID: SourceId = SourceId::from_index(2497);
 
 #[test]
-fn ordinary_primitive_locals_reproduce_the_public_batch_boundary() {
+fn ordinary_primitive_locals_emit_through_the_public_batch_api() {
     for ty in ["Int", "Boolean", "Long", "Float", "Double"] {
-        for (i, body) in [
+        for body in [
             format!("{{val result: {ty} = x;result}}"),
             format!("{{val first: {ty} = x;var result: {ty} = first;result = x;result}}"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ] {
             let source = format!("package example;class Local {{def run(x: {ty}): {ty} = {body}}}");
             emit_paired_jvm_tasty_class(&source, "Local.scala", SOURCE_ID).unwrap();
             let result = emit_paired_jvm_tasty_batch(
@@ -20,18 +17,42 @@ fn ordinary_primitive_locals_reproduce_the_public_batch_boundary() {
                 "Local.scala",
                 SOURCE_ID,
             );
-            if i == 0 {
-                let error = result.unwrap_err();
-                assert!(
-                    format!("{error:?}")
-                        .contains("reference-local initializer has no planned helper receipt"),
-                    "{error:?}"
-                );
-            } else {
-                assert_eq!(result.unwrap().classes().len(), 2);
+            assert_eq!(result.unwrap().classes().len(), 2);
+        }
+    }
+}
+
+#[test]
+fn primitive_single_declaration_blocks_do_not_require_reference_factory_receipts() {
+    for (ty, literal) in [
+        ("Int", "7"),
+        ("Boolean", "true"),
+        ("Long", "9000000000L"),
+        ("Float", "-0.0f"),
+        ("Double", "4.9e-324"),
+    ] {
+        for kind in ["val", "var"] {
+            for annotation in [format!(": {ty}"), String::new()] {
+                for result in [ty, "Unit"] {
+                    let source = format!(
+                        "package example;class Local {{def run(): {result} = {{{kind} value{annotation} = {literal};value}}}};class Control {{def ready(): Int = 0}}"
+                    );
+                    emit_paired_jvm_tasty_batch(&source, "Local.scala", SOURCE_ID)
+                        .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+                }
             }
         }
     }
+}
+
+#[test]
+fn primitive_blocks_still_reject_unsupported_sibling_initializers() {
+    let source = "package example;class Other {def get(): Long = 1L};class Local {def run(other: Other): Long = {val value: Long = other.get();value}}";
+    let error = emit_paired_jvm_tasty_batch(source, "Local.scala", SOURCE_ID).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("TastyPlan(Unsupported { feature: BodyExpression,"),
+        "{error:?}"
+    );
 }
 
 #[test]
