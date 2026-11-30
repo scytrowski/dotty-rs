@@ -428,3 +428,6 @@ mod batch_primitive_patterns;
 
 #[path = "support/noarg_primitive_results.rs"]
 mod noarg_primitive_results;
+
+#[path = "support/unary_sibling_calls.rs"]
+mod unary_sibling_calls;
