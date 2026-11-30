@@ -42,6 +42,8 @@ Private immutable primitive fields in paired output follow
 initializers, the existing Int constructor input, and current-this reads.
 Direct copies of earlier initialized private primitive fields in both outputs
 follow [the field initializer contract](jvm-tasty-field-initializer-reads.md).
+Unary primitive constructor declarations, field copies and direct-formal source
+factories in both outputs follow [the constructor contract](jvm-tasty-unary-primitive-constructors.md).
 
 Float/Double method values, Int-match results and proved returning tails in paired
 output are covered by [`jvm-tasty-floating-values.md`](jvm-tasty-floating-values.md).

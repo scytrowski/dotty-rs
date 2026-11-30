@@ -254,7 +254,12 @@ in canonical source member order. Preserve
 exact constant values and floating bits, including signed zero and subnormals;
 unsuffixed decimal/exponent Double literals retain their bounded source spelling.
 Immutable fields omit MUTABLE in TASTy and cannot be assignment targets.
-New constructor parameter types are not added.
+A single plain Boolean/Long/Float/Double constructor input may initialize fields
+of its exact primitive type; existing Int constructor clauses retain their bounds.
+Template and constructor parameter identities remain separate. Unary same-batch
+factories may pass their exact method formal to `new Input(value)`; signed
+constructor selections retain that primitive type. New arities, accessor/default/
+contextual parameters and computed constructor arguments remain unsupported.
 Existing Int/Boolean fields retain their initializer contracts.
 
 Numeric reads and writes use exact planned field symbols through implicit current

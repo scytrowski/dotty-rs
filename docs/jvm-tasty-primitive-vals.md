@@ -75,3 +75,7 @@ A serial libtest run of the complete 84-test expression target passed in 150.67
 seconds while the other Scala groups ran concurrently. The manifest records
 that conservative measurement without changing target inventory or shard
 assignments; it is not a controlled performance comparison with earlier samples.
+
+The later [unary constructor extension](jvm-tasty-unary-primitive-constructors.md)
+adds one Boolean/Long/Float/Double input and exact parameter-to-field copies,
+including direct-formal same-batch `new` calls; other constructor bounds remain.

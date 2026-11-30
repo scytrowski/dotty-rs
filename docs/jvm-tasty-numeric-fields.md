@@ -78,3 +78,7 @@ without adding targets, rebalancing shards or regenerating historical baselines.
 
 The later [field initializer increment](jvm-tasty-field-initializer-reads.md) adds
 direct copies of earlier initialized private primitive fields for val/var.
+
+The later [unary constructor extension](jvm-tasty-unary-primitive-constructors.md)
+adds one Boolean/Long/Float/Double input and exact parameter-to-field copies,
+including direct-formal same-batch `new` calls; other constructor bounds remain.

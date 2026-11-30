@@ -730,7 +730,12 @@ where
     }
 }
 
-/// Exact source declaration for the existing canonical default constructor.
+/// Exact source declaration and ordered inputs for a bounded primary constructor.
+/// Supports the ordinary default constructor, one plain Int parameter clause,
+/// a single plain Boolean/Long/Float/Double input, and existing bounded same-batch
+/// reference forms. Parameter IDs are constructor-owned derived symbols from
+/// the same session, distinct from class-template binders. Accessor, default,
+/// contextual and curried input forms remain unsupported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DefaultConstructorPlan {
     /// Declaration identity involved in the operation, relative to the caller’s symbol table.
@@ -793,7 +798,7 @@ pub struct PicklePlan<'a> {
     pub class: SymbolId,
     /// Original source class declaration root in the session arena.
     pub class_tree: TreeId<Untyped>,
-    /// Canonical no-argument constructor identity and its original source tree.
+    /// Canonical bounded primary-constructor identity and original source tree.
     pub constructor: DefaultConstructorPlan,
     /// Declared methods in source or class-file order.
     pub methods: &'a [MethodPicklePlan],

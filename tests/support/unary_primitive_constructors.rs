@@ -621,3 +621,45 @@ fn unary_primitive_artifact_checker_rejects_wrong_loads_and_methodref_descriptor
     )
     .unwrap();
 }
+
+#[test]
+fn pinned_scala_consumes_original_and_rebuilt_unary_primitive_constructor_artifacts() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    for (label, single_inputs) in [("batch", false), ("single-inputs", true)] {
+        let directory = write_fixture(label);
+        if single_inputs {
+            // Each input class is compiled through the public single-class path.
+            // The already checked factory consumes those independent binary units.
+            for declaration in SOURCE.split("class ").skip(1).take(5) {
+                let source = format!("package example\nclass {declaration}");
+                let pair =
+                    emit_paired_jvm_tasty_class(&source, "PrimitiveConstructors.scala", SOURCE_ID)
+                        .unwrap();
+                std::fs::write(
+                    directory.join(pair.classfile_path()),
+                    pair.classfile_bytes(),
+                )
+                .unwrap();
+                std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+            }
+        }
+        let run = std::process::Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/jvm_tasty_unary_primitive_constructors/run.py"
+            ))
+            .arg(&directory)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        println!("{label}: {}", String::from_utf8_lossy(&run.stdout));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}

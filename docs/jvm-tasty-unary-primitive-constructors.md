@@ -51,5 +51,31 @@ Scala from-TASTy classes, with unchanged original hashes and JDK 21 verification
 Reuse existing strict targets and compact source/semantic excerpts, without
 binary fixtures or full compiler dumps.
 
-At this first increment the new constructor types still fail TASTy planning with
-UnsupportedTypeReference; reference acceptance does not imply Rust producer support.
+## Implemented verification
+
+Class-state and method-only tests cover all five primitive inputs, distinct
+binder owners/addresses, primitive PARAM syntax and exact initializer references.
+Corruption cases reject substituted parameter/signature/template types, prefixed
+or foreign-owner initializer targets, wrong names/spans/bindings and expanded
+non-Int arities, without mutating the session.
+
+The paired expression target covers exact field flags/descriptors, constructor
+stores, unary factory Methodrefs and typed loads, signed TASTy parameter names,
+fields-only and unused inputs, repeated copies, same-named method formals,
+renamed/reordered batches and fresh-session determinism. Missing Apply/Select/
+New/type/argument edges and forged caller formals fail before complete output.
+Post-encoding checks reject both wrong argument loads and wrong constructor
+Methodref descriptors for every primitive. Ordinary JDK execution and the pinned
+Scala gate use the same fixture: each independent client passes 930 checks on
+actual Rust originals and on independently rebuilt from-TASTy classes, both for
+one-session batches and for input classes compiled independently through the
+single-class API and consumed by the checked factory. Original hashes remain unchanged. Existing strict target inventory and shard assignments
+are retained; no new frontend or JVM lowering representation is introduced.
+
+
+The final 103-test expression target, including both source paths in the new
+Scala producer gate, passed serial libtest execution in 246.45 seconds while
+other release checks ran concurrently. The timing manifest records this sample
+without changing the 38-target inventory or four shard assignments. Estimated
+aggregate test time is 33.99 runner minutes and the maximum shard estimate
+is 10.64 minutes; this is not a controlled performance comparison.
