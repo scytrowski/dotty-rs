@@ -47,6 +47,9 @@ factories in both outputs follow [the constructor contract](jvm-tasty-unary-prim
 Ordinary primitive locals in multi-class paired output follow
 [the batch-local contract](jvm-tasty-batch-primitive-locals.md), including canonical
 bindings, mixed-width slots and the preserved reference-flow boundaries.
+Primitive pattern binders in multi-class output follow
+[the batch-pattern contract](jvm-tasty-batch-primitive-patterns.md), preserving
+the existing same-family pattern syntax and exact per-case identities.
 
 Float/Double method values, Int-match results and proved returning tails in paired
 output are covered by [`jvm-tasty-floating-values.md`](jvm-tasty-floating-values.md).

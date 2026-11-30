@@ -941,8 +941,11 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// use the original typer's exact declarations, symbols and lexical scopes in
 /// both producer plans. Their existing single-class primitive expressions,
 /// assignments, control flow, local returns and expected-Unit adaptation are
-/// supported in a batch as well. This does not authorize new pattern binders,
-/// reference-local flows or primitive local operands to constructors.
+/// supported in a batch as well. Existing primitive `match` binders also retain
+/// their exact source pattern, typed Bind, lexical scope and original typed
+/// CaseDef, including supported guards and nested matches. Synthetic children
+/// of implicit typed patterns gain no fabricated source mappings. This does not
+/// add pattern syntax, reference-local flows or primitive constructor operands.
 pub fn with_paired_jvm_tasty_batch_plan<R>(
     source_text: &str,
     source_name: &str,

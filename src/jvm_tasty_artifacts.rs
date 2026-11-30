@@ -186,7 +186,8 @@ pub fn emit_paired_jvm_tasty_class(
 /// passed semantic and byte-level validation.
 ///
 /// Ordinary Int/Boolean/Long/Float/Double local values and variables retain the
-/// same bounded body support as the one-class producer. Reference locals still
+/// same bounded body support as the one-class producer, including existing
+/// primitive pattern binders with their original case scopes. Reference locals still
 /// require their existing dedicated constructor-flow receipts. This function
 /// returns bytes in source class order and does not write files.
 ///
@@ -195,7 +196,9 @@ pub fn emit_paired_jvm_tasty_class(
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 ///
 /// let source = "package example;class Worker {\
-///     def echo(x: Long): Long = {var saved: Long = x;saved = x;saved}\
+///     def echo(x: Long): Long = x match {\
+///         case value: Long => {val saved: Long = value;saved}\
+///     }\
 /// };class Control {def ready(): Boolean = true}";
 /// let batch = emit_paired_jvm_tasty_batch(source, "Workers.scala", SourceId::from_index(1))?;
 /// assert_eq!(batch.classes().len(), 2);
