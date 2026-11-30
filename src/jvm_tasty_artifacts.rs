@@ -184,6 +184,24 @@ pub fn emit_paired_jvm_tasty_class(
 /// Emit every class and its source-defined TASTy sidecar from one shared
 /// frontend session. No class artifacts escape unless the complete batch has
 /// passed semantic and byte-level validation.
+///
+/// Ordinary Int/Boolean/Long/Float/Double local values and variables retain the
+/// same bounded body support as the one-class producer. Reference locals still
+/// require their existing dedicated constructor-flow receipts. This function
+/// returns bytes in source class order and does not write files.
+///
+/// ```
+/// use dotty::core::SourceId;
+/// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
+///
+/// let source = "package example;class Worker {\
+///     def echo(x: Long): Long = {var saved: Long = x;saved = x;saved}\
+/// };class Control {def ready(): Boolean = true}";
+/// let batch = emit_paired_jvm_tasty_batch(source, "Workers.scala", SourceId::from_index(1))?;
+/// assert_eq!(batch.classes().len(), 2);
+/// assert_eq!(batch.classes()[0].classfile_path(), "example/Worker.class");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn emit_paired_jvm_tasty_batch(
     source_text: &str,
     source_name: &str,

@@ -419,3 +419,6 @@ mod field_initializer_reads;
 
 #[path = "support/unary_primitive_constructors.rs"]
 mod unary_primitive_constructors;
+
+#[path = "support/batch_primitive_locals.rs"]
+mod batch_primitive_locals;

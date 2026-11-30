@@ -1,0 +1,18 @@
+Scala 3.9.0 / TASTy 28.9.0: batch primitive local excerpts
+  @scala.annotation.internal.SourceFile("BatchLocals.scala") class Factory() {
+    def makeI(seed: scala.Int): example.LocalI = new example.LocalI(seed)
+    def makeB(`seed₂`: scala.Boolean): example.LocalB = new example.LocalB(`seed₂`)
+    def makeL(`seed₃`: scala.Long): example.LocalL = new example.LocalL(`seed₃`)
+    def makeF(`seed₄`: scala.Float): example.LocalF = new example.LocalF(`seed₄`)
+    def makeD(`seed₅`: scala.Double): example.LocalD = new example.LocalD(`seed₅`)
+  @scala.annotation.internal.SourceFile("BatchLocals.scala") class LocalB(seed: scala.Boolean) {
+    def value(`x₂`: scala.Boolean): scala.Boolean = {
+  @scala.annotation.internal.SourceFile("BatchLocals.scala") class LocalD(seed: scala.Double) {
+    def value(`x₂`: scala.Double): scala.Double = {
+  @scala.annotation.internal.SourceFile("BatchLocals.scala") class LocalF(seed: scala.Float) {
+    def value(`x₂`: scala.Float): scala.Float = {
+  @scala.annotation.internal.SourceFile("BatchLocals.scala") class LocalI(seed: scala.Int) {
+    def value(`x₂`: scala.Int): scala.Int = {
+  @scala.annotation.internal.SourceFile("BatchLocals.scala") class LocalL(seed: scala.Long) {
+    def value(`x₂`: scala.Long): scala.Long = {
+  @scala.annotation.internal.SourceFile("BatchLocals.scala") class Mixed() {
