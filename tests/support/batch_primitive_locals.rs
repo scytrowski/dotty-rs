@@ -269,6 +269,18 @@ fn primitive_local_fixture_composes_with_all_five_existing_unary_factories() {
             "example/Mixed.class"
         ]
     );
+    let references = include_str!(
+        "../fixtures/jvm_tasty_reference_local_constructor_flows/CounterOwnerFactory.scala"
+    );
+    let source = format!(
+        "{references}\n\nclass Primitive {{def run(x: Double): Double = {{var result: Double = x;result = x;result}}}}\n"
+    );
+    let mixed = emit_paired_jvm_tasty_batch(&source, "Mixed.scala", SOURCE_ID).unwrap();
+    assert_eq!(mixed.classes().len(), 4);
+    assert_eq!(
+        mixed.classes()[3].classfile_path(),
+        "example/Primitive.class"
+    );
 }
 
 #[test]
@@ -420,6 +432,9 @@ fn batch_tasty_local_results_target_their_own_valdefs_and_preserve_mutability() 
                     assert_eq!(result.tag, TERMREFDIRECT_TAG);
                     let target = index.get(result.ast_ref().unwrap().address).unwrap();
                     assert_eq!(target.tag, VALDEF_TAG);
+                    // Nested decoders have relative offsets. The borrowed payload
+                    // must identify these exact declaration bytes, even when other
+                    // methods use the same local name and initializer.
                     assert!(std::ptr::eq(target.payload, local.payload));
                 }
             }
@@ -562,4 +577,85 @@ fn forged_batch_local_tasty_bindings_fail_read_only() {
         }
         batch.classes[0].tasty_plan.pickle().unwrap();
     }).unwrap();
+}
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let directory =
+        std::env::temp_dir().join(format!("dotty-batch-locals-{label}-{}", std::process::id()));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in fixture().classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn batch_primitive_locals_execute_with_the_mandatory_jdk_verifier() {
+    if !super::jdk_available() {
+        return;
+    }
+    let directory = write_fixture("java");
+    let source = directory.join("JavaConsumer.java");
+    std::fs::write(
+        &source,
+        include_str!("../fixtures/jvm_tasty_batch_primitive_locals/JavaConsumer.java"),
+    )
+    .unwrap();
+    let compile = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("JavaConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "OK 212 checks");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn pinned_scala_consumes_original_batch_locals_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_batch_primitive_locals/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains("Original Rust batch primitive locals accepted by pinned Scala 3.9"));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
 }

@@ -4429,8 +4429,8 @@ fn reference_local_factory_call(
     // Ordinary primitive locals have already been authenticated by the paired
     // plan. Leave these Blocks to the caller's recursive sibling-call audit;
     // only reference-local factories require a planned helper receipt here.
-    if let SymbolInfo::Complete(ty) = tasty.store.symbols.get(binding.symbol).info {
-        if primitive_descriptor(tasty.definitions, ty).is_some()
+    if let SymbolInfo::Complete(ty) = tasty.store.symbols.get(binding.symbol).info
+        && (primitive_descriptor(tasty.definitions, ty).is_some()
             || matches!(
                 tasty.store.types.try_get(ty),
                 Some(Type::Constant(
@@ -4440,10 +4440,9 @@ fn reference_local_factory_call(
                         | dotty_core::Constant::FloatBits(_)
                         | dotty_core::Constant::DoubleBits(_)
                 ))
-            )
-        {
-            return Ok(None);
-        }
+            ))
+    {
+        return Ok(None);
     }
     if binding.source_tree != *source_declaration || binding.typed_declaration != *typed_declaration
     {

@@ -1271,6 +1271,13 @@ input with a tighter resource budget.
 
 ## JVM output and paired artifacts
 
+The bounded multi-class producer also preserves ordinary Int/Boolean/Long/Float/Double
+local `val`/`var` bindings through both JVM and TASTy output, including the existing
+primitive assignments, control flow and expected-Unit adaptation. See
+[`jvm_tasty_artifacts::emit_paired_jvm_tasty_batch`] for a runnable example and the
+session-scoped [`jvm_tasty_plan::with_paired_jvm_tasty_batch_plan`] for borrowed
+plans. Existing constructor operands and reference-local proofs remain bounded.
+
 [`jvm`] accepts already-typed borrowed plans; it does not assemble the frontend.
 The current backend emits class-file major **65** (Java 21). This is independent
 of the broader structural class-file codec's supported versions.

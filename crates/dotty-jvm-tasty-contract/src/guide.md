@@ -56,6 +56,10 @@ Ordinary Int/Boolean/Long/Float/Double locals and pattern bindings retain exact 
 symbol identities across both plans. Ordinary bindings must also agree on
 mutability; pattern proofs include their original case and scope. A shared
 Integer verifier category does not make an Int local a valid Boolean binding.
+The multi-class artifact audit distinguishes these primitive locals, including
+expected-Unit wrappers, from reference-local factory Blocks. Primitive Blocks
+still undergo the recursive sibling-call audit and canonical stack-map checks;
+reference locals continue to require their dedicated receipts.
 
 Exhaustive Boolean matches retain their original typed cases in both plans.
 Both producers authenticate full unguarded Boolean coverage before accepting a

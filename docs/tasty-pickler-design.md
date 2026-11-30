@@ -1174,6 +1174,11 @@ checking private/final storage and constructor-only immutable writes.
 
 ## Unary primitive constructor inputs
 
+Ordinary primitive method-local bindings are also collected canonically by the
+multi-class paired coordinator; see [the batch-local contract](jvm-tasty-batch-primitive-locals.md).
+The pickler's existing local VALDEF/MUTABLE/ASSIGN and direct-reference encoding
+is reused. This does not expand constructor operands or reference-local proofs.
+
 The [unary constructor contract](jvm-tasty-unary-primitive-constructors.md)
 extends the existing plain Int input with one Boolean/Long/Float/Double formal.
 Class-state and method-only plans validate canonical template/constructor binders,

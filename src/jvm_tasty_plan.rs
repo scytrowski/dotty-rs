@@ -926,6 +926,13 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// remain distinct. New literal/computed/local operands, multiple primitive
 /// arguments, default/contextual/accessor inputs and nested helper extensions
 /// remain outside this bounded constructor slice.
+///
+/// Ordinary initialized Int/Boolean/Long/Float/Double `val` and `var` locals
+/// use the original typer's exact declarations, symbols and lexical scopes in
+/// both producer plans. Their existing single-class primitive expressions,
+/// assignments, control flow, local returns and expected-Unit adaptation are
+/// supported in a batch as well. This does not authorize new pattern binders,
+/// reference-local flows or primitive local operands to constructors.
 pub fn with_paired_jvm_tasty_batch_plan<R>(
     source_text: &str,
     source_name: &str,

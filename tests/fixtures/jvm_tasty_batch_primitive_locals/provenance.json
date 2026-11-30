@@ -1,0 +1,34 @@
+{
+  "compiler_artifacts_sha256": {
+    "compiler-interface-1.12.0.jar": "92f487a505eafdd0a033e4ff4f38a81509a655c76257c64e6808dd873cc145c3",
+    "scala-asm-9.9.0-scala-1.jar": "75ac366e8ecb691e06a7e85041eed0f67919a646e5262fa0901225698c104375",
+    "scala-library-3.9.0.jar": "b844bf6fb3080c73df6b9c523b7a69b9ef4a980bb15e5c37c35443d1d0b0e0cd",
+    "scala3-compiler_3-3.9.0.jar": "3e2c09a5ca6cef17a55f2f66e123815f9c4ea061fce20d0e9d2371989405a61a",
+    "scala3-interfaces-3.9.0.jar": "64dfde1d2c6309d65a01c5f3ea836137eb84338dcadeb16f85764561ef4e10db",
+    "scala3-library_3-3.9.0.jar": "9343f9651453945fc6a9b75bb4fd230418ee28a1f88ea28ee429f3ebe0511aba",
+    "tasty-core_3-3.9.0.jar": "66e12dda98bb23e864f3a31f8527c8338bf47bce9b85cc380b368c69c1ba8d0f",
+    "util-interface-1.11.5.jar": "1fc950a9e1a35385e79316e23c120d4fd184f6a7af0274e00a703b0dc76376af"
+  },
+  "input_sha256": {
+    "BatchLocals.scala": "fa93e855ad585fe03f012d4929d197350a7ffe264946b6ea9e2397eee43678d3",
+    "JavaConsumer.java": "da76250b2af92c7f7f047d049fd4795d53a73ab7a6b0373c7ebcee4f2ddd9140",
+    "ScalaConsumer.scala": "1819325cccce8cb257387b27b4749ef5f475f97fee7e5307b31b840185c109a3",
+    "oracle.txt": "f222f6beb3a5a44b454565400e960b2f1f5b9e84e35674229b0388b203fbdec9"
+  },
+  "jdk_release": {
+    "IMPLEMENTOR": "Eclipse Adoptium",
+    "IMPLEMENTOR_VERSION": "Temurin-21.0.13+9",
+    "JAVA_VERSION": "21.0.13",
+    "OS_ARCH": "x86_64"
+  },
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "tasty_sha256": {
+    "Factory": "23514409b63012f101528a7ad7b800ca004d827b8da2db3e9a91a259d405e75e",
+    "LocalB": "71b92e7631c98f00cbb71a8966a63c7a09f610fac5481ad3ddc24c2754551f05",
+    "LocalD": "18772e1ba9fc07aad352b72d278411490d18f6a680f86c6aa91cb11efe67265c",
+    "LocalF": "00b9a3a967dc3ec59dae2d0b022b2a797ae61e786b770d49762588fe386b4cf5",
+    "LocalI": "05440e23659528b41494b8f3e28ebfb64c2b76ba951ea34e321479f13178f782",
+    "LocalL": "7e0bb0ad75f28d26f5a25c297b09eea4a9b616527381969db9d7837c2d1882f7",
+    "Mixed": "9b6d99e945492ef4bf32d67e89b878ea7ff40d04fac02f6cb3ae5ac6ace9df38"
+  }
+}
