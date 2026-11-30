@@ -14,14 +14,16 @@ fn validate_cross_class_target_signature(
     signature_type: TypeId,
     signature: &dotty_core::MethodType,
     result_type: TypeId,
-    parameter_type: Option<TypeId>,
+    parameter_types: &[TypeId],
 ) -> Result<(), PickleError> {
     if signature.kind != MethodKind::Plain
-        || signature.params.len() != usize::from(parameter_type.is_some())
+        || signature.params.len() != parameter_types.len()
+        || parameter_types.len() > 2
         || signature
             .params
-            .first()
-            .is_some_and(|p| Some(p.ty) != parameter_type || p.erased || p.varargs)
+            .iter()
+            .zip(parameter_types)
+            .any(|(p, ty)| p.ty != *ty || p.erased || p.varargs)
         || signature.result != result_type
     {
         return Err(PickleError::MalformedType {
@@ -640,7 +642,7 @@ impl Validator<'_, '_> {
         if source_apply.kind != ApplyKind::Regular
             || typed_apply.kind != ApplyKind::Regular
             || source_apply.args.len() != typed_apply.args.len()
-            || source_apply.args.len() > 1
+            || source_apply.args.len() > 2
             || (!source_apply.args.is_empty() && method.body != Some(typed_id))
             || typed.ty != result_type
             || ![
@@ -887,8 +889,10 @@ impl Validator<'_, '_> {
                 role: TypeRole::Parameter,
             });
         };
-        let parameter_type = if let Some(&source_argument) = source_apply.args.first() {
-            let typed_argument = typed_apply.args[0];
+        let mut parameter_types = Vec::new();
+        let mut callee_formals = Vec::new();
+        for (index, &source_argument) in source_apply.args.iter().enumerate() {
+            let typed_argument = typed_apply.args[index];
             let source = self.source_tree(source_argument)?;
             let typed =
                 p.typed_ast
@@ -953,14 +957,14 @@ impl Validator<'_, '_> {
             }
             // Reuse ordinary parameter authentication for the callee, including
             // its source declaration, scope, metadata and explicit type syntax.
-            let callee_tree = target_definition.value_param_clauses[0][0];
+            let callee_tree = target_definition.value_param_clauses[0][index];
             let callee_formal = p
                 .source_index
                 .symbol_at(p.source.id, callee_tree)
                 .ok_or(PickleError::SourceDefinition { symbol: *target })?;
-            self.parameters(*target, target_definition, &[vec![callee_formal]])?;
+            callee_formals.push(callee_formal);
             if self.complete(callee_formal)? != ty
-                || signature.params.first().is_none_or(|p| {
+                || signature.params.get(index).is_none_or(|p| {
                     p.name.as_name() != &self.plan.store.symbols.get(callee_formal).name
                 })
             {
@@ -969,15 +973,16 @@ impl Validator<'_, '_> {
                     role: TypeRole::Parameter,
                 });
             }
-            Some(ty)
-        } else {
-            None
-        };
+            parameter_types.push(ty);
+        }
+        if !callee_formals.is_empty() {
+            self.parameters(*target, target_definition, &[callee_formals])?;
+        }
         validate_cross_class_target_signature(
             signature_type,
             signature,
             result_type,
-            parameter_type,
+            &parameter_types,
         )
     }
 
@@ -1910,7 +1915,7 @@ impl Validator<'_, '_> {
             && (result_type == p.definitions.int || method.body == Some(body))
             && node.ty == result_type
             && matches!(&node.kind, TreeKind::Apply(application)
-                if (application.args.is_empty() || (application.args.len() == 1 && method.body == Some(body)
+                if (application.args.is_empty() || (matches!(application.args.len(), 1 | 2) && method.body == Some(body)
                     && p.typed_ast.try_get(application.function).is_some_and(|f|matches!(p.store.types.try_get(f.ty),Some(Type::TermRef {target:TermRefTarget::Symbol(target),..}) if p.typed_bindings.planned_method_symbols().contains(target)))))
                     && !self.is_same_class_call_function(application.function))
         {
@@ -1929,7 +1934,7 @@ impl Validator<'_, '_> {
                     (Some(seen), false),
                 );
             }
-            if matches!(&source_rhs.kind, TreeKind::Apply(application) if application.args.len() <= 1)
+            if matches!(&source_rhs.kind, TreeKind::Apply(application) if application.args.len() <= 2)
             {
                 return self.validate_cross_class_primitive_call(
                     rhs,
@@ -4548,7 +4553,7 @@ mod cross_class_target_signature_tests {
             kind: MethodKind::Plain,
         };
         assert_eq!(
-            validate_cross_class_target_signature(signature_type, &signature, output, Some(input)),
+            validate_cross_class_target_signature(signature_type, &signature, output, &[input]),
             Ok(())
         );
         for mutation in 0..7 {
@@ -4564,18 +4569,82 @@ mod cross_class_target_signature_tests {
                 _ => unreachable!(),
             }
             assert_eq!(
-                validate_cross_class_target_signature(
-                    signature_type,
-                    &candidate,
-                    output,
-                    Some(input)
-                ),
+                validate_cross_class_target_signature(signature_type, &candidate, output, &[input]),
                 Err(PickleError::MalformedType {
                     ty: signature_type,
                     role: TypeRole::Parameter
                 })
             );
         }
+    }
+
+    #[test]
+    fn binary_signature_authenticates_both_ordered_parameters() {
+        let mut store = dotty_core::SemanticStore::new();
+        let left = store.types.alloc(Type::NoType);
+        let right = store.types.alloc(Type::NoType);
+        let result = store.types.alloc(Type::NoType);
+        let signature_type = store.types.alloc(Type::NoType);
+        let param = |name, ty| dotty_core::MethodParam {
+            name,
+            ty,
+            erased: false,
+            varargs: false,
+        };
+        let signature = MethodType {
+            params: vec![
+                param(dotty_core::TermName::new(store.names.intern("left")), left),
+                param(
+                    dotty_core::TermName::new(store.names.intern("right")),
+                    right,
+                ),
+            ],
+            result,
+            kind: MethodKind::Plain,
+        };
+        assert_eq!(
+            validate_cross_class_target_signature(
+                signature_type,
+                &signature,
+                result,
+                &[left, right]
+            ),
+            Ok(())
+        );
+        for mutation in 0..10 {
+            let mut bad = signature.clone();
+            match mutation {
+                0 => bad.params.swap(0, 1),
+                1 => bad.params[1].ty = left,
+                2 => bad.params[1].erased = true,
+                3 => bad.params[1].varargs = true,
+                4 => bad.params[0].erased = true,
+                5 => bad.params[0].varargs = true,
+                6 => {
+                    bad.params.pop();
+                }
+                7 => bad.params.push(bad.params[0]),
+                8 => bad.result = left,
+                9 => bad.kind = MethodKind::Contextual,
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                validate_cross_class_target_signature(signature_type, &bad, result, &[left, right]),
+                Err(PickleError::MalformedType {
+                    ty: signature_type,
+                    role: TypeRole::Parameter
+                })
+            );
+        }
+        assert!(
+            validate_cross_class_target_signature(
+                signature_type,
+                &signature,
+                result,
+                &[left, right, left]
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -4595,7 +4664,7 @@ mod cross_class_target_signature_tests {
             kind: MethodKind::Plain,
         };
         assert_eq!(
-            validate_cross_class_target_signature(signature_type, &signature, int_type, None),
+            validate_cross_class_target_signature(signature_type, &signature, int_type, &[]),
             Err(PickleError::MalformedType {
                 ty: signature_type,
                 role: TypeRole::Parameter,
@@ -4615,7 +4684,7 @@ mod cross_class_target_signature_tests {
             kind: MethodKind::Plain,
         };
         assert_eq!(
-            validate_cross_class_target_signature(signature_type, &signature, int_type, None),
+            validate_cross_class_target_signature(signature_type, &signature, int_type, &[]),
             Err(PickleError::MalformedType {
                 ty: signature_type,
                 role: TypeRole::Parameter,

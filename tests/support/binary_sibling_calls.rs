@@ -103,3 +103,48 @@ fn existing_unary_artifact_fingerprints_are_frozen_before_binary_support() {
         );
     }
 }
+
+#[test]
+fn binary_sibling_tasty_has_two_ordered_parameters_in_all_900_source_forms() {
+    use dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan;
+    use dotty_tasty::tasty::*;
+    for (left, _, _) in &TYPES[..5] {
+        for (right, _, _) in &TYPES[..5] {
+            for (output, literal, _) in TYPES {
+                for style in 0..6 {
+                    with_paired_jvm_tasty_batch_plan(
+                        &source(left, right, output, literal, style),
+                        "Binary.scala",
+                        SOURCE_ID,
+                        |batch| {
+                            let pickled = batch.classes[1].tasty_plan.pickle().unwrap();
+                            let file =
+                                TastyFile::parse_and_validate_scala_3_9(pickled.bytes()).unwrap();
+                            let names: Vec<_> = file
+                                .ast_address_index()
+                                .unwrap()
+                                .iter()
+                                .filter(|n| n.tag == SELECTIN_TAG)
+                                .filter_map(|n| {
+                                    file.render_signed_name(n.decode_select_in().unwrap().name)
+                                        .unwrap()
+                                })
+                                .collect();
+                            assert!(names.contains(&RenderedSignedName::Signed {
+                                original: "accept".into(),
+                                signature: RenderedNameSignature {
+                                    result: format!("scala.{output}"),
+                                    parameters: vec![
+                                        RenderedParamSig::TermParameter(format!("scala.{left}")),
+                                        RenderedParamSig::TermParameter(format!("scala.{right}"))
+                                    ],
+                                }
+                            }));
+                        },
+                    )
+                    .unwrap_or_else(|e| panic!("{left}/{right}/{output}/{style}: {e:?}"));
+                }
+            }
+        }
+    }
+}

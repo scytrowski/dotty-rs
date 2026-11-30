@@ -778,7 +778,7 @@ fn lower_expression_inner(
                 receiver_label,
                 receiver_type,
                 true,
-                None,
+                &[],
             )?;
             let argument_label = lower_expression_inner(
                 store,
@@ -799,7 +799,8 @@ fn lower_expression_inner(
                 && store.symbols.get(*target).owner == store.symbols.get(method).owner);
         let sibling_target = matches!(store.types.try_get(function.ty), Some(Type::TermRef {target:TermRefTarget::Symbol(target),..})
             if store.symbols.contains(*target) && store.symbols.get(*target).owner.is_some_and(|owner| context.is_same_source_external_class(owner)));
-        if (application.args.is_empty() || (application.args.len() == 1 && sibling_target))
+        if (application.args.is_empty()
+            || (matches!(application.args.len(), 1 | 2) && sibling_target))
             && !same_class_target
         {
             let TreeKind::Select(selection) = &function.kind else {
@@ -886,9 +887,9 @@ fn lower_expression_inner(
                 ExpressionState { depth, budget },
                 context,
             )?;
-            let primitive_argument = application
+            let primitive_arguments = application
                 .args
-                .first()
+                .iter()
                 .map(|&argument| {
                     let node = ast
                         .try_get(argument)
@@ -922,17 +923,17 @@ fn lower_expression_inner(
                     };
                     Ok(ty)
                 })
-                .transpose()?;
+                .collect::<Result<Vec<_>, PickleError>>()?;
             let selected = context.same_source_method_select_in(
                 target_owner,
                 target,
                 receiver,
                 owner_type,
                 false,
-                primitive_argument,
+                &primitive_arguments,
             )?;
             let mut fields = vec![AstField::Tree(selected)];
-            if let Some(&argument) = application.args.first() {
+            for &argument in &application.args {
                 let label = lower_expression_inner(
                     store,
                     ast,
