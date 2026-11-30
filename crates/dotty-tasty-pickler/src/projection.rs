@@ -1637,7 +1637,8 @@ impl<'a> EncodingContext<'a> {
         })
     }
 
-    /// Lowers the single supported same-source external call shape. The
+    /// Lowers bounded same-source noarg primitive/Unit calls and the separate
+    /// one-Int-argument Unit setter shape. The
     /// receiver and owner type are already validated by the source/typed plan;
     /// this boundary still checks the canonical sibling and exact signature.
     pub(crate) fn same_source_method_select_in(

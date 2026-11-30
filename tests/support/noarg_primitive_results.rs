@@ -50,6 +50,18 @@ fn source(ty: &str, literal: &str, style: usize) -> String {
     )
 }
 
+// FNV-1a is only a compact byte-regression fingerprint, not an integrity proof.
+// These constants were measured from main at 95f7f50ef8 before this feature.
+fn baseline_fingerprint(output: &dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts) -> u64 {
+    output
+        .classes()
+        .iter()
+        .flat_map(|p| p.classfile_bytes().iter().chain(p.tasty_bytes()))
+        .fold(0xcbf29ce484222325, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+        })
+}
+
 #[test]
 fn noarg_result_matrix_emits_all_six_results_in_seven_existing_forms() {
     for (ty, literal) in RESULTS {
@@ -60,8 +72,29 @@ fn noarg_result_matrix_emits_all_six_results_in_seven_existing_forms() {
                 SOURCE_ID,
             );
             assert!(result.is_ok(), "{ty}, style {style}: {result:?}");
+            if ty == "Int" {
+                assert_eq!(
+                    baseline_fingerprint(&result.unwrap()),
+                    [
+                        0xe2f0d3e9b16baaab,
+                        0xe2f0d3e9b16baaab,
+                        0xff0aa93f3f436452,
+                        0xff0aa93f3f436452,
+                        0x9f381a67aebaa028,
+                        0x4ddfaede87d866a2,
+                        0x8a1716f309cfadc0,
+                    ][style]
+                );
+            }
         }
     }
+    let setter = emit_paired_jvm_tasty_batch(
+        include_str!("../fixtures/jvm_tasty_constructor_injection/CounterOwner.scala"),
+        "CounterOwner.scala",
+        SOURCE_ID,
+    )
+    .unwrap();
+    assert_eq!(baseline_fingerprint(&setter), 0x0669e0e06ca9a332);
 }
 
 #[test]

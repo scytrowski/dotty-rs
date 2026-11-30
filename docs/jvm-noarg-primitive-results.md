@@ -25,3 +25,26 @@ Validation uses the real public batch producer, a six-result/seven-form matrix,
 malformed encoded artifacts, JDK 21 verification, and the pinned Scala 3.9.0
 consumer, including isolated `-from-tasty` reconstruction. A structural Rust
 round trip alone does not establish interoperability.
+
+The regression matrix covers 42 accepted source shapes. The encoded audit
+checks I/Z/J/F/D/V descriptors, ireturn/lreturn/freturn/dreturn/return, stack
+bounds of one or two slots, and local layouts including unused Long and mixed
+I/Z/J/F/D formals. Forged result/receiver identities and 216 encoded mutations
+are rejected without modifying the canonical session. Renaming/reordering
+classes preserves binding identity; repeated emission is deterministic.
+
+The compact `jvm_tasty_noarg_results` fixture emits eleven real Rust class/TASTy
+pairs. Its Java consumer performs 428 checks with mandatory JDK verification.
+The pinned Scala gate executes both Java and Scala clients against original
+Rust classes and separately reconstructed classes, for 1,712 checks per run.
+Reconstruction receives only isolated TASTy sidecars and the Scala runtime;
+SHA-256 receipts confirm that all 22 original artifacts remain unchanged.
+The clients cover exact-once state changes, aliases and independent instances,
+Unit effects, null receiver exceptions, Long extrema and equal low 32 bits,
+Boolean values, signed zero, subnormals, infinities and NaNs. Floating comparisons
+use raw bits except that NaNs are checked by classification.
+
+Existing frozen Int and `(Int)Unit` setter fixtures remain the byte-identity
+regression gate. The new result families do not extend the separate frozen
+constructor/dual-reference contracts. Compatibility here is semantic and
+executable; Rust output is not claimed to be byte-identical to scalac output.

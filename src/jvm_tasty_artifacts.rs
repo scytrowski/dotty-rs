@@ -188,8 +188,23 @@ pub fn emit_paired_jvm_tasty_class(
 /// Ordinary Int/Boolean/Long/Float/Double local values and variables retain the
 /// same bounded body support as the one-class producer, including existing
 /// primitive pattern binders with their original case scopes. Reference locals still
-/// require their existing dedicated constructor-flow receipts. This function
-/// returns bytes in source class order and does not write files.
+/// require their existing dedicated constructor-flow receipts. Direct calls to a
+/// unique public sibling method with one empty parameter clause support exact
+/// Int/Boolean/Long/Float/Double/Unit results. The receiver is the sole reference
+/// formal or a private immutable unary constructor-injected reference field;
+/// existing transparent parentheses and unused primitive formals on field
+/// callers are supported. Nested sibling calls and value discards retain their
+/// existing rejection. This function returns bytes in source class order and
+/// does not write files.
+///
+/// ```
+/// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_batch};
+/// let source = "package example;class Provider {def get(): Double = -0.0};\
+///     class Client {def read(target: Provider): Double = target.get()}";
+/// let output = emit_paired_jvm_tasty_batch(source, "Results.scala", SourceId::from_index(2))?;
+/// assert_eq!(output.classes()[1].classfile_path(), "example/Client.class");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// ```
 /// use dotty::core::SourceId;

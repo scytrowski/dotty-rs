@@ -1808,6 +1808,9 @@ impl Validator<'_, '_> {
             p.definitions.unit,
         ]
         .contains(&result_type)
+            // Added result families are bounded to the original method root.
+            // Parentheses share that typed root; local initializers do not.
+            && (result_type == p.definitions.int || method.body == Some(body))
             && node.ty == result_type
             && matches!(&node.kind, TreeKind::Apply(application)
                 if application.args.is_empty() && !self.is_same_class_call_function(application.function))

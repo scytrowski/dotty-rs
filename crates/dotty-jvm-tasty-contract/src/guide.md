@@ -74,3 +74,13 @@ as appropriate. The post-encoding checker authenticates NEW, DUP, the typed
 argument load, INVOKESPECIAL owner/name/descriptor and ARETURN. Int/Boolean share
 a verifier family but retain different descriptors; Long/Double share width but
 retain different kinds. Existing reference constructor paths remain separate.
+
+Direct same-source sibling calls with one empty plain parameter clause support
+canonical Int/Boolean/Long/Float/Double/Unit results. Receivers retain the existing
+sole reference formal or private immutable unary constructor-injected field
+shape. Transparent parentheses and unused primitive formals on field callers
+remain supported; nested sibling calls, argument extensions and value discard
+remain outside this contract. Signed TASTy selections retain the exact result
+and target owner. The paired artifact audit checks the exact Methodref, Fieldref,
+typed return, result stack width, and caller parameter local layout. The separate
+Int-specific dual-reference and constructor receipts are unchanged.
