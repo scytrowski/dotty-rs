@@ -2930,10 +2930,12 @@ impl Validator<'_, '_> {
             return Err(self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
         };
         let formal_record = self.symbol(formal)?;
+        let primitive_argument = self
+            .primitive_constructor_input(constructor_argument_type)?
+            .is_some();
         let formal_type_matches = matches!(formal_record.info,
             SymbolInfo::Complete(argument_type)
-                if (constructor_argument_type == p.definitions.int
-                    && argument_type == p.definitions.int)
+                if (primitive_argument && argument_type == constructor_argument_type)
                     || self.same_planned_sibling_class_type(argument_type, constructor_argument_type));
         let typed_target = match self.ty(typed_argument_type)? {
             Type::TermRef {
@@ -4291,8 +4293,12 @@ impl Validator<'_, '_> {
                     info: formal_record.info,
                 });
             };
-            let is_int_formal = formal_type == p.definitions.int
-                && p.store.names.resolve(source_type.name.text()) == "Int";
+            let primitive = self.primitive_constructor_input(formal_type)?;
+            let primitive_name = primitive
+                .map(|symbol| self.symbol(symbol).map(|symbol| symbol.name))
+                .transpose()?;
+            let is_primitive_formal =
+                primitive.is_some() && primitive_name == Some(source_type.name);
             let reference_formal = matches!(
                 self.ty(formal_type)?,
                 Type::TypeRef {
@@ -4306,7 +4312,7 @@ impl Validator<'_, '_> {
                     } if *prefix == p.definitions.no_prefix
                         && Some(*package) == self.symbol(class)?.owner)
             );
-            if (!is_int_formal && !reference_formal)
+            if (!is_primitive_formal && !reference_formal)
                 || formal.rhs.is_some()
                 || formal_record.kind != SymbolKind::Parameter
                 || formal_record.owner != Some(constructor)
