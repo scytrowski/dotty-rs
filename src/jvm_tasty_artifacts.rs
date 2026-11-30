@@ -206,6 +206,22 @@ pub fn emit_paired_jvm_tasty_class(
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
+/// Direct sibling calls also support one Int/Boolean/Long/Float/Double argument
+/// forwarded from the caller's own formal, with any of those results or Unit.
+/// Reference-formal receivers permit exactly two formals, in either order;
+/// field receivers retain unused primitive formals. The call must be the exact
+/// typed method-body root, including transparent source parentheses. Literal,
+/// computed and converted arguments and new nested sibling calls are excluded.
+///
+/// ```
+/// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_batch};
+/// let source = "package example;class Provider {def echo(value: Long): Long = value};\
+///     class Client {def read(target: Provider, value: Long): Long = target.echo(value)}";
+/// let output = emit_paired_jvm_tasty_batch(source, "Unary.scala", SourceId::from_index(3))?;
+/// assert_eq!(output.classes()[1].classfile_path(), "example/Client.class");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;

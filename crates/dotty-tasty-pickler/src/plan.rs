@@ -2751,9 +2751,30 @@ impl<'a> Validator<'_, 'a> {
                 .iter()
                 .filter(|formal| self.is_planned_sibling_class_type(formal.ty, None))
                 .count();
+            // Admit the new mixed signature only for a unary sibling root.
+            // Body validation authenticates the target and both formal owners.
+            let unary_sibling_forwarder = method.body.and_then(|body| p.typed_ast.try_get(body))
+                .is_some_and(|body| matches!(&body.kind, TreeKind::Apply(call)
+                    if call.args.len()==1 && call.kind==ApplyKind::Regular
+                        && p.typed_ast.try_get(call.function).is_some_and(|function|
+                            matches!(p.store.types.try_get(function.ty), Some(Type::TermRef {target:TermRefTarget::Symbol(target),..})
+                                if p.store.symbols.contains(*target) && p.store.symbols.get(*target).owner.is_some_and(|owner| owner!=p.class)
+                                    && p.typed_bindings.planned_method_symbols().contains(target)))));
             if planned_class_parameters != 0
                 && (curried
                     || !((planned_class_parameters == 1 && signature.params.len() == 1)
+                        || (unary_sibling_forwarder
+                            && planned_class_parameters == 1
+                            && signature.params.len() == 2
+                            && [
+                                p.definitions.int,
+                                p.definitions.boolean,
+                                p.definitions.long,
+                                p.definitions.float,
+                                p.definitions.double,
+                                p.definitions.unit,
+                            ]
+                            .contains(&signature.result))
                         || (planned_class_parameters == 1
                             && signature.params.len() == 2
                             && self.is_planned_sibling_class_type(signature.params[0].ty, None)

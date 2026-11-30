@@ -84,3 +84,14 @@ remain outside this contract. Signed TASTy selections retain the exact result
 and target owner. The paired artifact audit checks the exact Methodref, Fieldref,
 typed return, result stack width, and caller parameter local layout. The separate
 Int-specific dual-reference and constructor receipts are unchanged.
+
+Direct sibling calls may forward one exact Int/Boolean/Long/Float/Double caller
+formal to a unique public source method with one plain primitive formal and a
+primitive or Unit result. The receiver is an existing immutable injected field
+or a reference formal paired with the primitive formal in either source order.
+Field callers may retain unused primitive formals. Whole-call parentheses are
+transparent; argument expressions, conversions and new nested calls are excluded.
+The producer authenticates both formal owners and every source/typed edge.
+The encoded audit checks actual receiver/argument slots, typed loads and return,
+Methodref/Fieldref and exact stack/local bounds. Legacy constructor and local
+receiver receipts retain their separate scopes; failures remain read-only.

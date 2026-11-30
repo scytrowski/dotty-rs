@@ -48,3 +48,7 @@ Existing frozen Int and `(Int)Unit` setter fixtures remain the byte-identity
 regression gate. The new result families do not extend the separate frozen
 constructor/dual-reference contracts. Compatibility here is semantic and
 executable; Rust output is not claimed to be byte-identical to scalac output.
+
+One-primitive-argument forwarding is subsequently covered by
+[the unary sibling call contract](jvm-unary-primitive-calls.md); its argument
+and caller-signature extensions are separate from this noarg contract.

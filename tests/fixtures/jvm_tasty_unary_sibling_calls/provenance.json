@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "reference": "Scala 3.9.0 compiled this source and isolated -from-tasty output during research. Both Java and Scala clients passed 1124 checks per producer. The runner validates actual Rust paired output independently.",
+  "files": {
+    "UnaryCalls.scala": "53f84dafcad298589e67af20cd3d51f9e8dcf02a4a1a9326ec0c3f1239065a19",
+    "JavaConsumer.java": "b912489b941a2174556b53c86b7f6ffc6df5de5e3f5ebb0522b198911839b67f",
+    "ScalaConsumer.scala": "c387bca852d5156d6ea8510c4ecea860f92a539ada6f9f016826d488fff08b68"
+  }
+}

@@ -778,6 +778,7 @@ fn lower_expression_inner(
                 receiver_label,
                 receiver_type,
                 true,
+                None,
             )?;
             let argument_label = lower_expression_inner(
                 store,
@@ -796,7 +797,11 @@ fn lower_expression_inner(
         let same_class_target = matches!(store.types.try_get(function.ty), Some(Type::TermRef { target: TermRefTarget::Symbol(target), .. })
             if store.symbols.contains(*target) && store.symbols.contains(method)
                 && store.symbols.get(*target).owner == store.symbols.get(method).owner);
-        if application.args.is_empty() && !same_class_target {
+        let sibling_target = matches!(store.types.try_get(function.ty), Some(Type::TermRef {target:TermRefTarget::Symbol(target),..})
+            if store.symbols.contains(*target) && store.symbols.get(*target).owner.is_some_and(|owner| context.is_same_source_external_class(owner)));
+        if (application.args.is_empty() || (application.args.len() == 1 && sibling_target))
+            && !same_class_target
+        {
             let TreeKind::Select(selection) = &function.kind else {
                 return Err(PickleError::Unsupported {
                     feature: UnsupportedFeature::BodyExpression,
@@ -881,16 +886,67 @@ fn lower_expression_inner(
                 ExpressionState { depth, budget },
                 context,
             )?;
+            let primitive_argument = application
+                .args
+                .first()
+                .map(|&argument| {
+                    let node = ast
+                        .try_get(argument)
+                        .ok_or(PickleError::InvalidTypedTree { tree: argument })?;
+                    let Some(Type::TermRef {
+                        prefix,
+                        target: TermRefTarget::Symbol(formal),
+                    }) = store.types.try_get(node.ty)
+                    else {
+                        return Err(PickleError::BodyType {
+                            tree: argument,
+                            ty: node.ty,
+                        });
+                    };
+                    if *prefix != context.definitions().no_prefix
+                        || !parameters.contains(formal)
+                        || !matches!(node.kind, TreeKind::Ident(_))
+                        || !store.symbols.contains(*formal)
+                        || store.symbols.get(*formal).owner != Some(method)
+                    {
+                        return Err(PickleError::Reference {
+                            symbol: *formal,
+                            reason: crate::ReferenceError::Owner,
+                        });
+                    }
+                    let SymbolInfo::Complete(ty) = store.symbols.get(*formal).info else {
+                        return Err(PickleError::IncompleteSymbol {
+                            symbol: *formal,
+                            info: store.symbols.get(*formal).info,
+                        });
+                    };
+                    Ok(ty)
+                })
+                .transpose()?;
             let selected = context.same_source_method_select_in(
                 target_owner,
                 target,
                 receiver,
                 owner_type,
                 false,
+                primitive_argument,
             )?;
+            let mut fields = vec![AstField::Tree(selected)];
+            if let Some(&argument) = application.args.first() {
+                let label = lower_expression_inner(
+                    store,
+                    ast,
+                    argument,
+                    method,
+                    parameters,
+                    ExpressionState { depth, budget },
+                    context,
+                )?;
+                fields.push(AstField::Tree(label));
+            }
             return context.wire_node(AstNode::Length {
                 tag: APPLY_TAG,
-                fields: vec![AstField::Tree(selected)],
+                fields,
             });
         }
         if let TreeKind::Select(selection) = &function.kind

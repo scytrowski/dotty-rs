@@ -4716,6 +4716,208 @@ fn reference_local_factory_call(
     }))
 }
 
+/// Audit the direct unary primitive sibling shape separately from constructor
+/// and legacy local-receiver receipts. Slots come from canonical JVM metadata.
+fn validate_unary_sibling_call_code(
+    class_file: &ClassFile<'_>,
+    proof: &ValidatedJvmTastyClass<'_, '_, '_, '_>,
+    caller: SymbolId,
+    root: TreeId<Typed>,
+    target: SymbolId,
+    target_class: &JvmClassMetadata,
+    all_metadata: &[JvmClassMetadata],
+) -> Result<(), String> {
+    use dotty_classfile::constant_pool::ConstantPoolEntry;
+    use dotty_jvm::{JvmReturnType, JvmType};
+    let tasty = proof.tasty_plan.plan();
+    let TreeKind::Apply(call) = &tasty.typed_ast.get(root).kind else {
+        return Err("unary call has no Apply root".into());
+    };
+    let TreeKind::Select(select) = &tasty.typed_ast.get(call.function).kind else {
+        return Err("unary call has no selected target".into());
+    };
+    let formal_reference = |tree| -> Result<SymbolId, String> {
+        let node = tasty
+            .typed_ast
+            .try_get(tree)
+            .ok_or_else(|| "stale unary operand".to_owned())?;
+        let Some(Type::TermRef {
+            target: TermRefTarget::Symbol(symbol),
+            ..
+        }) = tasty.store.types.try_get(node.ty)
+        else {
+            return Err("unary operand has no canonical symbol".into());
+        };
+        if !matches!(node.kind, TreeKind::Ident(_)) {
+            return Err("unary operand is not a direct identifier".into());
+        }
+        Ok(*symbol)
+    };
+    let caller_method = proof
+        .metadata
+        .methods()
+        .iter()
+        .find(|m| m.symbol() == caller)
+        .ok_or_else(|| "unary caller has no JVM metadata".to_owned())?;
+    let callee = target_class
+        .methods()
+        .iter()
+        .find(|m| m.symbol() == target)
+        .ok_or_else(|| "unary target has no JVM metadata".to_owned())?;
+    let descriptor = source_method_descriptor(tasty.store, tasty.definitions, target, all_metadata)
+        .ok_or_else(|| "unsupported unary source signature".to_owned())?;
+    if callee.descriptor().as_str() != descriptor || callee.descriptor().parameters().len() != 1 {
+        return Err("unary target descriptor differs from the canonical signature".into());
+    }
+    let argument = formal_reference(call.args[0])?;
+    let argument_local = caller_method
+        .parameters()
+        .iter()
+        .find(|p| p.symbol() == argument)
+        .ok_or_else(|| "unary argument is not a caller formal".to_owned())?;
+    let (load, compact) = match argument_local.ty() {
+        JvmType::Int | JvmType::Boolean => (0x15, 0x1a),
+        JvmType::Long => (0x16, 0x1e),
+        JvmType::Float => (0x17, 0x22),
+        JvmType::Double => (0x18, 0x26),
+        JvmType::Reference(_) => return Err("unary argument is not primitive".into()),
+    };
+    if callee.descriptor().parameters() != [argument_local.ty()] {
+        return Err("unary argument category differs from the exact target parameter".into());
+    }
+    let return_opcode = match callee.descriptor().result() {
+        JvmReturnType::Value(JvmType::Int | JvmType::Boolean) => 0xac,
+        JvmReturnType::Value(JvmType::Long) => 0xad,
+        JvmReturnType::Value(JvmType::Float) => 0xae,
+        JvmReturnType::Value(JvmType::Double) => 0xaf,
+        JvmReturnType::Void => 0xb1,
+        JvmReturnType::Value(JvmType::Reference(_)) => {
+            return Err("unary reference result is unsupported".into());
+        }
+    };
+    let method = class_file
+        .methods
+        .iter()
+        .find(|m| {
+            class_file.constant_pool.utf8(m.name_index).ok() == Some(caller_method.name())
+                && class_file.constant_pool.utf8(m.descriptor_index).ok()
+                    == Some(caller_method.descriptor().as_str())
+        })
+        .ok_or_else(|| "unary caller is absent from encoded class".to_owned())?;
+    let [Attribute::Code(code)] = method.attributes.as_slice() else {
+        return Err("unary caller has no unique Code attribute".into());
+    };
+    let locals = caller_method
+        .parameters()
+        .iter()
+        .try_fold(1u16, |end, p| {
+            p.slot()
+                .checked_add(u16::from(p.ty().slot_width()))
+                .map(|next| end.max(next))
+        })
+        .ok_or_else(|| "unary local layout overflows".to_owned())?;
+    if code.max_stack != 1 + u16::from(argument_local.ty().slot_width())
+        || code.max_locals != locals
+        || !code.exception_table.is_empty()
+    {
+        return Err("unary caller has an invalid stack/local layout or exception metadata".into());
+    }
+    let receiver = formal_reference(select.qualifier)?;
+    let mut pc = 0;
+    if let Some(field) = proof
+        .metadata
+        .fields()
+        .iter()
+        .find(|f| f.symbol() == receiver)
+    {
+        if !proof
+            .tasty_plan
+            .same_batch_reference_fields()
+            .any(|f| f.field() == receiver)
+            || field.value_type() != JvmType::Reference(target_class.identity().symbol())
+        {
+            return Err("unary receiver field is not the authenticated sibling reference".into());
+        }
+        take_factory_local(code.code, &mut pc, false, 0)?;
+        let index = take_factory_call_operand(code.code, &mut pc, 0xb4, "getfield")?;
+        let Some(ConstantPoolEntry::Fieldref {
+            class_index,
+            name_and_type_index,
+        }) = class_file.constant_pool.get(index)
+        else {
+            return Err("unary receiver operand is not a Fieldref".into());
+        };
+        if class_file
+            .constant_pool
+            .class_name(*class_index)
+            .map_err(|e| format!("{e:?}"))?
+            != proof.internal_name()
+            || class_file
+                .constant_pool
+                .name_and_type(*name_and_type_index)
+                .map_err(|e| format!("{e:?}"))?
+                != (field.name(), field.descriptor())
+        {
+            return Err("unary receiver Fieldref differs from canonical field".into());
+        }
+    } else {
+        let receiver_local = caller_method
+            .parameters()
+            .iter()
+            .find(|p| p.symbol() == receiver)
+            .ok_or_else(|| "unary receiver is not a caller formal".to_owned())?;
+        if caller_method.parameters().len() != 2
+            || receiver_local.ty() != JvmType::Reference(target_class.identity().symbol())
+        {
+            return Err(
+                "unary caller does not have the bounded reference/primitive formals".into(),
+            );
+        }
+        take_factory_local(code.code, &mut pc, false, receiver_local.slot())?;
+    }
+    let slot = argument_local.slot();
+    if slot <= 3 {
+        take_factory_call_opcode(
+            code.code,
+            &mut pc,
+            compact + slot as u8,
+            "primitive formal load",
+        )?;
+    } else {
+        take_factory_call_opcode(code.code, &mut pc, load, "primitive formal load")?;
+        if code.code.get(pc).copied().map(u16::from) != Some(slot) {
+            return Err("unary argument loads a different formal slot".into());
+        }
+        pc += 1;
+    }
+    let index = take_factory_call_operand(code.code, &mut pc, 0xb6, "invokevirtual")?;
+    let Some(ConstantPoolEntry::Methodref {
+        class_index,
+        name_and_type_index,
+    }) = class_file.constant_pool.get(index)
+    else {
+        return Err("unary call operand is not a Methodref".into());
+    };
+    if class_file
+        .constant_pool
+        .class_name(*class_index)
+        .map_err(|e| format!("{e:?}"))?
+        != target_class.identity().internal_name()
+        || class_file
+            .constant_pool
+            .name_and_type(*name_and_type_index)
+            .map_err(|e| format!("{e:?}"))?
+            != (callee.name(), descriptor.as_str())
+    {
+        return Err("unary Methodref differs from canonical target".into());
+    }
+    take_factory_call_opcode(code.code, &mut pc, return_opcode, "typed return")?;
+    if pc != code.code.len() {
+        return Err("unary caller has instructions after the bounded return".into());
+    }
+    Ok(())
+}
+
 fn validate_cross_class_call_code(
     class_file: &ClassFile<'_>,
     proof: &ValidatedJvmTastyClass<'_, '_, '_, '_>,
@@ -4967,6 +5169,21 @@ fn validate_cross_class_call_code(
             }
             continue;
         };
+        if application.kind == dotty_core::ast::ApplyKind::Regular
+            && application.args.len() == 1
+            && target_info.kind == SymbolKind::Method
+        {
+            validate_unary_sibling_call_code(
+                class_file,
+                proof,
+                caller,
+                root,
+                *target,
+                target_class_metadata,
+                &all_metadata,
+            )?;
+            continue;
+        }
         if application.kind != dotty_core::ast::ApplyKind::Regular || !application.args.is_empty() {
             let constructor_receiver = match &function_tree.kind {
                 TreeKind::Select(selection) => tasty
