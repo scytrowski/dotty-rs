@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Direct no-argument same-source calls with primitive and Unit results in both
+outputs follow [the noarg result contract](jvm-noarg-primitive-results.md).
+
 Ordinary same-class calls with Int/Boolean/Long/Float/Double parameters and results
 in both outputs follow [the primitive call contract](jvm-tasty-numeric-calls.md), including exact
 method identity, mixed parameter order, effects and short-circuit compositions.

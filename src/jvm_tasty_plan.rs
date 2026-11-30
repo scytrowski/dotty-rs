@@ -937,6 +937,12 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// arguments, default/contextual/accessor inputs and nested helper extensions
 /// remain outside this bounded constructor slice.
 ///
+/// Direct no-argument sibling calls support canonical Int/Boolean/Long/Float/
+/// Double/Unit results, through the sole reference formal or a private immutable
+/// unary constructor-injected reference field. Existing parentheses and unused
+/// primitive field-caller formals are supported. This does not introduce nested
+/// sibling calls, new receiver forms, call arguments, or result adaptation.
+///
 /// Ordinary initialized Int/Boolean/Long/Float/Double `val` and `var` locals
 /// use the original typer's exact declarations, symbols and lexical scopes in
 /// both producer plans. Their existing single-class primitive expressions,

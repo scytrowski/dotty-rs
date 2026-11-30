@@ -425,3 +425,6 @@ mod batch_primitive_locals;
 
 #[path = "support/batch_primitive_patterns.rs"]
 mod batch_primitive_patterns;
+
+#[path = "support/noarg_primitive_results.rs"]
+mod noarg_primitive_results;

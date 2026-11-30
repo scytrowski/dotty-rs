@@ -13,11 +13,11 @@ mod while_loop;
 fn validate_cross_class_target_signature(
     signature_type: TypeId,
     signature: &dotty_core::MethodType,
-    int_type: TypeId,
+    result_type: TypeId,
 ) -> Result<(), PickleError> {
     if signature.kind != MethodKind::Plain
         || !signature.params.is_empty()
-        || signature.result != int_type
+        || signature.result != result_type
     {
         return Err(PickleError::MalformedType {
             ty: signature_type,
@@ -96,7 +96,14 @@ impl Validator<'_, '_> {
             (TreeKind::Apply(source_apply), TreeKind::Apply(typed_apply))
                 if source_apply.args.is_empty() && typed_apply.args.is_empty() =>
             {
-                self.validate_cross_class_noarg_call(source_id, typed_id, method, depth, visited)
+                self.validate_cross_class_noarg_call(
+                    source_id,
+                    typed_id,
+                    method,
+                    self.plan.definitions.int,
+                    depth,
+                    visited,
+                )
             }
             (TreeKind::Apply(_), TreeKind::Apply(_)) => self.validate_nested_application(
                 source_id,
@@ -607,6 +614,7 @@ impl Validator<'_, '_> {
         source_id: TreeId<Untyped>,
         typed_id: TreeId<Typed>,
         method: &MethodPicklePlan,
+        result_type: TypeId,
         _depth: usize,
         visited: &mut HashSet<TreeId<Typed>>,
     ) -> Result<(), PickleError> {
@@ -628,7 +636,16 @@ impl Validator<'_, '_> {
             || typed_apply.kind != ApplyKind::Regular
             || !source_apply.args.is_empty()
             || !typed_apply.args.is_empty()
-            || typed.ty != p.definitions.int
+            || typed.ty != result_type
+            || ![
+                p.definitions.int,
+                p.definitions.boolean,
+                p.definitions.long,
+                p.definitions.float,
+                p.definitions.double,
+                p.definitions.unit,
+            ]
+            .contains(&typed.ty)
         {
             return Err(self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
         }
@@ -864,7 +881,7 @@ impl Validator<'_, '_> {
                 role: TypeRole::Parameter,
             });
         };
-        validate_cross_class_target_signature(signature_type, signature, p.definitions.int)
+        validate_cross_class_target_signature(signature_type, signature, result_type)
     }
 
     fn same_class_method_application_target(
@@ -1782,6 +1799,49 @@ impl Validator<'_, '_> {
             .typed_ast
             .try_get(body)
             .ok_or(PickleError::InvalidTypedTree { tree: body })?;
+        if [
+            p.definitions.int,
+            p.definitions.boolean,
+            p.definitions.long,
+            p.definitions.float,
+            p.definitions.double,
+            p.definitions.unit,
+        ]
+        .contains(&result_type)
+            // Added result families are bounded to the original method root.
+            // Parentheses share that typed root; local initializers do not.
+            && (result_type == p.definitions.int || method.body == Some(body))
+            && node.ty == result_type
+            && matches!(&node.kind, TreeKind::Apply(application)
+                if application.args.is_empty() && !self.is_same_class_call_function(application.function))
+        {
+            let mut local_visited = HashSet::new();
+            let seen = visited.as_deref_mut().unwrap_or(&mut local_visited);
+            if let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) = &source_rhs.kind {
+                self.source_typed_binding(rhs, body)?;
+                self.span(source_rhs.position)?;
+                self.charge(1)?;
+                return self.validate_method_expression_inner(
+                    Some(parens.inner),
+                    Some(body),
+                    method,
+                    result_type,
+                    depth + 1,
+                    (Some(seen), false),
+                );
+            }
+            if matches!(&source_rhs.kind, TreeKind::Apply(application) if application.args.is_empty())
+            {
+                return self.validate_cross_class_noarg_call(
+                    rhs,
+                    body,
+                    method,
+                    result_type,
+                    depth,
+                    seen,
+                );
+            }
+        }
         if result_type == p.definitions.unit {
             let mut local_visited = HashSet::new();
             let seen = visited.as_deref_mut().unwrap_or(&mut local_visited);
@@ -1879,14 +1939,6 @@ impl Validator<'_, '_> {
                 });
             }
             return Ok(());
-        }
-        if result_type == p.definitions.int
-            && matches!(&source_rhs.kind, TreeKind::Apply(application) if application.args.is_empty())
-            && matches!(&node.kind, TreeKind::Apply(application) if application.args.is_empty() && !self.is_same_class_call_function(application.function))
-        {
-            let mut local_visited = HashSet::new();
-            let seen = visited.as_deref_mut().unwrap_or(&mut local_visited);
-            return self.validate_cross_class_noarg_call(rhs, body, method, depth, seen);
         }
         if result_type != p.definitions.int
             && self.is_planned_sibling_class_type(result_type, None)
@@ -4404,7 +4456,7 @@ mod cross_class_target_signature_tests {
     }
 
     #[test]
-    fn rejects_a_selected_method_with_a_non_int_result() {
+    fn rejects_a_selected_method_with_a_different_canonical_result() {
         let mut store = dotty_core::SemanticStore::new();
         let int_type = store.types.alloc(Type::NoType);
         let wrong_result = store.types.alloc(Type::NoType);
