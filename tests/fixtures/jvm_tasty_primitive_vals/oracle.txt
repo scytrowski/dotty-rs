@@ -1,0 +1,26 @@
+Scala 3.9.0 / TASTy 28.9.0: semantic primitive val excerpts
+Selected complete definitions; the signed-numeric raw printer is not used.
+
+    private[this] val seed: scala.Int = PrimitiveVals.this.initial
+    private[this] val flag: scala.Boolean = true
+    private[this] val whole: scala.Long = 9000000000L
+    private[this] val ratio: scala.Float = -0.0f
+    private[this] val precise: scala.Double = 4.9E-324
+
+    def explicitL(): scala.Long = this.whole
+
+    def chooseD(`b₅`: scala.Boolean, `x₅`: scala.Double): scala.Double = if (`b₅`) PrimitiveVals.this.precise else `x₅`
+
+    def matched(i: scala.Int, `x₆`: scala.Double): scala.Double = i match {
+      case 0 =>
+        PrimitiveVals.this.precise
+      case _ =>
+        `x₆`
+    }
+
+    def shadow(whole: scala.Long): scala.Long = whole
+
+    def copy(): scala.Unit = {
+      PrimitiveVals.this.scratch = PrimitiveVals.this.whole
+      PrimitiveVals.this.copies = PrimitiveVals.this.copies.+(1)
+    }
