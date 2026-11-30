@@ -5577,6 +5577,40 @@ fn validate_cross_class_call_code(
                 call.caller
             ));
         };
+        // Only the ordinary no-argument sibling-call path uses this receipt.
+        // Constructor/factory sequences retain their separate bounded audits.
+        let noarg_return = if !call.constructor && call.argument_load_opcode.is_none() {
+            let (opcode, stack) = match call.descriptor.as_str() {
+                "()I" | "()Z" => (0xac, 1),
+                "()J" => (0xad, 2),
+                "()F" => (0xae, 1),
+                "()D" => (0xaf, 2),
+                "()V" => (0xb1, 1),
+                _ => return Err(format!("unsupported noarg descriptor {}", call.descriptor)),
+            };
+            let locals = caller_metadata
+                .parameters()
+                .iter()
+                .try_fold(1u16, |end, parameter| {
+                    parameter
+                        .slot()
+                        .checked_add(u16::from(parameter.ty().slot_width()))
+                        .map(|next| end.max(next))
+                })
+                .ok_or_else(|| "noarg caller local layout overflows".to_owned())?;
+            if code.max_stack != stack
+                || code.max_locals != locals
+                || !code.exception_table.is_empty()
+            {
+                return Err(format!(
+                    "caller method {:?} has an invalid noarg stack/local layout or exception metadata",
+                    call.caller
+                ));
+            }
+            Some(opcode)
+        } else {
+            None
+        };
         if let Some(factory) = &call.factory_method {
             if let Some(local_slot) = call.factory_local_slot {
                 let mut pc = 0;
@@ -6275,10 +6309,10 @@ fn validate_cross_class_call_code(
                 || code.code[0] != 0x2a
                 || code.code[1] != 0xb4
                 || code.code[4] != 0xb6
-                || code.code[7] != 0xac
+                || Some(code.code[7]) != noarg_return
             {
                 return Err(format!(
-                    "caller method {:?} does not contain the bounded aload_0/getfield/invokevirtual/ireturn shape",
+                    "caller method {:?} does not contain the bounded aload_0/getfield/invokevirtual/typed-return shape",
                     call.caller
                 ));
             }
@@ -6334,10 +6368,10 @@ fn validate_cross_class_call_code(
             if code.code.len() != 5
                 || code.code[0] != 0x2b
                 || code.code[1] != 0xb6
-                || code.code[4] != 0xac
+                || Some(code.code[4]) != noarg_return
             {
                 return Err(format!(
-                    "caller method {:?} does not contain the bounded aload_1/invokevirtual/ireturn shape",
+                    "caller method {:?} does not contain the bounded aload_1/invokevirtual/typed-return shape",
                     call.caller
                 ));
             }
