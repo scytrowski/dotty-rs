@@ -649,3 +649,154 @@ fn batch_pattern_output_is_deterministic_and_preserves_validation_limits() {
     )
     .unwrap();
 }
+
+fn fixture_source() -> String {
+    let mut source = "package example\n".to_owned();
+    for class in [
+        include_str!("../fixtures/jvm_tasty_typed_primitive_patterns/TypedPrimitivePatterns.scala"),
+        include_str!("../fixtures/jvm_tasty_long_selector_matches/LongSelectorMatches.scala"),
+        include_str!(
+            "../fixtures/jvm_tasty_floating_selector_matches/FloatingSelectorMatches.scala"
+        ),
+    ] {
+        source.push_str(class.strip_prefix("package example\n").unwrap());
+        source.push('\n');
+    }
+    source
+}
+
+fn fixture() -> dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts {
+    emit_paired_jvm_tasty_batch(&fixture_source(), "BatchPatterns.scala", SOURCE_ID).unwrap()
+}
+
+#[test]
+fn three_existing_fixtures_emit_complete_batch_tasty_patterns_and_class_methods() {
+    use dotty_classfile::{class_file::ClassFile, reader::Reader};
+    use dotty_tasty::tasty::*;
+    let output = fixture();
+    assert_eq!(output.classes().len(), 3);
+    for (pair, (name, methods, matches, binds, typed, returns)) in output.classes().iter().zip([
+        ("TypedPrimitivePatterns", 45, 47, 37, 58, 4),
+        ("LongSelectorMatches", 51, 55, 38, 25, 15),
+        ("FloatingSelectorMatches", 103, 111, 76, 44, 30),
+    ]) {
+        assert_eq!(pair.classfile_path(), format!("example/{name}.class"));
+        let file = ClassFile::decode(&mut Reader::new(pair.classfile_bytes())).unwrap();
+        assert_eq!(file.version.major, 65);
+        assert_eq!(file.methods.len(), methods + 1);
+        let tasty = TastyFile::parse_and_validate_scala_3_9(pair.tasty_bytes()).unwrap();
+        assert_eq!(
+            (
+                tasty.header().major_version,
+                tasty.header().minor_version,
+                tasty.header().experimental_version
+            ),
+            (28, 9, 0)
+        );
+        let index = tasty.ast_address_index().unwrap();
+        for (tag, count) in [
+            (MATCH_TAG, matches),
+            (BIND_TAG, binds),
+            (TYPED_TAG, typed),
+            (RETURN_TAG, returns),
+        ] {
+            assert_eq!(
+                index.iter().filter(|n| n.tag == tag).count(),
+                count,
+                "{name} tag {tag}"
+            );
+        }
+    }
+}
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-batch-patterns-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in fixture().classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn batch_binder_selectors_guards_effects_and_values_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    let directory = write_fixture("java");
+    for (fixture, checks) in [
+        ("typed_primitive_patterns", 576),
+        ("long_selector_matches", 1122),
+        ("floating_selector_matches", 3502),
+    ] {
+        let consumer = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "tests/fixtures/jvm_tasty_{fixture}/JavaConsumer.java"
+        ));
+        let out = directory.join(fixture);
+        std::fs::create_dir(&out).unwrap();
+        let compile = std::process::Command::new("javac")
+            .args(["--release", "21", "-cp"])
+            .arg(&directory)
+            .arg("-d")
+            .arg(&out)
+            .arg(consumer)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "{fixture}: {}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let cp = std::env::join_paths([&out, &directory]).unwrap();
+        let run = std::process::Command::new("java")
+            .args(["-Xverify:all", "-ea", "-cp"])
+            .arg(cp)
+            .arg("JavaConsumer")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{fixture}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim(),
+            format!("OK {checks} checks")
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn pinned_scala_consumes_public_batch_patterns_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_batch_primitive_patterns/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains("Original Rust batch primitive patterns accepted by pinned Scala 3.9"));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
