@@ -68,3 +68,39 @@ fn unary_sibling_matrix_characterizes_the_existing_paired_boundary() {
         }
     }
 }
+
+#[test]
+fn unary_sibling_tasty_records_one_exact_parameter_and_result() {
+    use dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan;
+    use dotty_tasty::tasty::*;
+    for (input, _, _) in &TYPES[..5] {
+        for (output, literal, _) in TYPES {
+            for style in 0..6 {
+                let source = source(input, output, literal, style);
+                with_paired_jvm_tasty_batch_plan(&source, "Unary.scala", SOURCE_ID, |batch| {
+                    let pickled = batch.classes[1].tasty_plan.pickle().unwrap();
+                    let file = TastyFile::parse_and_validate_scala_3_9(pickled.bytes()).unwrap();
+                    let index = file.ast_address_index().unwrap();
+                    let names: Vec<_> = index
+                        .iter()
+                        .filter(|n| n.tag == SELECTIN_TAG)
+                        .filter_map(|n| {
+                            file.render_signed_name(n.decode_select_in().unwrap().name)
+                                .unwrap()
+                        })
+                        .collect();
+                    assert!(names.contains(&RenderedSignedName::Signed {
+                        original: "accept".into(),
+                        signature: RenderedNameSignature {
+                            result: format!("scala.{output}"),
+                            parameters: vec![RenderedParamSig::TermParameter(format!(
+                                "scala.{input}"
+                            ))]
+                        }
+                    }));
+                })
+                .unwrap_or_else(|e| panic!("{input}/{output}/{style}: {e:?}"));
+            }
+        }
+    }
+}

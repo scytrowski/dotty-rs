@@ -1648,6 +1648,7 @@ impl<'a> EncodingContext<'a> {
         receiver: AstLabel,
         owner_type: TypeId,
         unit_argument_call: bool,
+        primitive_argument: Option<TypeId>,
     ) -> Result<AstLabel, PickleError> {
         self.run(|c| {
             if !c.same_source_external.contains(&class) {
@@ -1684,7 +1685,20 @@ impl<'a> EncodingContext<'a> {
                         && signature.params[0].ty == c.definitions.int
                         && signature.result == c.definitions.unit
                 } else {
-                    signature.params.is_empty()
+                    signature.params.len() == usize::from(primitive_argument.is_some())
+                        && signature.params.first().is_none_or(|p| {
+                            Some(p.ty) == primitive_argument && !p.erased && !p.varargs
+                        })
+                        && primitive_argument.is_none_or(|ty| {
+                            [
+                                c.definitions.int,
+                                c.definitions.boolean,
+                                c.definitions.long,
+                                c.definitions.float,
+                                c.definitions.double,
+                            ]
+                            .contains(&ty)
+                        })
                         && [
                             c.definitions.int,
                             c.definitions.boolean,
@@ -1719,7 +1733,19 @@ impl<'a> EncodingContext<'a> {
                     ],
                 )
             } else {
-                (c.primitive_type_name(result_type)?, Vec::new())
+                let parameters = primitive_argument
+                    .map(|ty| {
+                        i32::try_from(c.primitive_type_name(ty)?).map_err(|_| {
+                            PickleError::LimitExceeded {
+                                kind: LimitKind::Names,
+                                limit: i32::MAX as usize,
+                            }
+                        })
+                    })
+                    .transpose()?
+                    .into_iter()
+                    .collect();
+                (c.primitive_type_name(result_type)?, parameters)
             };
             let signed = c.intern(NameKey::SignedMany(
                 method_name,
