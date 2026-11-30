@@ -1637,6 +1637,10 @@ impl<'a> EncodingContext<'a> {
         })
     }
 
+    pub(crate) fn is_same_source_external_class(&self, class: SymbolId) -> bool {
+        self.same_source_external.contains(&class)
+    }
+
     /// Lowers bounded same-source noarg primitive/Unit calls and the separate
     /// one-Int-argument Unit setter shape. The
     /// receiver and owner type are already validated by the source/typed plan;

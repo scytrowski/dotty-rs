@@ -1910,7 +1910,8 @@ impl Validator<'_, '_> {
             && (result_type == p.definitions.int || method.body == Some(body))
             && node.ty == result_type
             && matches!(&node.kind, TreeKind::Apply(application)
-                if (application.args.is_empty() || (application.args.len() == 1 && method.body == Some(body)))
+                if (application.args.is_empty() || (application.args.len() == 1 && method.body == Some(body)
+                    && p.typed_ast.try_get(application.function).is_some_and(|f|matches!(p.store.types.try_get(f.ty),Some(Type::TermRef {target:TermRefTarget::Symbol(target),..}) if p.typed_bindings.planned_method_symbols().contains(target)))))
                     && !self.is_same_class_call_function(application.function))
         {
             let mut local_visited = HashSet::new();

@@ -797,7 +797,11 @@ fn lower_expression_inner(
         let same_class_target = matches!(store.types.try_get(function.ty), Some(Type::TermRef { target: TermRefTarget::Symbol(target), .. })
             if store.symbols.contains(*target) && store.symbols.contains(method)
                 && store.symbols.get(*target).owner == store.symbols.get(method).owner);
-        if application.args.len() <= 1 && !same_class_target {
+        let sibling_target = matches!(store.types.try_get(function.ty), Some(Type::TermRef {target:TermRefTarget::Symbol(target),..})
+            if store.symbols.contains(*target) && store.symbols.get(*target).owner.is_some_and(|owner| context.is_same_source_external_class(owner)));
+        if (application.args.is_empty() || (application.args.len() == 1 && sibling_target))
+            && !same_class_target
+        {
             let TreeKind::Select(selection) = &function.kind else {
                 return Err(PickleError::Unsupported {
                     feature: UnsupportedFeature::BodyExpression,
