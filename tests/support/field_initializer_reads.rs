@@ -180,3 +180,142 @@ fn field_copy_tasty_uses_class_owned_valdefs_and_name_bearing_current_this_selec
         assert_eq!(count, 25);
     }).unwrap();
 }
+
+#[test]
+fn field_copies_are_deterministic_across_fresh_single_and_batch_sessions() {
+    let a = fixture(SOURCE_ID);
+    let b = fixture(SourceId::from_index(2493));
+    assert_eq!(a.classfile_bytes(), b.classfile_bytes());
+    assert_eq!(a.tasty_bytes(), b.tasty_bytes());
+    let source = format!(
+        "{SOURCE}\nclass Control {{private val ready: Boolean = true;def get(): Boolean = ready}}"
+    );
+    let a = emit_paired_jvm_tasty_batch(&source, "FieldInitializerReads.scala", SOURCE_ID).unwrap();
+    let b = emit_paired_jvm_tasty_batch(
+        &source,
+        "FieldInitializerReads.scala",
+        SourceId::from_index(2493),
+    )
+    .unwrap();
+    assert_eq!(a.classes().len(), 2);
+    for (a, b) in a.classes().iter().zip(b.classes()) {
+        assert_eq!(a.classfile_path(), b.classfile_path());
+        assert_eq!(a.classfile_bytes(), b.classfile_bytes());
+        assert_eq!(a.tasty_bytes(), b.tasty_bytes());
+    }
+}
+
+#[test]
+fn field_copy_snapshots_and_independent_mutation_execute_on_jdk21_in_both_paths() {
+    if !super::jdk_available() {
+        return;
+    }
+    let single = fixture(SOURCE_ID);
+    let source = format!("{SOURCE}\nclass Control {{}}");
+    let batch =
+        emit_paired_jvm_tasty_batch(&source, "FieldInitializerReads.scala", SOURCE_ID).unwrap();
+    for pair in [&single, &batch.classes()[0]] {
+        super::run_java_expected(
+            pair,
+            "JavaConsumer",
+            include_str!("../fixtures/jvm_tasty_field_initializer_reads/JavaConsumer.java"),
+            "OK 2151 checks",
+        );
+    }
+}
+
+#[test]
+fn unsafe_field_copies_reject_the_complete_single_or_batch_result() {
+    use dotty::jvm_tasty_artifacts::{PairedArtifactError, PairedBatchArtifactError};
+    use dotty::jvm_tasty_plan::PairedPlanError;
+    use dotty_tasty_pickler::{PickleError, UnsupportedFeature};
+    for (ty, value) in TYPES {
+        for rhs in [
+            "second".into(),
+            "this.second".into(),
+            "later".into(),
+            "this.later".into(),
+            format!("{{val saved: {ty} = first;saved}}"),
+        ] {
+            let source = format!(
+                "package example;class FieldInitializerReads {{private val first: {ty} = {value};private var second: {ty} = {rhs};private val later: {ty} = {value}}}"
+            );
+            let error =
+                emit_paired_jvm_tasty_class(&source, "FieldInitializerReads.scala", SOURCE_ID)
+                    .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    PairedArtifactError::Plan(PairedPlanError::Tasty(PickleError::Unsupported {
+                        feature: UnsupportedFeature::UnsafeFieldInitializer,
+                        ..
+                    }))
+                ),
+                "{error:?}"
+            );
+            let source = source.replace(
+                "class FieldInitializerReads",
+                "class Control {};class FieldInitializerReads",
+            );
+            let error =
+                emit_paired_jvm_tasty_batch(&source, "FieldInitializerReads.scala", SOURCE_ID)
+                    .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    PairedBatchArtifactError::Plan(PairedPlanError::BatchClass {
+                        phase: "TASTy plan validation",
+                        ..
+                    })
+                ),
+                "{error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn field_copy_plans_require_exact_initializer_roots_edges_and_limits_read_only() {
+    use dotty::core::{TreeId, Typed, Untyped, ast::TreeKind};
+    use dotty_tasty_pickler::{
+        ClassMemberPicklePlan, ClassStatePicklePlan, LimitKind, PickleError, PickleLimits,
+        ProjectionLimits, SourceTypedBindings, ValidationLimits,
+    };
+    struct Missing<'a>(&'a dyn SourceTypedBindings, TreeId<Untyped>);
+    impl SourceTypedBindings for Missing<'_> {
+        fn typed_at(&self, source: SourceId, tree: TreeId<Untyped>) -> Option<TreeId<Typed>> {
+            if tree == self.1 {
+                None
+            } else {
+                self.0.typed_at(source, tree)
+            }
+        }
+    }
+    for (ty, literal) in TYPES {
+        let source = format!(
+            "package example;class FieldInitializerReads {{private var first: {ty} = {literal};private val second: {ty} = this.first}}"
+        );
+        dotty::jvm_tasty_plan::with_paired_jvm_tasty_class_plan(&source, "FieldInitializerReads.scala", SOURCE_ID, |paired| {
+            let raw = paired.tasty_plan.plan();
+            let before = format!("{:?}{:?}{:?}", raw.store, raw.source_ast, raw.typed_ast);
+            let ClassMemberPicklePlan::Field(first) = raw.members[0] else {panic!()};
+            let ClassMemberPicklePlan::Field(second) = raw.members[1] else {panic!()};
+            let TreeKind::ValDef(definition) = &raw.source_ast.get(second.source_tree).kind else {panic!()};
+            let rhs = definition.rhs.unwrap();
+            let TreeKind::Select(selection) = &raw.source_ast.get(rhs).kind else {panic!()};
+            for removed in [rhs, selection.qualifier] {
+                let bindings = Missing(raw.typed_bindings, removed);
+                let candidate = ClassStatePicklePlan {typed_bindings: &bindings, source: raw.source.clone(), constructor: raw.constructor.clone(), ..*raw};
+                assert!(matches!(candidate.validate(), Err(PickleError::FieldInitializerBinding {source_tree, actual: None, ..}) if source_tree == removed));
+            }
+            let mut classes = paired.jvm_unit.classes.clone();
+            classes[0].fields[1].initializer = Some(first.typed_initializer);
+            let forged = dotty::jvm::JvmCompilationUnit {store: paired.jvm_unit.store, typed_ast: paired.jvm_unit.typed_ast, classes};
+            let error = dotty_jvm_tasty_contract::validate_jvm_tasty_class(&forged, paired.tasty_plan).err().unwrap();
+            assert!(matches!(error, dotty_jvm_tasty_contract::JvmTastyContractError::TypedRootMismatch {member, ..} if member == second.symbol));
+            assert_eq!(raw.validate_with_limits(ValidationLimits {max_items: 0, ..Default::default()}).err().unwrap(), PickleError::LimitExceeded {kind: LimitKind::Items, limit: 0});
+            assert_eq!(paired.tasty_plan.pickle_with_limits(PickleLimits {projection: ProjectionLimits {max_items: 0, ..Default::default()}, ..Default::default()}).unwrap_err(), PickleError::LimitExceeded {kind: LimitKind::Items, limit: 0});
+            assert_eq!(before, format!("{:?}{:?}{:?}", raw.store, raw.source_ast, raw.typed_ast));
+        }).unwrap();
+    }
+}
