@@ -1152,3 +1152,20 @@ wire model is introduced. Integration verifies initialization order, J/F/D
 Fieldrefs, one/two-slot kinds and exact branch frames, effects/exceptions, limits,
 read-only rejection and deterministic output. Actual Rust originals and separate
 from-TASTy classes pass independent pinned Scala/Java consumers.
+
+## Private immutable primitive fields
+
+The [primitive-val contract](jvm-tasty-primitive-vals.md) completes private
+Int/Boolean/Long/Float/Double vals in both paired source coordinators and their
+JVM/TASTy ABI proof. Numeric vals reuse the matching-literal validator; Int vals
+also retain the exact constructor-parameter initializer. JVM storage is private
+and final; source-ordered TASTy VALDEFs carry PRIVATE/LOCAL without MUTABLE.
+No new JVM lowering, frontend representation or public API is needed.
+
+Reads compose with the existing value/control contexts and mutable fields.
+Writes to vals fail in the frontend and forged assignment plans remain rejected
+by the pickler. Canonical bindings, owner/member order, literal bits and limits
+remain mandatory. Numeric constructor inputs and field-dependent initializers
+remain unsupported. The fixture's 327-check Java/Scala clients run on actual
+Rust originals and Scala's independently rebuilt from-TASTy classes, also
+checking private/final storage and constructor-only immutable writes.

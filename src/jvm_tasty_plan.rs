@@ -10,7 +10,7 @@ use std::fmt;
 use dotty_core::ast::{TreeKind, Untyped, VisibilitySyntax};
 use dotty_core::{
     Definitions, Packages, SemanticStore, SourceId, SourceText, SourceTypedIndex, SymbolFlags,
-    SymbolId, SymbolInfo, SymbolKind, TreeId, Type, TypeRefTarget,
+    SymbolId, SymbolInfo, SymbolKind, TreeId, Type, TypeId, TypeRefTarget,
 };
 use dotty_jvm::{
     JvmClassInitializationPlan, JvmClassPlan, JvmCompilationUnit, JvmFieldPlan,
@@ -500,10 +500,11 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// preserve evaluation order and exceptions without introducing boxed Unit values.
 /// Primitive operators and supported primitive-selector matches are accepted
 /// only when both producers validate the same roots.
-/// Private mutable fields may have explicit Int/Boolean/Long/Float/Double types.
-/// New numeric fields require directly matching literal initializers; no numeric
-/// constructor parameter types or immutable numeric fields are added. Reads and
-/// writes use implicit current `this` or explicit unqualified `this`, preserving
+/// Private val/var fields may have explicit Int/Boolean/Long/Float/Double types.
+/// Long/Float/Double fields require directly matching literal initializers;
+/// Int retains its canonical constructor-parameter initializer path. Numeric
+/// constructor parameter types are not added. Reads and mutable-field writes
+/// use implicit current `this` or explicit unqualified `this`, preserving
 /// field/formal/local identity even when names shadow one another.
 /// Ordinary same-class applications support one plain list of
 /// Int/Boolean/Long/Float/Double parameters and a result from that set or Unit,
@@ -520,8 +521,10 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 ///
 /// ```
 /// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_class};
-/// let source = "package example; class State { private var value: Double = -0.0d; \
-///     def set(value: Double): Unit = this.value = value; def get(): Double = value }";
+/// let source = "package example; class State(initial: Int) { \
+///     private val seed: Int = initial; private val value: Double = -0.0d; \
+///     private var copied: Double = 0.0d; def copy(): Unit = copied = this.value; \
+///     def get(): Double = value; def id(): Int = seed }";
 /// let pair = emit_paired_jvm_tasty_class(source, "State.scala", SourceId::from_index(0))?;
 /// assert_eq!(pair.classfile_path(), "example/State.class");
 /// assert_eq!(pair.tasty_path(), "example/State.tasty");
@@ -668,17 +671,17 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
                         "class-owned source field",
                     ));
                 }
-                if !typer
-                    .store()
-                    .symbols
-                    .get(field)
-                    .flags
-                    .contains(SymbolFlags::MUTABLE)
+                let flags = typer.store().symbols.get(field).flags;
+                let mutable = flags == SymbolFlags::MUTABLE
+                    && field_definition.metadata.modifiers.as_slice()
+                        == [dotty_core::ast::Modifier::Var];
+                let immutable = flags.is_empty() && field_definition.metadata.modifiers.is_empty();
+                if (!mutable && !immutable)
                     || field_definition.metadata.visibility
                         != Some(VisibilitySyntax::Private { qualifier: None })
                 {
                     return Err(PairedPlanError::UnsupportedSourceShape(
-                        "unqualified private mutable class-body fields",
+                        "unqualified private primitive val/var class-body fields",
                     ));
                 }
                 typer
@@ -689,6 +692,11 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
                         "completed primitive field type",
                     ));
                 };
+                if immutable && !primitive_field_type(&definitions, field_type) {
+                    return Err(PairedPlanError::UnsupportedSourceShape(
+                        "single-class immutable fields require a canonical primitive type",
+                    ));
+                }
                 let rhs = field_definition
                     .rhs
                     .ok_or(PairedPlanError::UnsupportedSourceShape(
@@ -1239,17 +1247,17 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                         && field_flags == SymbolFlags::MUTABLE
                         && field_definition.metadata.modifiers.as_slice()
                             == [dotty_core::ast::Modifier::Var];
-                    let immutable_reference_candidate = private
+                    let immutable_private = private
                         && field_flags.is_empty()
                         && field_definition.metadata.modifiers.is_empty()
                         && field_definition.rhs.is_some();
-                    if !mutable_private && !immutable_reference_candidate {
+                    if !mutable_private && !immutable_private {
                         return Err(fail(
                             "member planning",
-                            "only unqualified private mutable fields and initialized private immutable same-batch reference fields are supported".to_owned(),
+                            "only unqualified private primitive val/var fields and initialized private immutable same-batch reference fields are supported".to_owned(),
                         ));
                     }
-                    if immutable_reference_candidate {
+                    if immutable_private {
                         typer.complete_symbol(field).map_err(|error| {
                             PairedPlanError::BatchClass {
                                 class_index,
@@ -1281,10 +1289,12 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                                         }) if *package_prefix == definitions.no_prefix
                                             && Some(*package)
                                                 == typer.store().symbols.get(*target).owner));
-                        if !field_type_is_planned_sibling {
+                        if !field_type_is_planned_sibling
+                            && !primitive_field_type(&definitions, field_type)
+                        {
                             return Err(fail(
                                 "member planning",
-                                "private immutable fields require a canonical same-batch class TypeRef"
+                                "private immutable fields require a canonical primitive type or same-batch class TypeRef"
                                     .to_owned(),
                             ));
                         }
@@ -2460,4 +2470,17 @@ fn has_unit_method_result(
 ) -> bool {
     matches!(store.symbols.info(method), SymbolInfo::Complete(ty)
         if *ty == definitions.unit || matches!(store.types.try_get(*ty), Some(Type::Method(m)) if m.result == definitions.unit))
+}
+
+// The completed type must be one of this session's exact canonical builtins.
+// General reference fields require the separate same-batch identity proof.
+fn primitive_field_type(definitions: &Definitions, ty: TypeId) -> bool {
+    [
+        definitions.int,
+        definitions.boolean,
+        definitions.long,
+        definitions.float,
+        definitions.double,
+    ]
+    .contains(&ty)
 }

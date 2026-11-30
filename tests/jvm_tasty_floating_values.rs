@@ -593,7 +593,6 @@ fn floating_artifacts_are_deterministic_across_fresh_sessions() {
 #[test]
 fn unsupported_floating_shapes_never_publish_a_pair() {
     for method in [
-        "private val x: Float = 1.0f; def f(): Float = x",
         "def f(x: Float): Float = x + 1.0f",
         "def f(x: Double): Boolean = x < 1.0",
         "def f(x: Float): Double = x",

@@ -22,7 +22,7 @@
 //!
 //! [`ClassStatePicklePlan`] validates source-ordered private primitive fields,
 //! their typed initializers, bounded primary-constructor inputs and ordinary
-//! methods. Private mutable Long/Float/Double fields require explicit types and
+//! methods. Private Long/Float/Double val/var fields require explicit types and
 //! directly matching literal initializers. Primitive reads/writes retain canonical
 //! implicit or explicit current-this receivers and field/local/formal identities. It also exposes read-only proofs for a private immutable reference
 //! field whose canonical target is a public class in the same source batch;

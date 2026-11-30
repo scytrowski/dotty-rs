@@ -1236,7 +1236,7 @@ class CounterOwner(counter: foreign.Counter):
             source: REFERENCE_ALIAS_SOURCE
                 .replace("private val inner: Counter", "private[this] val inner: Counter"),
             phase: "member planning",
-            reason_prefix: "only unqualified private mutable fields and initialized private immutable same-batch reference fields are supported",
+            reason_prefix: "only unqualified private primitive val/var fields and initialized private immutable same-batch reference fields are supported",
         },
         Case {
             name: "mutable alias field",
@@ -1323,8 +1323,8 @@ class CounterOwner(counter: foreign.Counter):
                 "private val inner: Counter",
                 "private val inner: Int",
             ),
-            phase: "member planning",
-            reason_prefix: "private immutable fields require a canonical same-batch class TypeRef",
+            phase: "field initializer typing",
+            reason_prefix: "ExpectedExpressionTypeMismatch",
         },
         Case {
             name: "alias to another same-typed formal",
@@ -1811,7 +1811,7 @@ fn paired_producer_reports_first_failure_for_required_negative_shapes() {
                         declaration_index: 0,
                         phase: "member planning",
                         reason,
-                    } if reason == "only unqualified private mutable fields and initialized private immutable same-batch reference fields are supported"
+                    } if reason == "only unqualified private primitive val/var fields and initialized private immutable same-batch reference fields are supported"
                 ) || matches!(name, "local_shadow" | "unrelated_receiver")
                     && matches!(
                         &error,

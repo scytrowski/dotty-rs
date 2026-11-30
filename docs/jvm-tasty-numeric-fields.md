@@ -32,7 +32,8 @@ Implicit and explicit receivers retain QUALTHIS and THIS respectively. JVM
 lowering already supplies exact J/F/D fields, getfield/putfield and category-two
 Long/Double stack/local widths; no frontend or JVM production extension is needed.
 
-New numeric val fields, constructor parameter types/accessors, computed or
+The later [primitive-val increment](jvm-tasty-primitive-vals.md) completes numeric
+val fields. Constructor parameter types/accessors, computed or
 field-dependent initializers, public/protected/private[this]/lazy/volatile fields,
 cross-instance/inherited/super/static fields, reference fields, numeric arithmetic,
 comparison, conversion, widening and boxing remain outside this increment.

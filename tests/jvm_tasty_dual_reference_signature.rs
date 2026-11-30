@@ -509,7 +509,7 @@ fn dual_reference_alias_validation_rejects_swaps_reuse_order_and_extra_fields() 
             "public",
             PAIR_SOURCE.replace("private val left", "val left"),
             "member planning",
-            "only unqualified private mutable fields",
+            "only unqualified private primitive val/var fields",
         ),
     ] {
         let error = with_paired_jvm_tasty_batch_plan(

@@ -410,3 +410,6 @@ mod unit_calls;
 
 #[path = "support/numeric_fields.rs"]
 mod numeric_fields;
+
+#[path = "support/primitive_vals.rs"]
+mod primitive_vals;
