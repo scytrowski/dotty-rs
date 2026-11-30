@@ -240,9 +240,9 @@ pub enum ClassMemberPicklePlan {
 /// [`Self::validate`] checks canonical field, method and constructor identities;
 /// the resulting receipt can serialize the supported class through
 /// [`ValidatedClassStatePlan::pickle`]. Private Int/Boolean fields retain their
-/// existing literal/constructor-input contracts. Mutable Long/Float/Double fields
+/// existing literal/constructor-input contracts. Private Long/Float/Double val/var fields
 /// require explicit types and directly matching literals, with exact floating bits.
-/// This does not widen immutable numeric fields or constructor parameter types.
+/// Assignments require mutable fields; constructor parameter types remain bounded.
 /// Validation is read-only; all stores, roots and bindings must share one session.
 pub struct ClassStatePicklePlan<'a> {
     /// Borrowed canonical semantic store; all plan identities must belong to it.
@@ -2129,14 +2129,6 @@ impl ClassStateValidator<'_, '_> {
         ]
         .iter()
         .any(|&ty| self.same_canonical_type(field.declared_type, ty));
-        // This increment adds mutable numeric fields, without widening the
-        // existing immutable-reference or constructor-input contracts.
-        if is_numeric && !is_var {
-            return Err(PickleError::Unsupported {
-                feature: UnsupportedFeature::ClassField,
-                symbol: Some(field.symbol),
-            });
-        }
         let reference_field = if !is_int && !is_boolean && !is_numeric {
             let is_var = definition.metadata.modifiers.as_slice() == [Modifier::Var];
             if is_var {

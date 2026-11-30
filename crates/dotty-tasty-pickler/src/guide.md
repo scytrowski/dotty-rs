@@ -102,7 +102,7 @@ proven returning path. Long singleton case binders retain LONGCONST types and
 registered direct references; reads authenticate ownership and case visibility.
 
 Long constructor parameters, arithmetic and conversions remain outside
-this producer slice. Private mutable Long fields follow the field contract below. Same-class calls with Long arguments/results follow the
+this producer slice. Private Long fields follow the field contract below. Same-class calls with Long arguments/results follow the
 primitive call contract below. Interoperability requires consuming original Rust
 artifacts with Scala 3.9 and executing both original JVM output and from-tasty output; the
 Scala numeric raw printer is not used as the value oracle.
@@ -243,13 +243,14 @@ Long/Double calls retain distinct two-slot kinds; Float retains its one-slot kin
 Pinned Scala 3.9 checks actual Rust originals and separately rebuilt from-TASTy classes with
 independent looped Java/Scala consumers.
 
-## Private mutable numeric fields
+## Private numeric fields
 
-Class-state plans support ordinary private mutable Long/Float/Double fields
+Class-state plans support ordinary private Long/Float/Double val/var fields
 with explicit types and directly matching numeric literal initializers. Preserve
 exact constant values and floating bits, including signed zero and subnormals;
 unsuffixed decimal/exponent Double literals retain their bounded source spelling.
-Numeric immutable fields and new constructor parameter types are not added.
+Immutable fields omit MUTABLE in TASTy and cannot be assignment targets.
+New constructor parameter types are not added.
 Existing Int/Boolean fields retain their initializer contracts.
 
 Numeric reads and writes use exact planned field symbols through implicit current
