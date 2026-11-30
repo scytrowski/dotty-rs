@@ -1412,23 +1412,33 @@ fn class_state_rejects_inconsistent_mutability_metadata() {
 
 #[test]
 fn class_state_rejects_assignment_retargeted_to_readonly_field() {
-    let source = "package example\nclass ReadonlyAssignmentTarget:\n  private val immutable: Int = 1\n  private var current: Int = 0\n  def immutableValue(): Int = immutable\n  def set(value: Int): Unit = current = value\n";
-    let result = emit_class_state_source(
-        source,
-        "ReadonlyAssignmentTarget",
-        "ReadonlyAssignmentTarget.scala",
-        Some(TestCorruption::ImmutableFieldAssignmentTarget {
-            method: "set",
-            field_reader: "immutableValue",
-        }),
-    );
-    assert!(matches!(
-        result,
-        Err(PickleError::Reference {
-            reason: ReferenceError::Metadata,
-            ..
-        })
-    ));
+    for (ty, value) in [
+        ("Int", "1"),
+        ("Boolean", "true"),
+        ("Long", "1L"),
+        ("Float", "-0.0f"),
+        ("Double", "4.9e-324"),
+    ] {
+        let source = format!(
+            "package example\nclass ReadonlyAssignmentTarget:\n  private val immutable: {ty} = {value}\n  private var current: {ty} = {value}\n  def immutableValue(): {ty} = immutable\n  def set(value: {ty}): Unit = current = value\n"
+        );
+        let result = emit_class_state_source(
+            &source,
+            "ReadonlyAssignmentTarget",
+            "ReadonlyAssignmentTarget.scala",
+            Some(TestCorruption::ImmutableFieldAssignmentTarget {
+                method: "set",
+                field_reader: "immutableValue",
+            }),
+        );
+        assert!(matches!(
+            result,
+            Err(PickleError::Reference {
+                reason: ReferenceError::Metadata,
+                ..
+            })
+        ));
+    }
 }
 
 #[test]
