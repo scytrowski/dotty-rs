@@ -2,7 +2,7 @@ use dotty::core::SourceId;
 use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_class;
 
 #[test]
-fn primitive_vals_currently_fail_in_single_class_member_planning() {
+fn primitive_val_declarations_emit_complete_paired_artifacts() {
     for (ty, value) in [
         ("Int", "42"),
         ("Boolean", "true"),
@@ -10,19 +10,16 @@ fn primitive_vals_currently_fail_in_single_class_member_planning() {
         ("Float", "-0.0f"),
         ("Double", "4.9e-324"),
     ] {
-        assert!(matches!(
-            emit_paired_jvm_tasty_class(
-                &format!(
-                    "package example;class PrimitiveVals {{private val value: {ty} = {value}}}"
-                ),
-                "PrimitiveVals.scala",
-                SourceId::from_index(2490),
-            ),
-            Err(dotty::jvm_tasty_artifacts::PairedArtifactError::Plan(
-                dotty::jvm_tasty_plan::PairedPlanError::UnsupportedSourceShape(
-                    "unqualified private mutable class-body fields"
-                )
-            ))
-        ));
+        emit_paired_jvm_tasty_class(
+            &format!("package example;class PrimitiveVals {{private val value: {ty} = {value}}}"),
+            "PrimitiveVals.scala",
+            SourceId::from_index(2490),
+        )
+        .unwrap();
+        dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+            &format!("package example;class PrimitiveVals {{private val value: {ty} = {value};def get(): {ty} = this.value}};class Control {{def ready(): Int = 0}}"),
+            "PrimitiveVals.scala",
+            SourceId::from_index(2490),
+        ).unwrap();
     }
 }

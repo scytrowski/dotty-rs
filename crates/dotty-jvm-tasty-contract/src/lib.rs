@@ -6744,6 +6744,8 @@ fn validate_fields(
         };
         let symbol = store.symbols.get(field.symbol);
         let mutable = symbol.flags == SymbolFlags::MUTABLE;
+        let immutable_primitive = symbol.flags.is_empty()
+            && primitive_descriptor(tasty.definitions, field.declared_type).is_some();
         let immutable_reference = symbol.flags.is_empty()
             && tasty_plan
                 .same_batch_reference_fields()
@@ -6784,7 +6786,7 @@ fn validate_fields(
         if symbol.owner != Some(tasty.class)
             || symbol.kind != SymbolKind::Field
             || symbol.visibility != Visibility::Private
-            || (!mutable && !immutable_reference)
+            || (!mutable && !immutable_primitive && !immutable_reference)
             || jvm_field.source_visibility != JvmFieldSourceVisibility::PlainPrivate
             || binary_field.descriptor() != expected_descriptor
             || binary_field.owner() != tasty.class

@@ -2362,7 +2362,7 @@ fn run_identity_result_oracle(counter_tasty: &[u8], identity_tasty: &[u8]) {
 
 #[test]
 fn a_bad_second_class_rejects_the_entire_batch_with_class_context() {
-    let source = "package example\nclass Counter(start: Int):\n  private var current: Int = start\n  def get(): Int = current\nclass Gauge(start: Int):\n  private val reading: Int = start\n  def get(): Int = reading\n";
+    let source = "package example\nclass Counter(start: Int):\n  private var current: Int = start\n  def get(): Int = current\nclass Gauge(start: Int):\n  private lazy val reading: Int = start\n  def get(): Int = reading\n";
     assert!(matches!(
         with_paired_jvm_tasty_batch_plan(
             source,
@@ -2978,20 +2978,17 @@ fn reference_field_proof_rejects_a_forged_constructor_parameter_target() {
 }
 
 #[test]
-fn unsupported_immutable_field_is_rejected_from_source_facts() {
+fn immutable_int_field_accepts_its_canonical_constructor_initializer() {
     let immutable = "package example\nclass Counter(start: Int):\n  private val current: Int = start\n  def get(): Int = current\n";
-    assert!(matches!(
-        with_paired_jvm_tasty_class_plan(
-            immutable,
-            "Counter.scala",
-            SourceId::from_index(204),
-            |_| ()
-        ),
-        Err(PairedPlanError::UnsupportedSourceShape(
-            "unqualified private mutable class-body fields"
-        ))
-    ));
+    with_paired_jvm_tasty_class_plan(
+        immutable,
+        "Counter.scala",
+        SourceId::from_index(204),
+        |_| (),
+    )
+    .unwrap();
 }
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;

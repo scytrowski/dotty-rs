@@ -390,12 +390,7 @@ fn numeric_fields_reject_unsafe_initializers_and_unsupported_signatures_before_a
                 "{error:?}"
             );
         }
-        assert!(matches!(
-            emit(&format!("private val value: {ty} = {value}")),
-            Err(PairedArtifactError::Plan(
-                PairedPlanError::UnsupportedSourceShape(_)
-            ))
-        ));
+        emit(&format!("private val value: {ty} = {value}")).unwrap();
         assert!(matches!(
             emit(&format!("var value: {ty} = {value}")),
             Err(PairedArtifactError::Plan(
