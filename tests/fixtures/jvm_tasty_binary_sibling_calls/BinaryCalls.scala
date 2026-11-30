@@ -92,6 +92,11 @@ def parenthesizedF(left: Float,right: Float): Float = (inner.pairFF(left,right))
 def storeD(left: Double,right: Double): Unit = inner.storeD(left,right)
 def wideD(noiseLong: Long,left: Double,noiseDouble: Double,right: Double,noiseInt: Int): Double = inner.pairDD(left,right)
 def parenthesizedD(left: Double,right: Double): Double = (inner.pairDD(left,right))
+def repeatI(value: Int): Int = inner.pairII(value,value)
+def repeatB(value: Boolean): Boolean = inner.pairBB(value,value)
+def repeatL(value: Long): Long = inner.pairLL(value,value)
+def repeatF(value: Float): Float = inner.pairFF(value,value)
+def repeatD(value: Double): Double = inner.pairDD(value,value)
 }
 class Reader {
 def pairII(target: Target,left: Int,right: Int): Int = target.pairII(left,right)
@@ -139,4 +144,9 @@ def storeD(target: Target,left: Double,right: Double): Unit = target.storeD(left
 def middleD(left: Double,target: Target,right: Double): Double = target.pairDD(left,right)
 def lastD(left: Double,right: Double,target: Target): Double = target.pairDD(left,right)
 def repeatD(target: Target,value: Double): Double = target.pairDD(value,value)
+def swapI(target: Target,left: Int,right: Int): Int = target.pairII(right,left)
+def swapB(target: Target,left: Boolean,right: Boolean): Boolean = target.pairBB(right,left)
+def swapL(target: Target,left: Long,right: Long): Long = target.pairLL(right,left)
+def swapF(target: Target,left: Float,right: Float): Float = target.pairFF(right,left)
+def swapD(target: Target,left: Double,right: Double): Double = target.pairDD(right,left)
 }
