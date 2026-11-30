@@ -234,6 +234,7 @@ struct BatchSourceTypedBindings<'a> {
     )>,
     planned_calls: Vec<(SourceId, SymbolId, PlannedCallBinding)>,
     local_values: Vec<(SourceId, SymbolId, LocalValueBinding)>,
+    pattern_values: Vec<(SourceId, SymbolId, LocalValueBinding)>,
     local_counter_initializers: Vec<(SourceId, SymbolId, LocalCounterInitializerBinding)>,
     mutable_counter_local_initializers:
         Vec<(SourceId, SymbolId, MutableCounterLocalInitializerBinding)>,
@@ -326,6 +327,15 @@ impl SourceTypedBindings for BatchSourceTypedBindings<'_> {
 
     fn local_value_bindings(&self, source: SourceId, method: SymbolId) -> Vec<LocalValueBinding> {
         self.local_values
+            .iter()
+            .filter_map(|(binding_source, binding_method, binding)| {
+                (*binding_source == source && *binding_method == method).then_some(*binding)
+            })
+            .collect()
+    }
+
+    fn pattern_value_bindings(&self, source: SourceId, method: SymbolId) -> Vec<LocalValueBinding> {
+        self.pattern_values
             .iter()
             .filter_map(|(binding_source, binding_method, binding)| {
                 (*binding_source == source && *binding_method == method).then_some(*binding)
@@ -1214,6 +1224,7 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
         .collect::<Vec<_>>();
     let mut drafts = Vec::with_capacity(source_classes.len());
     let mut primitive_local_values = Vec::new();
+    let mut pattern_values = Vec::new();
     for (class_index, source_class) in source_classes.into_iter().enumerate() {
         let TreeKind::TypeDef(class_definition) = &parsed.ast.get(source_class.tree).kind else {
             return Err(PairedPlanError::BatchClass {
@@ -1673,6 +1684,46 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                             },
                         ));
                     }
+                    // Retain the original case and binder evidence exactly as
+                    // in the one-class coordinator. Producer validation keeps
+                    // the accepted selector/pattern families bounded.
+                    for (source_case, node) in parsed.ast.iter() {
+                        let TreeKind::CaseDef(case) = &node.kind else {
+                            continue;
+                        };
+                        let Some(binding) = typer.typed_pattern_binding_at(source_id, case.pattern)
+                        else {
+                            continue;
+                        };
+                        if typer.store().symbols.get(binding.symbol()).owner != Some(method) {
+                            continue;
+                        }
+                        let typed_case = typer
+                            .source_typed_index()
+                            .get(source_id, source_case)
+                            .ok_or_else(|| {
+                                fail(
+                                    "pattern planning",
+                                    "missing canonical typed case identity".to_owned(),
+                                )
+                            })?;
+                        pattern_values.push((
+                            source_id,
+                            method,
+                            LocalValueBinding {
+                                source_tree: case.pattern,
+                                symbol: binding.symbol(),
+                                typed_declaration: binding.declaration(),
+                                scope: binding.scope(),
+                            },
+                        ));
+                        locals.push(JvmLocalBinding::pattern(
+                            binding.declaration(),
+                            binding.symbol(),
+                            binding.scope(),
+                            typed_case,
+                        ));
+                    }
                     locals.sort_unstable_by_key(|local| local.declaration.index());
                     jvm_methods.push(JvmMethodPlan {
                         method,
@@ -2105,6 +2156,7 @@ pub fn with_paired_jvm_tasty_batch_plan<R>(
                     })
             })
             .collect(),
+        pattern_values,
         local_values: primitive_local_values.into_iter().chain(constructor_call_proofs
             .iter()
             .flat_map(|proof| {
