@@ -941,7 +941,14 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// Double/Unit results, through the sole reference formal or a private immutable
 /// unary constructor-injected reference field. Existing parentheses and unused
 /// primitive field-caller formals are supported. This does not introduce nested
-/// sibling calls, new receiver forms, call arguments, or result adaptation.
+/// sibling calls, new receiver forms or result adaptation.
+///
+/// A direct sibling call may also forward exactly one primitive caller formal
+/// to one plain primitive callee formal, with a primitive or Unit result. A
+/// reference receiver formal then permits exactly two caller formals in either
+/// order. Field receivers retain existing unused primitive formals. Argument
+/// expressions, conversions, new nested call positions and result adaptation
+/// remain excluded; every source/typed edge and both formal owners are checked.
 ///
 /// Ordinary initialized Int/Boolean/Long/Float/Double `val` and `var` locals
 /// use the original typer's exact declarations, symbols and lexical scopes in

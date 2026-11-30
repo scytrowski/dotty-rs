@@ -2751,6 +2751,8 @@ impl<'a> Validator<'_, 'a> {
                 .iter()
                 .filter(|formal| self.is_planned_sibling_class_type(formal.ty, None))
                 .count();
+            // Admit the new mixed signature only for a unary sibling root.
+            // Body validation authenticates the target and both formal owners.
             let unary_sibling_forwarder = method.body.and_then(|body| p.typed_ast.try_get(body))
                 .is_some_and(|body| matches!(&body.kind, TreeKind::Apply(call)
                     if call.args.len()==1 && call.kind==ApplyKind::Regular

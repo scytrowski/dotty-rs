@@ -4560,7 +4560,7 @@ mod cross_class_target_signature_tests {
                 3 => candidate.params[0].erased = true,
                 4 => candidate.params[0].varargs = true,
                 5 => candidate.params.clear(),
-                6 => candidate.params.push(candidate.params[0].clone()),
+                6 => candidate.params.push(candidate.params[0]),
                 _ => unreachable!(),
             }
             assert_eq!(

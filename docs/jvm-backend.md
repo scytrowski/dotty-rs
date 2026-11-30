@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Direct one-primitive-argument sibling calls in both outputs follow
+[the unary call contract](jvm-unary-primitive-calls.md).
+
 Direct no-argument same-source calls with primitive and Unit results in both
 outputs follow [the noarg result contract](jvm-noarg-primitive-results.md).
 

@@ -27,3 +27,23 @@ The regression matrix spans five inputs, six results and six existing receiver/
 source forms. Release evidence must consume actual public Rust paired output on
 JDK 21 and pinned Scala 3.9.0, including isolated from-TASTy reconstruction and
 unchanged original hashes. Scala-produced reference fixtures alone are insufficient.
+
+The implemented matrix covers 180 combinations. Another 120 encoded caller
+checks each reject nine independent instruction, slot, target or bound mutations
+(1,080 corruptions), including valid constant-pool entries naming wrong targets.
+Missing source edges and callee-owned formals cannot impersonate caller formals.
+Validation and projection limits fail without mutating the canonical session;
+class reordering and renaming preserve identity, and repeated output is identical.
+The existing noarg fingerprints and Int/Unit setter fixture remain unchanged.
+
+The eleven-class fixture contains 115 ordinary methods and exercises all thirty
+input/result signatures. Java and Scala clients each run 1,124 checks against
+original public Rust paired output and separately rebuilt from-TASTy classes
+(4,496 checks), including mixed-width caller slots, reversed formals, exact-once
+effects, shared aliases, independent instances and null receivers. Long extrema
+and equal low 32 bits, signed zeros, subnormals, infinities and NaNs retain their
+expected semantics; non-NaN floating results use raw-bit comparisons. All 22
+original class/TASTy hashes remain unchanged. Reconstruction receives isolated
+sidecars and the Scala runtime, without original classfiles on its classpath.
+The existing strict expression target carries this gate; no new CI target or
+shard is introduced. Compatibility is semantic/executable, not scalac byte identity.

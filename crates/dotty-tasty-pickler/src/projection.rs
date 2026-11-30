@@ -1641,8 +1641,8 @@ impl<'a> EncodingContext<'a> {
         self.same_source_external.contains(&class)
     }
 
-    /// Lowers bounded same-source noarg primitive/Unit calls and the separate
-    /// one-Int-argument Unit setter shape. The
+    /// Lowers bounded same-source primitive/Unit calls with zero or one direct
+    /// primitive argument and the separate legacy Int/Unit setter shape. The
     /// receiver and owner type are already validated by the source/typed plan;
     /// this boundary still checks the canonical sibling and exact signature.
     pub(crate) fn same_source_method_select_in(
