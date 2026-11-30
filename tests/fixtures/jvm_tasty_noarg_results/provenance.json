@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "reference": "Scala 3.9.0 compiled and rebuilt the same source in the preceding research; runtime clients each executed 428 checks on the reference and its isolated -from-tasty output. This fixture checks actual Rust-produced paired output.",
+  "files": {
+    "CrossClassResults.scala": "615ffb9a231f158dc16df6df46e114b2fd75155078fae701df52c73501cc74b0",
+    "JavaConsumer.java": "3e82ed512a95a1ed184f337d65bd4c11616ea4974e974b5697b15dc678c35971",
+    "ScalaConsumer.scala": "b8daea8d4b3e5a4b782c8bb785d29713bd0447c11a03723154fe0ee5fc909646"
+  }
+}
