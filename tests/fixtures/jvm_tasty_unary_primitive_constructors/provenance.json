@@ -1,0 +1,33 @@
+{
+  "compiler_artifacts_sha256": {
+    "compiler-interface-1.12.0.jar": "92f487a505eafdd0a033e4ff4f38a81509a655c76257c64e6808dd873cc145c3",
+    "scala-asm-9.9.0-scala-1.jar": "75ac366e8ecb691e06a7e85041eed0f67919a646e5262fa0901225698c104375",
+    "scala-library-3.9.0.jar": "b844bf6fb3080c73df6b9c523b7a69b9ef4a980bb15e5c37c35443d1d0b0e0cd",
+    "scala3-compiler_3-3.9.0.jar": "3e2c09a5ca6cef17a55f2f66e123815f9c4ea061fce20d0e9d2371989405a61a",
+    "scala3-interfaces-3.9.0.jar": "64dfde1d2c6309d65a01c5f3ea836137eb84338dcadeb16f85764561ef4e10db",
+    "scala3-library_3-3.9.0.jar": "9343f9651453945fc6a9b75bb4fd230418ee28a1f88ea28ee429f3ebe0511aba",
+    "tasty-core_3-3.9.0.jar": "66e12dda98bb23e864f3a31f8527c8338bf47bce9b85cc380b368c69c1ba8d0f",
+    "util-interface-1.11.5.jar": "1fc950a9e1a35385e79316e23c120d4fd184f6a7af0274e00a703b0dc76376af"
+  },
+  "input_sha256": {
+    "JavaConsumer.java": "df7eb5d274bd1f158b216d926bcb9040f465dd46cd6851dfbbe9106e85099c6b",
+    "PrimitiveConstructors.scala": "26ee8fb3be2737d37dbea361ce0b1e2cba36006419eadad3538dc6811c96db74",
+    "ScalaConsumer.scala": "2526c66b654bea1e55dbb788d5470d9e634f8400cfe32e7c7c2b29500d73dbd8",
+    "oracle.txt": "200463629e0467fb0807a2284ab9f65cbba6ab1598de136f3fd536af1968e806"
+  },
+  "jdk_release": {
+    "IMPLEMENTOR": "Eclipse Adoptium",
+    "IMPLEMENTOR_VERSION": "Temurin-21.0.13+9",
+    "JAVA_VERSION": "21.0.13",
+    "OS_ARCH": "x86_64"
+  },
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "tasty_sha256": {
+    "BoxB": "6c528c346cc089a37cd4b3277ec40997321c8ca0f986e651ed0403a28c4d26a4",
+    "BoxD": "119f550758e963d0b6a80a0bc5df3eb32874f83d8076cc63eacb32da79323439",
+    "BoxF": "4c93d533eeb69c4283824426823ba1e40ba2a87aba1bf52b92c41357c5153d54",
+    "BoxI": "651d45a2ca52af9895bdc0946159d8cce4dbda5d6e02de59aa792a9f7d5bf82d",
+    "BoxL": "9976ff0ee04e5735a9171d5370a8f782356cb9d96795d879e68daded4982e662",
+    "Factory": "4addddc5a4fb3c8267579cf12c2dfbeba76d6769e2aac4c586f084361c142c30"
+  }
+}

@@ -1,0 +1,23 @@
+Scala 3.9.0 / TASTy 28.9.0: unary primitive constructor excerpts
+Selected class headers and complete field/factory definitions.
+
+  @scala.annotation.internal.SourceFile("PrimitiveConstructors.scala") class BoxI(seed: scala.Int) {
+    private[this] val initial: scala.Int = BoxI.this.seed
+    private[this] var current: scala.Int = BoxI.this.seed
+  @scala.annotation.internal.SourceFile("PrimitiveConstructors.scala") class BoxB(seed: scala.Boolean) {
+    private[this] val initial: scala.Boolean = BoxB.this.seed
+    private[this] var current: scala.Boolean = BoxB.this.seed
+  @scala.annotation.internal.SourceFile("PrimitiveConstructors.scala") class BoxL(seed: scala.Long) {
+    private[this] val initial: scala.Long = BoxL.this.seed
+    private[this] var current: scala.Long = BoxL.this.seed
+  @scala.annotation.internal.SourceFile("PrimitiveConstructors.scala") class BoxF(seed: scala.Float) {
+    private[this] val initial: scala.Float = BoxF.this.seed
+    private[this] var current: scala.Float = BoxF.this.seed
+  @scala.annotation.internal.SourceFile("PrimitiveConstructors.scala") class BoxD(seed: scala.Double) {
+    private[this] val initial: scala.Double = BoxD.this.seed
+    private[this] var current: scala.Double = BoxD.this.seed
+    def makeI(value: scala.Int): example.BoxI = new example.BoxI(value)
+    def makeB(`value₂`: scala.Boolean): example.BoxB = new example.BoxB(`value₂`)
+    def makeL(`value₃`: scala.Long): example.BoxL = new example.BoxL(`value₃`)
+    def makeF(`value₄`: scala.Float): example.BoxF = new example.BoxF(`value₄`)
+    def makeD(`value₅`: scala.Double): example.BoxD = new example.BoxD(`value₅`)
