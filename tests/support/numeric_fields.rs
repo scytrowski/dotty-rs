@@ -400,17 +400,7 @@ fn numeric_fields_reject_unsafe_initializers_and_unsupported_signatures_before_a
         let source = format!(
             "package example;class NumericFields(x: {ty}) {{private var value: {ty} = {value}}}"
         );
-        let error =
-            emit_paired_jvm_tasty_class(&source, "NumericFields.scala", SOURCE_ID).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                PairedArtifactError::Plan(PairedPlanError::Tasty(
-                    PickleError::UnsupportedTypeReference { .. }
-                ))
-            ),
-            "{error:?}"
-        );
+        emit_paired_jvm_tasty_class(&source, "NumericFields.scala", SOURCE_ID).unwrap();
     }
 }
 

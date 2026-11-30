@@ -618,11 +618,10 @@ fn unsupported_floating_shapes_never_publish_a_pair() {
             "{method}: {error:?}"
         );
     }
+    // Unary primitive inputs are now supported; the other floating bounds above remain.
     let source = "package example; class FloatingValues(x: Double) { def f(): Int = 1 }";
-    assert!(
-        emit_paired_jvm_tasty_class(source, "FloatingValues.scala", SourceId::from_index(2475))
-            .is_err()
-    );
+    emit_paired_jvm_tasty_class(source, "FloatingValues.scala", SourceId::from_index(2475))
+        .unwrap();
 }
 
 #[test]

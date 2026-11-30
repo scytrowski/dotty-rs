@@ -1165,8 +1165,22 @@ No new JVM lowering, frontend representation or public API is needed.
 Reads compose with the existing value/control contexts and mutable fields.
 Writes to vals fail in the frontend and forged assignment plans remain rejected
 by the pickler. Canonical bindings, owner/member order, literal bits and limits
-remain mandatory. Numeric constructor inputs and computed field initializers
-remain unsupported. Direct earlier-field copies are covered by the later
+remain mandatory. Computed field initializers and new multiple/mixed primitive
+constructor inputs remain unsupported. Unary primitive inputs are covered by
+[the constructor extension](jvm-tasty-unary-primitive-constructors.md). Direct earlier-field copies are covered by the later
 [field initializer contract](jvm-tasty-field-initializer-reads.md). The fixture's 327-check Java/Scala clients run on actual
 Rust originals and Scala's independently rebuilt from-TASTy classes, also
 checking private/final storage and constructor-only immutable writes.
+
+## Unary primitive constructor inputs
+
+The [unary constructor contract](jvm-tasty-unary-primitive-constructors.md)
+extends the existing plain Int input with one Boolean/Long/Float/Double formal.
+Class-state and method-only plans validate canonical template/constructor binders,
+source syntax, signatures, scopes and exact typed initializer roots. TASTy uses
+existing primitive PARAM/type forms and signed SELECTin/APPLY/NEW for direct
+same-batch forwarding. The paired ABI checker retains exact descriptors, typed
+loads and constructor Methodrefs; JVM lowering and source frontend models are
+reused. New arities, constructor accessor/default/contextual forms and computed
+arguments retain their separate bounds. Actual Rust originals and Scala's
+from-TASTy output are checked by independent Java/Scala consumers.

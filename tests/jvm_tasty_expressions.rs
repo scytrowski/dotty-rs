@@ -416,3 +416,6 @@ mod primitive_vals;
 
 #[path = "support/field_initializer_reads.rs"]
 mod field_initializer_reads;
+
+#[path = "support/unary_primitive_constructors.rs"]
+mod unary_primitive_constructors;

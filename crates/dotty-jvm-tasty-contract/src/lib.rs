@@ -5412,10 +5412,11 @@ fn validate_cross_class_call_code(
                     })?;
                 let expected_result =
                     format!("L{};", target_class_metadata.identity().internal_name());
-                let supported_argument = constructor_parameters == "I"
-                    || (constructor_parameters.starts_with('L')
-                        && constructor_parameters.ends_with(';')
-                        && constructor_parameters.matches(';').count() == 1);
+                let supported_argument =
+                    matches!(constructor_parameters, "I" | "Z" | "J" | "F" | "D")
+                        || (constructor_parameters.starts_with('L')
+                            && constructor_parameters.ends_with(';')
+                            && constructor_parameters.matches(';').count() == 1);
                 if !constructor.access_flags().is_public()
                     || !supported_argument
                     || constructor_result != "V"
@@ -5427,7 +5428,10 @@ fn validate_cross_class_call_code(
                     ));
                 }
                 let argument_load_opcode = match constructor_parameters {
-                    "I" => 0x1b,
+                    "I" | "Z" => 0x1b,
+                    "J" => 0x1f,
+                    "F" => 0x23,
+                    "D" => 0x27,
                     descriptor if descriptor.starts_with('L') => 0x2b,
                     _ => {
                         return Err(
@@ -6217,7 +6221,7 @@ fn validate_cross_class_call_code(
                 || code.code[8] != 0xb0
             {
                 return Err(format!(
-                    "caller method {:?} does not contain the bounded new/dup/aload_1/invokespecial/areturn shape: {:02x?}",
+                    "caller method {:?} does not contain the bounded new/dup/typed-load_1/invokespecial/areturn shape: {:02x?}",
                     call.caller, code.code
                 ));
             }

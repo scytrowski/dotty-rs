@@ -1855,7 +1855,18 @@ impl<'a> EncodingContext<'a> {
                 Ok(parameter_class)
             };
             let parameter_classes = match signature.params.as_slice() {
-                [parameter] if parameter.ty == c.definitions.int => vec![None],
+                [parameter]
+                    if [
+                        c.definitions.int,
+                        c.definitions.boolean,
+                        c.definitions.long,
+                        c.definitions.float,
+                        c.definitions.double,
+                    ]
+                    .contains(&parameter.ty) =>
+                {
+                    vec![None]
+                }
                 [parameter] => vec![Some(reference_parameter_class(parameter.ty)?)],
                 [first, second] => {
                     let first_class = reference_parameter_class(first.ty)?;
@@ -1879,7 +1890,7 @@ impl<'a> EncodingContext<'a> {
             let result_signature = c.intern(NameKey::Qualified(package_name, class_name))?;
             let original = c.utf8("<init>")?;
             let mut parameter_signatures = Vec::with_capacity(parameter_classes.len());
-            for parameter_class in parameter_classes {
+            for (parameter, parameter_class) in signature.params.iter().zip(parameter_classes) {
                 let parameter_signature = if let Some(parameter_class) = parameter_class {
                     let parameter_record = c.symbol(parameter_class)?;
                     let parameter_package = parameter_record
@@ -1889,9 +1900,7 @@ impl<'a> EncodingContext<'a> {
                     let parameter_name = c.utf8(c.text(parameter_record.name.text())?)?;
                     c.intern(NameKey::Qualified(parameter_package, parameter_name))?
                 } else {
-                    let scala = c.utf8("scala")?;
-                    let int = c.utf8("Int")?;
-                    c.intern(NameKey::Qualified(scala, int))?
+                    c.primitive_type_name(parameter.ty)?
                 };
                 parameter_signatures.push(i32::try_from(parameter_signature).map_err(|_| {
                     PickleError::LimitExceeded {

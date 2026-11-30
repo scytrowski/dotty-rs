@@ -25,13 +25,15 @@
 //! methods. Private Long/Float/Double val/var fields require explicit types and
 //! directly matching literal initializers or direct copies of earlier initialized
 //! private primitive fields of the same type through `field` or `this.field`.
-//! Self/forward and computed initializers remain unsupported. Primitive reads/writes retain canonical
+//! Exact unary constructor parameters of the same primitive type may also
+//! initialize fields. Self/forward and computed initializers remain unsupported.
+//! Primitive reads/writes retain canonical
 //! implicit or explicit current-this receivers and field/local/formal identities. It also exposes read-only proofs for a private immutable reference
 //! field whose canonical target is a public class in the same source batch;
 //! that proof retains the pending initializer roots but does not authorize
 //! their serialization. [`ValidatedClassStatePlan::pickle`] emits only the
 //! supported primitive class-state subset. The separate [`PicklePlan`] method-only path
-//! also supports one primary-constructor clause of plain Int parameters,
+//! also supports one plain Int constructor clause or one Boolean/Long/Float/Double input,
 //! retaining the class-template and constructor-owned parameter identities.
 
 #![deny(missing_docs)]

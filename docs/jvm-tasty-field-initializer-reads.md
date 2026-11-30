@@ -82,3 +82,7 @@ The timing manifest records that conservative sample without changing inventory
 or shard assignments; it is not a controlled performance comparison. Estimated
 aggregate test time is 33.73 runner minutes; the existing maximum shard estimate
 remains 10.44 minutes.
+
+The later [unary constructor extension](jvm-tasty-unary-primitive-constructors.md)
+adds one Boolean/Long/Float/Double input and exact parameter-to-field copies,
+including direct-formal same-batch `new` calls; other constructor bounds remain.

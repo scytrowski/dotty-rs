@@ -505,8 +505,10 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// private fields of the same primitive type, using `field` or `this.field`.
 /// Copies take a constructor-time snapshot in canonical source member order;
 /// self/forward reads and computed initializers remain unsupported.
-/// Int retains its canonical constructor-parameter initializer path. Numeric
-/// constructor parameter types are not added. Reads and mutable-field writes
+/// A single plain Int/Boolean/Long/Float/Double constructor input may directly
+/// initialize fields of the same canonical type. Existing multi-Int declaration
+/// bounds are preserved; new mixed/multiple input forms and accessors are excluded.
+/// Reads and mutable-field writes
 /// use implicit current `this` or explicit unqualified `this`, preserving
 /// field/formal/local identity even when names shadow one another.
 /// Ordinary same-class applications support one plain list of
@@ -524,10 +526,9 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 ///
 /// ```
 /// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_class};
-/// let source = "package example; class State(initial: Int) { \
-///     private val seed: Int = initial; private val value: Double = -0.0d; \
-///     private var copied: Double = this.value; def copy(): Unit = copied = this.value; \
-///     def get(): Double = value; def id(): Int = seed }";
+/// let source = "package example; class State(initial: Double) { \
+///     private val seed: Double = initial; private var copied: Double = seed; \
+///     def set(value: Double): Unit = copied = value; def get(): Double = copied }";
 /// let pair = emit_paired_jvm_tasty_class(source, "State.scala", SourceId::from_index(0))?;
 /// assert_eq!(pair.classfile_path(), "example/State.class");
 /// assert_eq!(pair.tasty_path(), "example/State.tasty");
@@ -919,6 +920,12 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// bindings for every class. This API only plans; it does not encode or
 /// publish artifacts. As in the one-class API, canonical Unit method results
 /// apply the frontend's expected-Unit adaptation before binding either output root.
+/// Unary constructors support Int/Boolean/Long/Float/Double inputs and direct
+/// forwarding factories `def make(value: T): Input = new Input(value)` for a
+/// planned class in the same package. Caller and constructor formal identities
+/// remain distinct. New literal/computed/local operands, multiple primitive
+/// arguments, default/contextual/accessor inputs and nested helper extensions
+/// remain outside this bounded constructor slice.
 pub fn with_paired_jvm_tasty_batch_plan<R>(
     source_text: &str,
     source_name: &str,

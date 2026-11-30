@@ -62,3 +62,11 @@ Both producers authenticate full unguarded Boolean coverage before accepting a
 missing final fallback; the JVM may close the residual failure edge without
 changing the TASTy patterns. Guards alone and Int verification tags do not prove
 Boolean coverage. Supported results and canonical case binding proofs are unchanged.
+
+Unary primitive constructors use exact I/Z/J/F/D descriptors and distinct
+constructor-owned formals. A same-batch factory forwarding its one canonical
+method formal must invoke the matching constructor with iload/lload/fload/dload
+as appropriate. The post-encoding checker authenticates NEW, DUP, the typed
+argument load, INVOKESPECIAL owner/name/descriptor and ARETURN. Int/Boolean share
+a verifier family but retain different descriptors; Long/Double share width but
+retain different kinds. Existing reference constructor paths remain separate.

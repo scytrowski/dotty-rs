@@ -574,14 +574,13 @@ fn unsupported_long_and_other_category_two_shapes_publish_no_pair() {
             "{methods}: {result:?}"
         );
     }
-    assert!(
-        emit_paired_jvm_tasty_class(
-            "package example; class LongValues(x: Long) { def f(): Int = 1 }",
-            "LongValues.scala",
-            SourceId::from_index(2473)
-        )
-        .is_err()
-    );
+    // Keep the former constructor rejection as a positive unary-input control.
+    emit_paired_jvm_tasty_class(
+        "package example; class LongValues(x: Long) { def f(): Int = 1 }",
+        "LongValues.scala",
+        SourceId::from_index(2473),
+    )
+    .unwrap();
 }
 
 #[path = "support/long_selector_matches.rs"]

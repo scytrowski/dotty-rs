@@ -65,7 +65,9 @@ source/typed spans. No AST or semantic record is cloned into another field
 model.
 
 The constructor contract permits the ordinary default form or one plain clause
-of `Int` parameters. One additional bounded form permits a single plain
+of `Int` parameters, or a single plain Boolean/Long/Float/Double input. The latter
+retains a unary bound; new mixed/multiple primitive clauses remain unsupported.
+One additional bounded form permits a single plain
 parameter whose type is a public ordinary class in the same source and package,
 provided that class is included in the exact planned batch. Parameter entries
 are the constructor-owned derived IDs in source order; each must match
@@ -96,8 +98,8 @@ unsupported visibility/modifiers, and bounded item/owner chain violations.
 
 `ValidatedClassStatePlan::pickle` emits a complete Scala 3.9 TASTy file for the
 validated class-state slice with either the ordinary no-argument primary
-constructor, one plain `Int` parameter clause, or one plain same-batch class
-parameter. It emits distinct class-owned template `PARAM` and constructor-owned
+constructor, one plain `Int` parameter clause, one plain Boolean/Long/Float/Double
+input, or the existing bounded same-batch class parameter forms. It emits distinct class-owned template `PARAM` and constructor-owned
 signature `PARAM` declarations, then
 preserves `Template.body` order: each private primitive field is a class-owned
 `VALDEF` with its declared primitive type, exact typed initializer, and the
@@ -227,3 +229,8 @@ parameter types remain separate work. Unsafe or forged reads return typed errors
 before output. Actual Rust originals from both paired coordinator paths and
 independently rebuilt from-TASTy classes pass the same Java/Scala clients; see
 [the paired field-copy contract](jvm-tasty-field-initializer-reads.md).
+
+Unary primitive inputs and exact method-formal forwarding through `new` are
+covered by [the unary constructor contract](jvm-tasty-unary-primitive-constructors.md).
+Both source parameter identities remain distinct; fields read the authenticated
+constructor-owned parameter without introducing accessor fields or conversions.
