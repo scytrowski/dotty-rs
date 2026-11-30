@@ -37,6 +37,10 @@ Local primitive returns, including all-returning matches and preserved
 unreachable tails, are covered by
 [`jvm-tasty-local-returns.md`](jvm-tasty-local-returns.md).
 
+Private immutable primitive fields in paired output follow
+[`jvm-tasty-primitive-vals.md`](jvm-tasty-primitive-vals.md), including literal
+initializers, the existing Int constructor input, and current-this reads.
+
 Float/Double method values, Int-match results and proved returning tails in paired
 output are covered by [`jvm-tasty-floating-values.md`](jvm-tasty-floating-values.md).
 

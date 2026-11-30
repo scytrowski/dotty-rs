@@ -53,6 +53,21 @@ def consume(toolchain, candidate, output):
     results = {}
     for name, producer in [("original", candidate), ("from_tasty", rebuilt)]:
         cp = f"{producer}:{toolchain.runtime_classpath}"
+        listing = execute([toolchain.javap, "-p", "-c", "-classpath", producer,
+                           f"example.{CLASS}"])
+        constructor_writes = []
+        in_constructor = False
+        for line in listing.splitlines():
+            if re.match(r"^  .+\);$", line):
+                in_constructor = f"example.{CLASS}(" in line
+            store = re.search(r"putfield\s+.*// Field (\w+):([IZJFD])$", line)
+            if store:
+                if in_constructor:
+                    constructor_writes.append(store[1])
+                else:
+                    assert store[1] in {"scratch", "copies"}, line
+        assert constructor_writes == ["seed", "flag", "whole", "low", "high",
+                                      "ratio", "precise", "scratch", "copies"]
         result = execute([toolchain.java, "-Xverify:all", "-ea", "-cp",
                           f"{java}:{cp}", "JavaConsumer"])
         assert result.strip() == "OK 327 checks", result

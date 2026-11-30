@@ -443,26 +443,51 @@ fn primitive_val_plans_require_initializer_and_read_edges_and_obey_limits_read_o
         let source = format!(
             "package example;class PrimitiveVals {{private val value: {ty} = {value};def get(): {ty} = if true then this.value else this.value}}"
         );
-        dotty::jvm_tasty_plan::with_paired_jvm_tasty_class_plan(&source,"PrimitiveVals.scala",SOURCE_ID,|paired| {
-            let raw=paired.tasty_plan.plan();
-            let before=format!("{:?}{:?}{:?}",raw.store,raw.source_ast,raw.typed_ast);
-            let ClassMemberPicklePlan::Field(field)=raw.members[0] else {panic!()};
-            let TreeKind::ValDef(def)=&raw.source_ast.get(field.source_tree).kind else {panic!()};
-            let initializer=def.rhs.unwrap();
-            let (read,qualifier)=raw.source_ast.iter().find_map(|(id,t)| if let TreeKind::Select(s)=&t.kind {Some((id,s.qualifier))} else {None}).unwrap();
-            for removed in [initializer,read,qualifier] {
-                let bindings=Missing(raw.typed_bindings,removed);
-                let candidate=ClassStatePicklePlan{typed_bindings:&bindings,source:raw.source.clone(),constructor:raw.constructor.clone(),..*raw};
-                let error=candidate.validate().and_then(|p|p.validate_method_bodies()).unwrap_err();
-                if removed==initializer {
-                    assert!(matches!(error,PickleError::FieldInitializerBinding{source_tree,actual:None,..} if source_tree==removed),"{error:?}");
-                } else {
-                    assert!(matches!(error,PickleError::BodyBinding{tree,actual:None,..} if tree==removed),"{error:?}");
+        dotty::jvm_tasty_plan::with_paired_jvm_tasty_class_plan(
+            &source,
+            "PrimitiveVals.scala",
+            SOURCE_ID,
+            |paired| {
+                let raw = paired.tasty_plan.plan();
+                let before = format!("{:?}{:?}{:?}", raw.store, raw.source_ast, raw.typed_ast);
+                let ClassMemberPicklePlan::Field(field) = raw.members[0] else { panic!() };
+                let TreeKind::ValDef(def) = &raw.source_ast.get(field.source_tree).kind else { panic!() };
+                let initializer = def.rhs.unwrap();
+                let (read, qualifier) = raw.source_ast.iter().find_map(|(id, tree)| {
+                    if let TreeKind::Select(select) = &tree.kind {
+                        Some((id, select.qualifier))
+                    } else {
+                        None
+                    }
+                }).unwrap();
+                for removed in [initializer, read, qualifier] {
+                    let bindings = Missing(raw.typed_bindings, removed);
+                    let candidate = ClassStatePicklePlan {
+                        typed_bindings: &bindings,
+                        source: raw.source.clone(),
+                        constructor: raw.constructor.clone(),
+                        ..*raw
+                    };
+                    let error = candidate.validate().and_then(|p| p.validate_method_bodies()).unwrap_err();
+                    if removed == initializer {
+                        assert!(matches!(error, PickleError::FieldInitializerBinding {source_tree, actual: None, ..} if source_tree == removed), "{error:?}");
+                    } else {
+                        assert!(matches!(error, PickleError::BodyBinding {tree, actual: None, ..} if tree == removed), "{error:?}");
+                    }
                 }
-            }
-            assert_eq!(raw.validate_with_limits(ValidationLimits{max_items:0,..Default::default()}).err().unwrap(),PickleError::LimitExceeded{kind:LimitKind::Items,limit:0});
-            assert_eq!(paired.tasty_plan.pickle_with_limits(PickleLimits{projection:ProjectionLimits{max_items:0,..Default::default()},..Default::default()}).unwrap_err(),PickleError::LimitExceeded{kind:LimitKind::Items,limit:0});
-            assert_eq!(before,format!("{:?}{:?}{:?}",raw.store,raw.source_ast,raw.typed_ast));
-        }).unwrap();
+                assert_eq!(
+                    raw.validate_with_limits(ValidationLimits {max_items: 0, ..Default::default()}).err().unwrap(),
+                    PickleError::LimitExceeded {kind: LimitKind::Items, limit: 0}
+                );
+                assert_eq!(
+                    paired.tasty_plan.pickle_with_limits(PickleLimits {
+                        projection: ProjectionLimits {max_items: 0, ..Default::default()},
+                        ..Default::default()
+                    }).unwrap_err(),
+                    PickleError::LimitExceeded {kind: LimitKind::Items, limit: 0}
+                );
+                assert_eq!(before, format!("{:?}{:?}{:?}", raw.store, raw.source_ast, raw.typed_ast));
+            },
+        ).unwrap();
     }
 }

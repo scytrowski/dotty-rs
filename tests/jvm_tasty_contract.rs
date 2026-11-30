@@ -2640,19 +2640,26 @@ fn missing_jvm_method_is_rejected_by_canonical_identity() {
 }
 
 #[test]
-fn immutable_source_field_is_not_mistaken_for_the_audited_mutable_backing_field() {
-    let immutable_counter = "package example\nclass Counter(start: Int):\n  private val current: Int = start\n  def get(): Int = current\n";
-    with_counter_pair(
-        immutable_counter,
-        SourceId::from_index(45),
-        |unit, tasty| {
-            let result = validate_jvm_tasty_class(unit, tasty);
-            assert!(matches!(
-                result,
-                Err(JvmTastyContractError::FieldShapeMismatch { .. })
-            ));
-        },
-    );
+fn immutable_primitive_fields_prove_private_final_storage() {
+    for (ty, initializer, descriptor) in [
+        ("Int", "start", "I"),
+        ("Boolean", "true", "Z"),
+        ("Long", "9000000000L", "J"),
+        ("Float", "-0.0f", "F"),
+        ("Double", "4.9e-324", "D"),
+    ] {
+        let source = format!(
+            "package example;class Counter(start: Int) {{private val current: {ty} = {initializer};def get(): {ty} = current}}"
+        );
+        with_counter_pair(&source, SourceId::from_index(45), |unit, tasty| {
+            let proof = validate_jvm_tasty_class(unit, tasty).unwrap();
+            let fields = proof.jvm_metadata().fields();
+            assert_eq!(fields.len(), 1);
+            assert_eq!(fields[0].descriptor(), descriptor);
+            assert!(fields[0].access_flags().contains(ACC_PRIVATE));
+            assert!(fields[0].access_flags().contains(ACC_FINAL));
+        });
+    }
 }
 
 #[test]

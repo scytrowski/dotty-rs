@@ -36,6 +36,13 @@ A UUID match alone says nothing about owners, descriptors, parameter order,
 member completeness, or body identity. Plan receipts retain input borrows;
 owned artifact checks operate on the actual emitted bytes and exact paths.
 
+Private primitive Int/Boolean/Long/Float/Double fields may be val or var. The
+semantic declaration, planned JVM field and metadata must agree on owner,
+ordered identity, exact initializer root, descriptor and mutability. Immutable
+fields require JVM PRIVATE | FINAL; mutable fields require PRIVATE without FINAL.
+Neither shape permits STATIC or synthesized property accessors. Immutable
+same-batch reference fields still require their separate canonical class proof.
+
 Failures are [`JvmTastyContractError`] values. The checks do not mutate plans,
 encode missing artifacts, write files, or broaden the audited overlap between
 JVM and semantic TASTy producers. Same-slot IDs from another compilation

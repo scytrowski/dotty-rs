@@ -117,7 +117,7 @@ pub enum JvmTastyContractError {
         /// Observed JVM descriptor used by this validation rule.
         actual: String,
     },
-    /// The class-state field is not the exact private mutable primitive field audited here.
+    /// The field disagrees with its audited primitive val/var or same-batch reference shape.
     FieldShapeMismatch {
         /// Field declaration identity being inspected in the supplied session.
         field: SymbolId,

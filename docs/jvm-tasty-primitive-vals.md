@@ -49,3 +49,27 @@ Scala's from-TASTy output, under JDK 21 verification, with unchanged original
 hashes. Keep five field declarations and five complete method excerpts, rather
 than full raw dumps or generated binaries. Reuse the existing strict expression
 target and the existing 38-target/four-shard gate.
+
+## Implemented verification
+
+Nine regressions reuse the strict expression target: all five primitive field
+kinds, exact private/final flags, complete constructor and getter instruction
+shapes, constant payloads, source-owned TASTy declarations, 50 value-context
+compositions, rejected writes and unsafe initializers, missing initializer/read
+edges, read-only validation/projection limits and fresh-session single/batch
+determinism. Existing low-level literal/corruption tests now exercise both val
+and var, and forged immutable assignment tests cover all five primitive types.
+
+The 31-method fixture and independent Java/Scala clients pass 327 checks on each
+actual Rust original and independently rebuilt from-TASTy class. Bytecode
+inspection checks source-order constructor writes and forbids ordinary writes
+to immutable fields. Original bytes retain their hashes. The batch regression
+uses the fixture without its two primitive-local methods: batch coordination
+already rejects primitive-local evidence for mutable-field programs as well.
+The full single-class fixture covers these locals and loops. This increment
+does not broaden that separate batch-local boundary.
+
+A serial libtest run of the complete 84-test expression target passed in 150.67
+seconds while the other Scala groups ran concurrently. The manifest records
+that conservative measurement without changing target inventory or shard
+assignments; it is not a controlled performance comparison with earlier samples.
