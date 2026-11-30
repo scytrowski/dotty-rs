@@ -422,3 +422,6 @@ mod unary_primitive_constructors;
 
 #[path = "support/batch_primitive_locals.rs"]
 mod batch_primitive_locals;
+
+#[path = "support/batch_primitive_patterns.rs"]
+mod batch_primitive_patterns;

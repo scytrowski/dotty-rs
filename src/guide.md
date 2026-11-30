@@ -1273,7 +1273,9 @@ input with a tighter resource budget.
 
 The bounded multi-class producer also preserves ordinary Int/Boolean/Long/Float/Double
 local `val`/`var` bindings through both JVM and TASTy output, including the existing
-primitive assignments, control flow and expected-Unit adaptation. See
+primitive assignments, control flow and expected-Unit adaptation. Existing
+primitive pattern binders retain their own symbols, case scopes and exact typed
+case roots, including supported guards and nested matches. See
 [`jvm_tasty_artifacts::emit_paired_jvm_tasty_batch`] for a runnable example and the
 session-scoped [`jvm_tasty_plan::with_paired_jvm_tasty_batch_plan`] for borrowed
 plans. Existing constructor operands and reference-local proofs remain bounded.

@@ -992,6 +992,12 @@ explicit, and ambiguous evidence.
 
 ## Primitive expression parity with JVM emission
 
+The multi-class paired coordinator also supplies canonical primitive pattern
+bindings to the existing producer. It retains the original Bind/CaseDef/scope
+relationship and implicit-versus-explicit typed pattern mappings; see
+[the batch-pattern contract](jvm-tasty-batch-primitive-patterns.md). No wire nodes
+or primitive pattern semantics are added by this adapter extension.
+
 Canonical Long/Float/Double expression ascriptions extend the earlier
 Int/Boolean/Unit subset as described in
 [the numeric-ascription contract](jvm-tasty-numeric-ascriptions.md).
