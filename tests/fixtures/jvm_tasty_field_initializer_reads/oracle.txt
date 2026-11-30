@@ -1,0 +1,28 @@
+Scala 3.9.0 / TASTy 28.9.0: constructor field-copy declarations
+Complete field definitions in source order; semantic decompilation.
+
+    private[this] val seedI: scala.Int = FieldInitializerReads.this.initial
+    private[this] var currentI: scala.Int = FieldInitializerReads.this.seedI
+    private[this] val snapshotI: scala.Int = this.currentI
+    private[this] var mirrorI: scala.Int = FieldInitializerReads.this.currentI
+    private[this] val finalI: scala.Int = FieldInitializerReads.this.snapshotI
+    private[this] val seedB: scala.Boolean = true
+    private[this] var currentB: scala.Boolean = FieldInitializerReads.this.seedB
+    private[this] val snapshotB: scala.Boolean = this.currentB
+    private[this] var mirrorB: scala.Boolean = FieldInitializerReads.this.currentB
+    private[this] val finalB: scala.Boolean = FieldInitializerReads.this.snapshotB
+    private[this] val seedL: scala.Long = -9223372036854775808L
+    private[this] var currentL: scala.Long = FieldInitializerReads.this.seedL
+    private[this] val snapshotL: scala.Long = this.currentL
+    private[this] var mirrorL: scala.Long = FieldInitializerReads.this.currentL
+    private[this] val finalL: scala.Long = FieldInitializerReads.this.snapshotL
+    private[this] val seedF: scala.Float = -0.0f
+    private[this] var currentF: scala.Float = FieldInitializerReads.this.seedF
+    private[this] val snapshotF: scala.Float = this.currentF
+    private[this] var mirrorF: scala.Float = FieldInitializerReads.this.currentF
+    private[this] val finalF: scala.Float = FieldInitializerReads.this.snapshotF
+    private[this] val seedD: scala.Double = 4.9E-324
+    private[this] var currentD: scala.Double = FieldInitializerReads.this.seedD
+    private[this] val snapshotD: scala.Double = this.currentD
+    private[this] var mirrorD: scala.Double = FieldInitializerReads.this.currentD
+    private[this] val finalD: scala.Double = FieldInitializerReads.this.snapshotD

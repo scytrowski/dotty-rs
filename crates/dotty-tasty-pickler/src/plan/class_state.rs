@@ -242,6 +242,10 @@ pub enum ClassMemberPicklePlan {
 /// [`ValidatedClassStatePlan::pickle`]. Private Int/Boolean fields retain their
 /// existing literal/constructor-input contracts. Private Long/Float/Double val/var fields
 /// require explicit types and directly matching literals, with exact floating bits.
+/// All five primitive field types also permit a direct `field` or `this.field` read
+/// of a previously initialized private field of the same type in canonical source
+/// member order. Self/forward reads and computed initializers remain unsupported;
+/// the copied value is a constructor-time snapshot, independent of later mutation.
 /// Assignments require mutable fields; constructor parameter types remain bounded.
 /// Validation is read-only; all stores, roots and bindings must share one session.
 pub struct ClassStatePicklePlan<'a> {
@@ -2067,6 +2071,105 @@ impl ClassStateValidator<'_, '_> {
         Ok(None)
     }
 
+    // `fields_seen` contains the current declaration as well as the successfully
+    // validated prefix. Membership alone must never authorize a self read.
+    fn validate_earlier_primitive_field_read(
+        &self,
+        field: ClassFieldPicklePlan,
+        class: SymbolId,
+        constructor: &PrimaryConstructorInputPlan,
+        fields_seen: &HashSet<SymbolId>,
+        source_rhs: TreeId<Untyped>,
+    ) -> Result<(), PickleError> {
+        let reject = || PickleError::Unsupported {
+            feature: UnsupportedFeature::UnsafeFieldInitializer,
+            symbol: Some(field.symbol),
+        };
+        let source = self.source_tree(source_rhs)?;
+        let typed = self.typed_tree(field.typed_initializer)?;
+        let (name, explicit) = match (&source.kind, &typed.kind) {
+            (TreeKind::Ident(source), TreeKind::Ident(typed)) if source.name == typed.name => {
+                (source.name, false)
+            }
+            (TreeKind::Select(source), TreeKind::Select(typed)) if source.name == typed.name => {
+                let source_receiver = self.source_tree(source.qualifier)?;
+                let typed_receiver = self.typed_tree(typed.qualifier)?;
+                if !matches!(&source_receiver.kind, TreeKind::This(this) if this.qual.is_none())
+                    || !matches!(&typed_receiver.kind, TreeKind::This(this) if this.qual.is_none())
+                    || !matches!(self.plan.store.types.try_get(typed_receiver.ty),
+                        Some(Type::ThisType { class: receiver_class }) if *receiver_class == class)
+                {
+                    return Err(reject());
+                }
+                let binding = self
+                    .plan
+                    .typed_bindings
+                    .typed_at(self.plan.source.id, source.qualifier);
+                if binding != Some(typed.qualifier) {
+                    return Err(PickleError::FieldInitializerBinding {
+                        source: self.plan.source.id,
+                        source_tree: source.qualifier,
+                        expected: typed.qualifier,
+                        actual: binding,
+                    });
+                }
+                if source_receiver.position.is_none()
+                    || source_receiver.position != typed_receiver.position
+                    || source_receiver
+                        .position
+                        .is_some_and(|position| position.source() != self.plan.source.id)
+                {
+                    return Err(PickleError::FieldInitializerSpan {
+                        source_tree: source.qualifier,
+                        typed_tree: typed.qualifier,
+                    });
+                }
+                (source.name, true)
+            }
+            _ => return Err(reject()),
+        };
+        let Some(Type::TermRef {
+            prefix,
+            target: TermRefTarget::Symbol(target),
+        }) = self.plan.store.types.try_get(typed.ty)
+        else {
+            return Err(reject());
+        };
+        if *target == field.symbol
+            || !fields_seen.contains(target)
+            || !matches!(self.plan.store.types.try_get(*prefix),
+                Some(Type::ThisType { class: prefix_class }) if *prefix_class == class)
+        {
+            return Err(reject());
+        }
+        // Earlier entries have already passed source identity, private metadata,
+        // exact type and initializer checks in canonical source member order.
+        let record = self.symbol(*target)?;
+        let scope = self.plan.source_index.scope_of(class).ok_or_else(reject)?;
+        if record.kind != SymbolKind::Field
+            || record.owner != Some(class)
+            || record.name != name
+            || self.plan.store.scopes.get(scope).lookup_all(&name) != [*target]
+            || (!explicit
+                && constructor
+                    .parameter_clauses
+                    .iter()
+                    .flatten()
+                    .any(|parameter| self.plan.store.symbols.get(*parameter).name == name))
+        {
+            return Err(reject());
+        }
+        let actual = self.completed(*target)?;
+        if !self.same_canonical_type(actual, field.declared_type) {
+            return Err(PickleError::FieldType {
+                symbol: field.symbol,
+                expected: field.declared_type,
+                actual,
+            });
+        }
+        Ok(())
+    }
+
     fn validate_field(
         &mut self,
         field: ClassFieldPicklePlan,
@@ -2229,7 +2332,7 @@ impl ClassStateValidator<'_, '_> {
                 if self.constant_has_type(&literal.value, field.declared_type)
                     && source_literal.value == literal.value => {}
             (TreeKind::Ident(source_ident), TreeKind::Ident(typed_ident))
-                if !is_numeric && source_ident.name == typed_ident.name =>
+                if source_ident.name == typed_ident.name =>
             {
                 let Some(Type::TermRef {
                     prefix,
@@ -2241,7 +2344,16 @@ impl ClassStateValidator<'_, '_> {
                         symbol: Some(field.symbol),
                     });
                 };
-                if *prefix != self.plan.definitions.no_prefix
+                if self.symbol(*target)?.kind == SymbolKind::Field {
+                    self.validate_earlier_primitive_field_read(
+                        field,
+                        class,
+                        constructor,
+                        fields_seen,
+                        source_rhs,
+                    )?;
+                } else if is_numeric
+                    || *prefix != self.plan.definitions.no_prefix
                     || fields_seen.contains(target)
                     || self.symbol(*target)?.kind != SymbolKind::Parameter
                     || self.symbol(*target)?.owner != Some(constructor.symbol)
@@ -2257,6 +2369,15 @@ impl ClassStateValidator<'_, '_> {
                         symbol: Some(field.symbol),
                     });
                 }
+            }
+            (TreeKind::Select(_), TreeKind::Select(_)) => {
+                self.validate_earlier_primitive_field_read(
+                    field,
+                    class,
+                    constructor,
+                    fields_seen,
+                    source_rhs,
+                )?;
             }
             (TreeKind::Ident(source_ident), TreeKind::Literal(literal))
                 if is_boolean

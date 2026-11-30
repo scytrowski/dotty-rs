@@ -75,3 +75,6 @@ needed; generic class-state type/literal projection also remained sufficient.
 The complete strict expression target has 75 tests. A local serial run with
 pinned Scala 3.9/JDK 21 passed in 54.96 seconds. The measured estimate changes
 without adding targets, rebalancing shards or regenerating historical baselines.
+
+The later [field initializer increment](jvm-tasty-field-initializer-reads.md) adds
+direct copies of earlier initialized private primitive fields for val/var.

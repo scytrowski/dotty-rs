@@ -252,6 +252,11 @@ fn class_state_plan<'a>(
             _ => panic!("unsupported member {}", name_of(ast, tree, typer)),
         }
     }
+    for (source_tree, _) in ast.iter() {
+        if let Some(typed) = typer.source_typed_index().get(source, source_tree) {
+            bindings.0.insert((source, source_tree), typed);
+        }
+    }
     let _ = source_name;
     bindings.2 = ast
         .iter()
@@ -2667,6 +2672,259 @@ fn numeric_field_reads_reject_locals_and_formals_retargeted_to_the_field() {
                     _ => false,
                 },
                 "{ty} {method}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn earlier_primitive_field_initializers_validate_and_emit_selects() {
+    for (ty, literal) in [
+        ("Int", "1"),
+        ("Boolean", "true"),
+        ("Long", "1L"),
+        ("Float", "1f"),
+        ("Double", "1.0"),
+    ] {
+        for rhs in ["first", "this.first"] {
+            let source = format!(
+                "package example;class C {{private var first: {ty} = {literal};private val second: {ty} = {rhs}}}"
+            );
+            with_numeric_field_plan(&source, |plan| {
+                let before = plan.store.checkpoint();
+                let output = plan.validate().unwrap().pickle().unwrap();
+                let file = TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+                let index = file.ast_address_index().unwrap();
+                let DefinitionBody::ValDef {
+                    rhs:
+                        Some(RawTree::NatAst {
+                            tag, value, child, ..
+                        }),
+                    ..
+                } = index
+                    .get(output.declarations()[3].address)
+                    .unwrap()
+                    .decode_definition_body()
+                    .unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(tag, SELECT_TAG);
+                assert_eq!(file.render_name(value).unwrap(), "first");
+                assert!(
+                    matches!(*child, RawTree::Ast {tag, ..} if tag == if rhs.starts_with("this.") { THIS_TAG } else { QUALTHIS_TAG })
+                );
+                assert_eq!(before, plan.store.checkpoint());
+            });
+        }
+    }
+}
+
+#[test]
+fn field_copy_validation_rejects_self_forward_and_computed_reads() {
+    for (ty, value) in [
+        ("Int", "1"),
+        ("Boolean", "true"),
+        ("Long", "1L"),
+        ("Float", "1f"),
+        ("Double", "1.0"),
+    ] {
+        for rhs in [
+            "second".into(),
+            "this.second".into(),
+            "later".into(),
+            "this.later".into(),
+            format!("{{val saved: {ty} = first;saved}}"),
+        ] {
+            let source = format!(
+                "package example;class C {{private val first: {ty} = {value};private var second: {ty} = {rhs};private val later: {ty} = {value}}}"
+            );
+            with_numeric_field_plan(&source, |plan| {
+                let ClassMemberPicklePlan::Field(second) = plan.members[1] else {
+                    panic!()
+                };
+                assert!(matches!(plan.validate(), Err(PickleError::Unsupported {
+                    feature: UnsupportedFeature::UnsafeFieldInitializer, symbol: Some(symbol)
+                }) if symbol == second.symbol));
+            });
+        }
+    }
+}
+
+#[test]
+fn field_copy_validation_authenticates_reference_and_receiver_edges_read_only() {
+    for (ty, value) in [
+        ("Int", "1"),
+        ("Boolean", "true"),
+        ("Long", "1L"),
+        ("Float", "1f"),
+        ("Double", "1.0"),
+    ] {
+        for explicit in [false, true] {
+            let rhs = if explicit { "this.first" } else { "first" };
+            let source = format!(
+                "package example;class C {{private val first: {ty} = {value};private var other: {ty} = {value};private var second: {ty} = {rhs};private val later: {ty} = {value}}}"
+            );
+            with_mutable_frontend(
+                &source,
+                "C",
+                "C.scala",
+                |store,
+                 ast,
+                 source,
+                 index,
+                 definitions,
+                 typed_ast,
+                 class,
+                 members,
+                 constructor,
+                 bindings| {
+                    let field = |i| match members[i] {
+                        ClassMemberPicklePlan::Field(f) => f,
+                        _ => panic!(),
+                    };
+                    let first = field(0);
+                    let other = field(1);
+                    let second = field(2);
+                    let later = field(3);
+                    let TreeKind::ValDef(definition) = &ast.get(second.source_tree).kind else {
+                        panic!()
+                    };
+                    let source_rhs = definition.rhs.unwrap();
+                    let Type::TermRef { prefix, .. } =
+                        *store.types.get(typed_ast.get(second.typed_initializer).ty)
+                    else {
+                        panic!()
+                    };
+                    let wrong_this = store.types.alloc(Type::ThisType {
+                        class: definitions.object_class,
+                    });
+                    let forged_types = [
+                        (prefix, second.symbol),
+                        (prefix, later.symbol),
+                        (prefix, other.symbol),
+                        (definitions.no_prefix, first.symbol),
+                        (wrong_this, first.symbol),
+                    ]
+                    .map(|(prefix, target)| {
+                        store.types.alloc(Type::TermRef {
+                            prefix,
+                            target: TermRefTarget::Symbol(target),
+                        })
+                    });
+                    for (mode, forged_type) in forged_types
+                        .iter()
+                        .copied()
+                        .map(Some)
+                        .chain([None; 10])
+                        .enumerate()
+                        .filter(|(mode, _)| explicit || *mode < 10 || *mode == 14)
+                    {
+                        let mut typed = clone_typed_ast(typed_ast);
+                        let mut source_ast = clone_untyped_ast(ast);
+                        let mut edges = bindings.clone();
+                        let mut candidate_members = members.clone();
+                        match mode {
+                            0..=4 => {
+                                typed.get_mut(second.typed_initializer).ty = forged_type.unwrap()
+                            }
+                            5 => match &mut source_ast.get_mut(source_rhs).kind {
+                                TreeKind::Ident(i) => i.name = store.symbols.get(other.symbol).name,
+                                TreeKind::Select(s) => {
+                                    s.name = store.symbols.get(other.symbol).name
+                                }
+                                _ => panic!(),
+                            },
+                            6 => match &mut typed.get_mut(second.typed_initializer).kind {
+                                TreeKind::Ident(i) => i.name = store.symbols.get(other.symbol).name,
+                                TreeKind::Select(s) => {
+                                    s.name = store.symbols.get(other.symbol).name
+                                }
+                                _ => panic!(),
+                            },
+                            7 => typed.get_mut(second.typed_initializer).position = None,
+                            8 => {
+                                edges.0.remove(&(source, source_rhs));
+                            }
+                            9..=13 if explicit => {
+                                let TreeKind::Select(source_select) = &ast.get(source_rhs).kind
+                                else {
+                                    panic!()
+                                };
+                                let TreeKind::Select(typed_select) =
+                                    &typed_ast.get(second.typed_initializer).kind
+                                else {
+                                    panic!()
+                                };
+                                match mode {
+                                    9 => {
+                                        edges.0.remove(&(source, source_select.qualifier));
+                                    }
+                                    10 => typed.get_mut(typed_select.qualifier).position = None,
+                                    11 => typed.get_mut(typed_select.qualifier).ty = wrong_this,
+                                    12 => {
+                                        if let TreeKind::This(this) =
+                                            &mut source_ast.get_mut(source_select.qualifier).kind
+                                        {
+                                            this.qual = Some(store.symbols.get(class).name);
+                                        }
+                                    }
+                                    13 => {
+                                        if let TreeKind::This(this) =
+                                            &mut typed.get_mut(typed_select.qualifier).kind
+                                        {
+                                            this.qual = Some(store.symbols.get(class).name);
+                                        }
+                                    }
+                                    _ => unreachable!(),
+                                }
+                            }
+                            9..=13 => {
+                                edges
+                                    .0
+                                    .insert((source, source_rhs), first.typed_initializer);
+                            }
+                            14 => candidate_members.swap(0, 2),
+                            _ => unreachable!(),
+                        }
+                        let before = format!("{store:?}{source_ast:?}{typed:?}");
+                        let candidate = ClassStatePicklePlan {
+                            store,
+                            definitions,
+                            source_ast: &source_ast,
+                            typed_ast: &typed,
+                            source_index: index,
+                            typed_bindings: &edges,
+                            source: SourceMetadata {
+                                id: source,
+                                name: "C.scala".into(),
+                            },
+                            class,
+                            class_tree: class_tree_for(ast, source, index, class),
+                            constructor: constructor.clone(),
+                            members: &candidate_members,
+                        };
+                        let error = candidate
+                            .validate()
+                            .err()
+                            .expect("forged field read must fail");
+                        assert!(
+                            match mode {
+                                7 | 10 if mode == 7 || explicit =>
+                                    matches!(error, PickleError::FieldInitializerSpan { .. }),
+                                8 | 9 =>
+                                    matches!(error, PickleError::FieldInitializerBinding { .. }),
+                                10..=13 if !explicit =>
+                                    matches!(error, PickleError::FieldInitializerBinding { .. }),
+                                14 => matches!(error, PickleError::SourceOrder { .. }),
+                                _ =>
+                                    matches!(error, PickleError::Unsupported {feature: UnsupportedFeature::UnsafeFieldInitializer, symbol: Some(s)} if s == second.symbol),
+                            },
+                            "{ty} explicit={explicit} mode={mode}: {error:?}"
+                        );
+                        assert_eq!(before, format!("{store:?}{source_ast:?}{typed:?}"));
+                    }
+                },
             );
         }
     }

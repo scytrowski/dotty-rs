@@ -413,3 +413,6 @@ mod numeric_fields;
 
 #[path = "support/primitive_vals.rs"]
 mod primitive_vals;
+
+#[path = "support/field_initializer_reads.rs"]
+mod field_initializer_reads;

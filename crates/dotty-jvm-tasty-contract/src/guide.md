@@ -42,6 +42,9 @@ ordered identity, exact initializer root, descriptor and mutability. Immutable
 fields require JVM PRIVATE | FINAL; mutable fields require PRIVATE without FINAL.
 Neither shape permits STATIC or synthesized property accessors. Immutable
 same-batch reference fields still require their separate canonical class proof.
+Primitive initializer copies retain the exact typed root of a direct earlier
+private field read; initialization order and current-this receiver evidence are
+validated by the producer plans before the shared ABI proof.
 
 Failures are [`JvmTastyContractError`] values. The checks do not mutate plans,
 encode missing artifacts, write files, or broaden the audited overlap between

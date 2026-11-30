@@ -34,6 +34,8 @@ Reads use existing name-bearing SELECT and canonical source/typed field proofs.
 New constructor parameter types/accessors, computed or field-dependent
 initializers, new visibility/modifiers, lazy/volatile/static fields, new reference
 field shapes, arithmetic, conversions and boxing remain outside this increment.
+The subsequent [field initializer increment](jvm-tasty-field-initializer-reads.md)
+adds direct reads of earlier initialized private primitive fields.
 Retain exact session identities, root bindings, member order, read-only plan
 validation, limits and typed rejection without partial paired artifacts.
 
