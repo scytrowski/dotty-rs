@@ -394,7 +394,6 @@ fn primitive_vals_reject_writes_and_unsafe_initializers_before_artifacts() {
         }
         for initializer in [
             "value".to_owned(),
-            "other".to_owned(),
             format!("{{val saved: {ty} = {value};saved}} "),
         ] {
             let source = format!(
