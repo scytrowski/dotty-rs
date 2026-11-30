@@ -11,7 +11,7 @@ const TYPES: [(&str, &str, &str); 6] = [
     ("Unit", "()", "V"),
 ];
 
-fn source(input: &str, output: &str, literal: &str, style: usize) -> String {
+pub(super) fn source(input: &str, output: &str, literal: &str, style: usize) -> String {
     let (constructor, field, params, receiver) = match style {
         0 | 1 => (
             "".into(),
