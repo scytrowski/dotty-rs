@@ -246,7 +246,11 @@ independent looped Java/Scala consumers.
 ## Private numeric fields
 
 Class-state plans support ordinary private Long/Float/Double val/var fields
-with explicit types and directly matching numeric literal initializers. Preserve
+with explicit types and directly matching numeric literal initializers, or direct
+reads of earlier initialized private fields of the same primitive type. Both
+`field` and unqualified `this.field` are supported for Int/Boolean/Long/Float/Double
+val/var sources and destinations. The copy is a constructor-time snapshot, checked
+in canonical source member order. Preserve
 exact constant values and floating bits, including signed zero and subnormals;
 unsuffixed decimal/exponent Double literals retain their bounded source spelling.
 Immutable fields omit MUTABLE in TASTy and cannot be assignment targets.
@@ -263,7 +267,7 @@ literal and member order before existing VALDEF/SELECT/ASSIGN projection.
 Fields compose with supported locals, ascriptions, If/Match values, loops,
 ordinary returns, primitive discard, numeric arguments and Unit setter calls.
 The producer retains limits, determinism and rejection without partial output.
-Computed, self/forward/other-field initializers, new visibility/modifier forms,
+Computed and self/forward initializers, new visibility/modifier forms,
 cross-instance fields and numeric conversion/arithmetic remain unsupported.
 Pinned Scala 3.9 consumes actual Rust originals and independently rebuilds their
 TASTy, with Java/Scala execution and unchanged original bytes.

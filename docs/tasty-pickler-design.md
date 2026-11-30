@@ -1165,7 +1165,8 @@ No new JVM lowering, frontend representation or public API is needed.
 Reads compose with the existing value/control contexts and mutable fields.
 Writes to vals fail in the frontend and forged assignment plans remain rejected
 by the pickler. Canonical bindings, owner/member order, literal bits and limits
-remain mandatory. Numeric constructor inputs and field-dependent initializers
-remain unsupported. The fixture's 327-check Java/Scala clients run on actual
+remain mandatory. Numeric constructor inputs and computed field initializers
+remain unsupported. Direct earlier-field copies are covered by the later
+[field initializer contract](jvm-tasty-field-initializer-reads.md). The fixture's 327-check Java/Scala clients run on actual
 Rust originals and Scala's independently rebuilt from-TASTy classes, also
 checking private/final storage and constructor-only immutable writes.

@@ -19,7 +19,7 @@ def digest(path):
 
 
 def reference_excerpt(printed):
-    """Retain complete selected method definitions from semantic decompilation."""
+    """Retain complete field definitions from semantic decompilation."""
     fields = [line for line in printed.splitlines()
               if re.match(r"    private\[this\] (val|var) (seed|current|snapshot|mirror|final)[IBLFD]:", line)]
     assert len(fields) == 25, "missing field-copy declaration"

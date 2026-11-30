@@ -242,6 +242,10 @@ pub enum ClassMemberPicklePlan {
 /// [`ValidatedClassStatePlan::pickle`]. Private Int/Boolean fields retain their
 /// existing literal/constructor-input contracts. Private Long/Float/Double val/var fields
 /// require explicit types and directly matching literals, with exact floating bits.
+/// All five primitive field types also permit a direct `field` or `this.field` read
+/// of a previously initialized private field of the same type in canonical source
+/// member order. Self/forward reads and computed initializers remain unsupported;
+/// the copied value is a constructor-time snapshot, independent of later mutation.
 /// Assignments require mutable fields; constructor parameter types remain bounded.
 /// Validation is read-only; all stores, roots and bindings must share one session.
 pub struct ClassStatePicklePlan<'a> {

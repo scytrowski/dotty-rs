@@ -74,9 +74,12 @@ class-owned canonical parameter ID, and agree with the completed `Type::Method`
 signature. The source parameter metadata must identify the parser's plain
 `ParamAccessor + PrivateLocal` form; explicit `val`/`var` accessor forms remain
 rejected. Field initializers are limited to matching primitive literals or a
-direct reference to one of those exact constructor-owned parameters.
-Field-to-field reads are rejected because successful typing alone does not
-establish safe initialization order.
+direct reference to one of those exact constructor-owned parameters, or a direct
+read of an earlier initialized private field of the same primitive type through
+`field` or unqualified `this.field`. The latter requires exact source/typed
+bindings and receiver evidence, a canonical field target in the successfully
+validated source member prefix, and explicit exclusion of the current field.
+Successful typing or pre-reserved output labels alone do not establish this order.
 The constructor-owned scope must resolve each parameter uniquely, both
 parameter identities must retain source-local provenance, and any completed
 class-owned template parameter type must agree with the constructor signature.
@@ -202,7 +205,7 @@ unsupported primitive/reference types. It does not modify `ValidatedPicklePlan` 
 
 ## Earlier primitive field initializer increment
 
-The next bounded producer increment copies an already initialized private field
+The bounded producer copies an already initialized private field
 of the same canonical `Int`, `Boolean`, `Long`, `Float` or `Double` type, using
 `field` or unqualified `this.field`. Source and destination can each be `val`
 or `var`. The constructor takes a value snapshot: later mutation of either
@@ -220,6 +223,7 @@ Self, forward and cyclic reads remain outside this bounded backend contract.
 Pinned Scala without safe-initialization checking can accept such source; this
 restriction does not claim universal Scala rejection. Other-instance, inherited,
 qualified-this and reference reads, computed initializers and new constructor
-parameter types remain separate work. At this increment the pickler still
-rejects the earlier-field forms with `UnsafeFieldInitializer`; the reference
-characterizes the intended extension, not Rust producer acceptance.
+parameter types remain separate work. Unsafe or forged reads return typed errors
+before output. Actual Rust originals from both paired coordinator paths and
+independently rebuilt from-TASTy classes pass the same Java/Scala clients; see
+[the paired field-copy contract](jvm-tasty-field-initializer-reads.md).

@@ -2812,14 +2812,21 @@ fn field_copy_validation_authenticates_reference_and_receiver_edges_read_only() 
                             target: TermRefTarget::Symbol(target),
                         })
                     });
-                    for mode in 0..15 {
+                    for (mode, forged_type) in forged_types
+                        .iter()
+                        .copied()
+                        .map(Some)
+                        .chain([None; 10])
+                        .enumerate()
+                        .filter(|(mode, _)| explicit || *mode < 10 || *mode == 14)
+                    {
                         let mut typed = clone_typed_ast(typed_ast);
                         let mut source_ast = clone_untyped_ast(ast);
                         let mut edges = bindings.clone();
                         let mut candidate_members = members.clone();
                         match mode {
                             0..=4 => {
-                                typed.get_mut(second.typed_initializer).ty = forged_types[mode]
+                                typed.get_mut(second.typed_initializer).ty = forged_type.unwrap()
                             }
                             5 => match &mut source_ast.get_mut(source_rhs).kind {
                                 TreeKind::Ident(i) => i.name = store.symbols.get(other.symbol).name,

@@ -501,7 +501,10 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// Primitive operators and supported primitive-selector matches are accepted
 /// only when both producers validate the same roots.
 /// Private val/var fields may have explicit Int/Boolean/Long/Float/Double types.
-/// Long/Float/Double fields require directly matching literal initializers;
+/// Initializers may be matching literals or direct reads of earlier initialized
+/// private fields of the same primitive type, using `field` or `this.field`.
+/// Copies take a constructor-time snapshot in canonical source member order;
+/// self/forward reads and computed initializers remain unsupported.
 /// Int retains its canonical constructor-parameter initializer path. Numeric
 /// constructor parameter types are not added. Reads and mutable-field writes
 /// use implicit current `this` or explicit unqualified `this`, preserving
@@ -523,7 +526,7 @@ impl SourceTypedBindings for ClassSourceTypedBindings<'_> {
 /// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_class};
 /// let source = "package example; class State(initial: Int) { \
 ///     private val seed: Int = initial; private val value: Double = -0.0d; \
-///     private var copied: Double = 0.0d; def copy(): Unit = copied = this.value; \
+///     private var copied: Double = this.value; def copy(): Unit = copied = this.value; \
 ///     def get(): Double = value; def id(): Int = seed }";
 /// let pair = emit_paired_jvm_tasty_class(source, "State.scala", SourceId::from_index(0))?;
 /// assert_eq!(pair.classfile_path(), "example/State.class");

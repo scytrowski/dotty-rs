@@ -319,3 +319,46 @@ fn field_copy_plans_require_exact_initializer_roots_edges_and_limits_read_only()
         }).unwrap();
     }
 }
+
+#[test]
+fn pinned_scala_consumes_original_and_rebuilt_field_copy_artifacts_from_both_paths() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let single = fixture(SOURCE_ID);
+    let batch = emit_paired_jvm_tasty_batch(
+        &format!("{SOURCE}\nclass Control {{}}"),
+        "FieldInitializerReads.scala",
+        SOURCE_ID,
+    )
+    .unwrap();
+    for (name, pair) in [("single", &single), ("batch", &batch.classes()[0])] {
+        let directory = std::env::temp_dir().join(format!(
+            "dotty-field-copy-scala-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(directory.join("example")).unwrap();
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+        let result = std::process::Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/jvm_tasty_field_initializer_reads/run.py"
+            ))
+            .arg(&directory)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        println!("{name}: {}", String::from_utf8_lossy(&result.stdout));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}
