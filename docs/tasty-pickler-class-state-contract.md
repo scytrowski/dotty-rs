@@ -199,3 +199,27 @@ Scala-reader/runtime behavior; it does not claim a JVM backing-field ABI.
 The increment does not add writes to constructor parameters, locals represented
 as fields, public/protected fields, receivers other than current `this`, or
 unsupported primitive/reference types. It does not modify `ValidatedPicklePlan` output.
+
+## Earlier primitive field initializer increment
+
+The next bounded producer increment copies an already initialized private field
+of the same canonical `Int`, `Boolean`, `Long`, `Float` or `Double` type, using
+`field` or unqualified `this.field`. Source and destination can each be `val`
+or `var`. The constructor takes a value snapshot: later mutation of either
+field cannot change the other. Initialization follows canonical source member
+order, including methods interleaved between fields.
+
+The reference is `tests/fixtures/jvm_tasty_field_initializer_reads/`: 25 fields
+cover all four mutability combinations for each primitive, chains and an
+existing plain `Int` constructor input. Independent Java and Scala clients check
+raw floating bits, extreme values, mutation and instance independence, field
+privacy and finality. `run.py` pins Scala 3.9.0 and retains selected complete
+semantic field definitions, rather than a full compiler dump.
+
+Self, forward and cyclic reads remain outside this bounded backend contract.
+Pinned Scala without safe-initialization checking can accept such source; this
+restriction does not claim universal Scala rejection. Other-instance, inherited,
+qualified-this and reference reads, computed initializers and new constructor
+parameter types remain separate work. At this increment the pickler still
+rejects the earlier-field forms with `UnsafeFieldInitializer`; the reference
+characterizes the intended extension, not Rust producer acceptance.

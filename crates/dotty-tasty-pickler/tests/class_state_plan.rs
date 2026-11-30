@@ -2671,3 +2671,28 @@ fn numeric_field_reads_reject_locals_and_formals_retargeted_to_the_field() {
         }
     }
 }
+
+#[test]
+fn earlier_primitive_field_initializer_gap_is_explicit() {
+    for (ty, literal) in [
+        ("Int", "1"),
+        ("Boolean", "true"),
+        ("Long", "1L"),
+        ("Float", "1f"),
+        ("Double", "1.0"),
+    ] {
+        for rhs in ["first", "this.first"] {
+            let source = format!(
+                "package example;class C {{private var first: {ty} = {literal};private val second: {ty} = {rhs}}}"
+            );
+            with_numeric_field_plan(&source, |plan| {
+                let ClassMemberPicklePlan::Field(second) = plan.members[1] else {
+                    panic!()
+                };
+                assert!(matches!(plan.validate(), Err(PickleError::Unsupported {
+                    feature: UnsupportedFeature::UnsafeFieldInitializer, symbol: Some(symbol)
+                }) if symbol == second.symbol));
+            });
+        }
+    }
+}
