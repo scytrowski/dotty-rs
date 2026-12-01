@@ -108,6 +108,8 @@ fn candidate_parameter(
     Some(SourceMethodParameter {
         method,
         parameter,
+        clause: 0,
+        ordinal: clause.iter().position(|&id| id == tree)?,
         target: SourceMemberTarget {
             source,
             declaration,

@@ -60,3 +60,53 @@ fn signatures_preserve_clause_binders_kinds_and_empty_lists() {
         assert_eq!((next, result.ty), (defs.int, defs.int));
     }
 }
+
+#[test]
+fn parameter_declarations_keep_owners_and_positions_across_all_clauses() {
+    let text = "class C { def first(a: Int)()(using b: Int, c: Boolean): Int = a + b; def second(a: Int)(b: Int): Int = b }";
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = named(7, text, &mut store, &mut packages);
+    let sources = NamedClassSources::new([&file], &store).unwrap();
+    let _arena = prepare_bodies(&sources, &mut store, defs, &packages);
+    let methods: Vec<_> = file.classes()[0].methods().map(|m| m.symbol).collect();
+    let mut diagnostics = Vec::new();
+    let parameters = crate::source_parameters::declarations(&file, &store, &mut diagnostics);
+    assert!(diagnostics.is_empty());
+    let parameters: Vec<_> = parameters
+        .into_iter()
+        .map(|p| {
+            let crate::source_parameters::ParameterDeclaration::Method(p) = p else {
+                panic!()
+            };
+            p
+        })
+        .collect();
+    assert_eq!(parameters.len(), 5);
+    assert_eq!(
+        parameters
+            .iter()
+            .map(|p| (p.method, p.clause, p.ordinal))
+            .collect::<Vec<_>>(),
+        [
+            (methods[0], 0, 0),
+            (methods[0], 2, 0),
+            (methods[0], 2, 1),
+            (methods[1], 0, 0),
+            (methods[1], 1, 0)
+        ]
+    );
+    assert_ne!(parameters[0].parameter, parameters[3].parameter);
+    assert_ne!(parameters[1].parameter, parameters[4].parameter);
+    for p in parameters {
+        assert_eq!(store.symbols.get(p.parameter).owner, Some(p.method));
+        let name = &text[p.target.name.start() as usize..p.target.name.end() as usize];
+        assert_eq!(
+            name,
+            store
+                .names
+                .resolve(store.symbols.get(p.parameter).name.text())
+        );
+    }
+}
