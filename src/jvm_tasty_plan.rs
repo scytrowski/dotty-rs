@@ -946,15 +946,18 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// A direct sibling call may take one or two Int/Boolean/Long/Float/Double
 /// arguments, each an exact primitive literal, direct caller formal, private
 /// current-this primitive field read, or a tree of canonical Int +, -, *, / and %
-/// over Int literal/formal/field leaves, with a
-/// primitive or Unit result. Preserve actual order and distinct source/typed
+/// over Int literal/formal/field leaves, or Boolean !, &, | and ^ trees over
+/// Boolean literal/formal/field leaves, with a primitive or Unit result. Preserve
+/// actual order and distinct source/typed
 /// leaves, including repeated uses of one formal. A reference receiver permits
 /// zero through one primitive caller formal for unary calls, and zero through
 /// two for binary calls, in any source order. Field receivers retain existing
-/// unused primitive formals. Whole-call parentheses and parentheses within Int
-/// arithmetic arguments are transparent. Standalone parenthesized leaves,
+/// unused primitive formals. Whole-call parentheses and parentheses around or
+/// within computed Int/Boolean arguments are transparent. Standalone parenthesized
+/// leaves,
 /// argument ascriptions, local operands, other computed expressions,
-/// conversions, new nested call positions and result adaptation remain excluded.
+/// comparisons, equality, short-circuit logic, conversions, new nested call
+/// positions and result adaptation remain excluded.
 /// Injected receiver fields may coexist with literal-initialized primitive fields;
 /// their exact source initialization order and constructor alias are preserved.
 /// Other companion initializer shapes remain unsupported for that receiver.

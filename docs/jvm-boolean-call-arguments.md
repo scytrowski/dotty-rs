@@ -35,3 +35,25 @@ limits. No new frontend or standalone JVM lowering is required.
 
 Reference: Scala revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0,
 class-file major 65 and [JVMS 21 instruction contracts](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html).
+
+Eight regression tests cover the 120 research forms, 480 mixed primitive/result/
+receiver combinations, Int-arithmetic operands beside Boolean operands, 132
+independent bytecode corruptions, binding/operator/type identity, reused nodes,
+projection limits, source reordering/renaming and deterministic output. Positive
+parenthesized operator trees are distinguished from unsupported parenthesized
+leaves, ascriptions and control-flow operands.
+
+The three-class fixture has independent Java/Scala consumers with explicit truth
+tables. Each executes 1,463 checks on original Rust classes and on separately
+rebuilt isolated TASTy output (5,852 checks total). They cover all Boolean pairs,
+mutable/immutable fields, both operand positions, category-two neighbors, all
+primitive/Unit results, exactly-once calls, stored argument order, formal/field
+shadowing, independent state, shared aliases and null receivers. Original hashes
+remain unchanged. Source-produced Scala reference checks are separate evidence.
+The existing expression target carries the gate, preserving the 38-target
+inventory, four assignments and historical baseline.
+
+The full strict expression target passed 189 tests in 472.02 seconds locally
+with pinned Scala/JDK and serial libtest execution under concurrent full-gate
+load. Only its measured estimate and derived totals change. Local tests use
+opt-level=1/debug=0; this is a validation timing, not a performance comparison.
