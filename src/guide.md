@@ -1260,10 +1260,12 @@ overload selection or backend lowering. Failed type bounds, wrong operands and
 ambiguous calls keep their existing typed `TyperError` payload and validated
 source span; successful sibling methods retain their call views.
 
-Unfinished call help still covers a single ordinary monomorphic clause.
-Unfinished generic calls, unfinished later clauses, and named arguments or
-defaults in later clauses remain outside this contract. Other unsupported
-application forms retain their typer rejection.
+Unfinished call help retains every supported value clause, including empty and
+explicit contextual lists. Generic arguments must be explicit or already
+inferred from a completed earlier clause; an unfinished first generic clause
+does not drive inference. Named arguments or defaults in later clauses remain
+outside this contract. Other unsupported application forms retain their typer
+rejection.
 Primary constructor queries retain their single plain required-parameter clause
 subset. The JVM backend's supported lowering subset is a separate contract.
 
@@ -1450,6 +1452,22 @@ Bare calls use the nearest binding, including a parameter or local that shadows
 a method. Explicit receivers use the access rules at the call site. A private
 method can therefore be offered inside its declaring class.
 
+Each [`CallSignatureCandidate`] owns all its [`SourceSignatureClause`] values.
+[`ActiveCallSignature::active_clause`] chooses the list at the cursor;
+`parameters` aliases that clause and `active_parameter` is its local formal
+ordinal. It is `None` inside an empty clause. The containing
+[`CallSignatureCandidates::active_parameter`] remains the raw written slot.
+Presentation clients can sum the sizes of preceding clauses to obtain a flat
+parameter index. Labels and LSP fields are the client's responsibility.
+
+The probe checks completed earlier clauses and only the complete written
+operands preceding the cursor in the current clause. A bad or ambiguous earlier
+clause suppresses help for a later one. Earlier clauses and nested completed
+calls actually typed during inspection remain queryable in the recovered
+revision, without publishing any provisional target in the checked member
+index. Applications are followed by canonical tree identity, within the shared
+64-application spine limit. Nested operand and receiver calls do not add clauses.
+
 ```rust
 use dotty::{IncompleteCallIndex, NamedClassSources, parse_source};
 use dotty::core::{Definitions, Packages, SemanticStore, SourceId};
@@ -1464,7 +1482,39 @@ assert!(!parsed.diagnostics.is_empty());
 let pending = IncompleteCallIndex::build(&providers, [("Use.scala", parsed)], store, defs, Packages::new());
 let help = pending.at(id, text.len() as u32).unwrap();
 assert_eq!(help.active_parameter, 1);
+assert_eq!(help.candidates[0].active_parameter, Some(1));
 assert_eq!(help.candidates[0].parameters[1].ty.as_named().unwrap().name.as_ref(), "Boolean");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Known generic substitutions retain concrete parameter/result types, the original
+declaration binder and the type argument origin. These are copied from the
+typer's evidence. No inference is performed by the retained view. The owned
+signature remains readable after the consumed store is released; IDs keep their
+meaning only in that original session. For an empty clause, omit an active
+formal in the client's presentation instead of selecting a later parameter.
+
+```rust
+use dotty::{IncompleteCallIndex, NamedClassSources, parse_source};
+use dotty::core::{Definitions, Packages, SemanticStore, SourceId, TypeArgumentOrigin};
+
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let providers = NamedClassSources::new([], &store)?;
+let id = SourceId::from_index(0);
+let text = "class Ops { def keep[T](a: T)(b: T)(using c: Int): T = a }; class Use { def run(o: Ops): Int = o.keep(7)(";
+let parsed = parse_source(id, text, Default::default())?.bind(&mut store.names);
+assert!(!parsed.diagnostics.is_empty());
+let pending = IncompleteCallIndex::build(&providers, [("Use.scala", parsed)], store, defs, Packages::new());
+let help = pending.at(id, text.len() as u32).ok_or("missing signature")?;
+let candidate = &help.candidates[0];
+assert_eq!((candidate.active_clause, candidate.active_parameter), (1, Some(0)));
+assert_eq!(candidate.type_argument_origin, Some(TypeArgumentOrigin::Inferred));
+assert_eq!(candidate.clauses.len(), 3);
+assert_eq!(candidate.parameters[0].ty.as_named().unwrap().name.as_ref(), "Int");
+assert_eq!(candidate.result.as_named().unwrap().name.as_ref(), "Int");
+let first = text.find("keep(7)").unwrap() as u32 + 5;
+assert_eq!(pending.at(id, first).unwrap().candidates[0].active_clause, 0);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

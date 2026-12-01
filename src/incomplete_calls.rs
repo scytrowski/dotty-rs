@@ -17,8 +17,9 @@ use crate::{
     SyntaxDiagnostic,
 };
 
-/// A source overload compatible with the written prefix. This is a declaration
-/// from this revision, even when it is the only remaining candidate.
+/// A source overload compatible with the written prefix, retaining its exact
+/// declaration identity and any known substitution. Even a sole candidate
+/// remains provisional until the enclosing method is checked successfully.
 #[derive(Debug)]
 pub struct CallSignatureCandidate {
     /// Method identity in the original semantic store.
@@ -100,8 +101,8 @@ struct SlotHint {
 #[derive(Debug)]
 struct FileCandidates {
     syntax: Arc<SourceCallArguments>,
-    // For each recovered application, number of consecutive written arguments
-    // compatible with each candidate. Earlier cursor positions reuse the prefix.
+    // Recovered applications keep compatible prefixes; completed subapplications
+    // keep the exact operand correspondence from their disposable typed session.
     constructors: HashMap<TreeId<Untyped>, ConstructorCandidate>,
     matches: HashMap<TreeId<Untyped>, Vec<CandidatePrefix>>,
 }
