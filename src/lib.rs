@@ -166,7 +166,9 @@ pub use resolved_call_index::{
 mod source_type;
 pub use source_type::{SourceType, SourceTypeError, SourceTypeKind, SourceTypeParameter};
 
+mod source_member_type;
 mod source_symbol_info;
+pub use source_member_type::ResolvedMemberType;
 pub use source_symbol_info::{
     SourceNamedType, SourceSignatureClause, SourceSignatureParameter, SourceSymbolInfo,
     SourceSymbolSignature,
