@@ -1,6 +1,6 @@
 //! Owned projections of semantic types for clients retaining analysis results.
 use crate::SourceNamedType;
-use crate::core::{SemanticStore, TypeId};
+use crate::core::{SemanticStore, Type, TypeId};
 
 /// An owned view of a type from one semantic session.
 /// IDs retain their original meaning only with that session's stores. The
@@ -19,6 +19,13 @@ pub struct SourceType {
 pub enum SourceTypeKind {
     /// A class or trait reference with no prefix or a package prefix.
     Named(SourceNamedType),
+    /// A type constructor with its semantic arguments in declaration order.
+    Applied {
+        /// Exact constructor view.
+        constructor: Box<SourceType>,
+        /// Ordered arguments, preserving nesting and original type IDs.
+        arguments: Box<[SourceType]>,
+    },
 }
 
 /// Reason a semantic type cannot be projected into an owned source view.
@@ -43,7 +50,7 @@ impl std::error::Error for SourceTypeError {}
 
 impl SourceType {
     /// Copies the supported type structure and names from the original session.
-    /// Currently supports simple class and trait references. Traversal is bounded
+    /// Supports simple class and trait references and their type applications. Traversal is bounded
     /// to 64 levels and 256 nodes, counting repeated visits to shared children.
     /// The store is borrowed read-only and an error returns no partial view.
     /// The caller must supply an ID from this store. Same-slot foreign IDs cannot
@@ -61,6 +68,7 @@ impl SourceType {
     pub fn as_named(&self) -> Option<&SourceNamedType> {
         match &self.kind {
             SourceTypeKind::Named(named) => Some(named),
+            _ => None,
         }
     }
 }
@@ -90,6 +98,16 @@ impl Capture<'_> {
     }
 
     fn kind(&mut self, ty: TypeId) -> Result<SourceTypeKind, SourceTypeError> {
+        if let Type::Applied { tycon, args } = self.store.types.get(ty) {
+            return Ok(SourceTypeKind::Applied {
+                constructor: Box::new(self.capture(*tycon)?),
+                arguments: args
+                    .iter()
+                    .map(|arg| self.capture(*arg))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_boxed_slice(),
+            });
+        }
         SourceNamedType::capture(self.store, ty)
             .map(SourceTypeKind::Named)
             .ok_or(SourceTypeError::Unsupported(ty))
@@ -100,6 +118,86 @@ impl Capture<'_> {
 mod tests {
     use super::*;
     use crate::core::{Definitions, Type};
+
+    #[test]
+    fn applications_preserve_nested_arguments_and_canonical_identity() {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let inner = store.types.alloc(Type::Applied {
+            tycon: defs.int,
+            args: vec![defs.boolean],
+        });
+        let outer = store.types.alloc(Type::Applied {
+            tycon: defs.any_type,
+            args: vec![inner, defs.int],
+        });
+        let before = store.checkpoint();
+        let view = SourceType::capture(&store, outer).unwrap();
+        assert_eq!(store.checkpoint(), before);
+        assert!(view.as_named().is_none());
+        let SourceTypeKind::Applied {
+            constructor,
+            arguments,
+        } = view.kind
+        else {
+            panic!()
+        };
+        assert_eq!(constructor.ty, defs.any_type);
+        assert_eq!(
+            arguments.iter().map(|arg| arg.ty).collect::<Vec<_>>(),
+            [inner, defs.int]
+        );
+        let SourceTypeKind::Applied { arguments, .. } = &arguments[0].kind else {
+            panic!()
+        };
+        assert_eq!(arguments[0].ty, defs.boolean);
+    }
+
+    #[test]
+    fn structural_cycles_and_expansion_limits_return_no_partial_view() {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let recursive = store.types.reserve();
+        store.types.fill(
+            recursive,
+            Type::Applied {
+                tycon: recursive.id(),
+                args: vec![],
+            },
+        );
+        assert_eq!(
+            SourceType::capture(&store, recursive.id()),
+            Err(SourceTypeError::Cycle(recursive.id()))
+        );
+        let mut deep = defs.int;
+        for _ in 0..65 {
+            deep = store.types.alloc(Type::Applied {
+                tycon: deep,
+                args: vec![],
+            });
+        }
+        assert!(matches!(
+            SourceType::capture(&store, deep),
+            Err(SourceTypeError::LimitExceeded(_))
+        ));
+        let wide = store.types.alloc(Type::Applied {
+            tycon: defs.any_type,
+            args: vec![defs.int; 256],
+        });
+        assert!(matches!(
+            SourceType::capture(&store, wide),
+            Err(SourceTypeError::LimitExceeded(_))
+        ));
+        let bad_child = store.types.alloc(Type::NoPrefix);
+        let unsupported = store.types.alloc(Type::Applied {
+            tycon: defs.any_type,
+            args: vec![bad_child],
+        });
+        assert_eq!(
+            SourceType::capture(&store, unsupported),
+            Err(SourceTypeError::Unsupported(bad_child))
+        );
+    }
 
     #[test]
     fn named_types_keep_their_ids_and_names_after_the_session_is_released() {
