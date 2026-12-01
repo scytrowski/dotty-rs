@@ -114,6 +114,38 @@ fn binary_formal_argument_artifacts_are_frozen_before_literal_support() {
             .fold(0xcbf29ce484222325u64, |h, b| {
                 (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
             });
-        assert_eq!(hash, [0x359dc7cf3a7489dd,0x6ef8c25dac3527d5,0xa23a46b69a5ccb00,0x926220a261af0724,0x926220a261af0724,0x378cf097c9edd019][style]);
+        assert_eq!(
+            hash,
+            [
+                0x359dc7cf3a7489dd,
+                0x6ef8c25dac3527d5,
+                0xa23a46b69a5ccb00,
+                0x926220a261af0724,
+                0x926220a261af0724,
+                0x378cf097c9edd019
+            ][style]
+        );
+    }
+}
+
+#[test]
+fn literal_arguments_pickle_exact_values_in_all_145_research_forms() {
+    use dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan;
+    use dotty_tasty::tasty::TastyFile;
+    for (ty, literals) in LITERALS {
+        for literal in literals {
+            for style in 0..5 {
+                with_paired_jvm_tasty_batch_plan(
+                    &source(ty, literal, style),
+                    "Literals.scala",
+                    SOURCE_ID,
+                    |batch| {
+                        let output = batch.classes[1].tasty_plan.pickle().unwrap();
+                        TastyFile::parse_and_validate_scala_3_9(output.bytes()).unwrap();
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{ty}/{literal}/{style}: {e:?}"));
+            }
+        }
     }
 }
