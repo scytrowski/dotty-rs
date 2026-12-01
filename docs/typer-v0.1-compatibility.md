@@ -2635,28 +2635,3 @@ plain parameters, public `val` and `var` parameters, or a mixture. The class mus
 uses declaration slots. Strict operands that move are evaluated once in written
 order, before the constructor invocation. The committed typed root retains the
 written-to-formal permutation, including when evaluation requires a block.
-
-
-### Retained structural signature types
-
-The facade's source symbol index captures applied types, unions, intersections
-and type parameter references in `SourceType`. `SourceTypeKind` exposes the
-structure with canonical session IDs and owned names. `SourceNamedType` is the
-simple class/trait leaf, obtained through `as_named()`. Method metadata includes
-the ordered leading polymorphic clause, exact binder IDs and bounds. These
-declaration views remain readable after analysis, including when a separate
-member body failed. They preserve semantic structure without normalization.
-
-`SourceSignatureParameter.ty`, value signatures, method results and constructor
-instance views now carry `SourceType`. Clients previously reading `.name` or
-`.symbol` directly can use `.as_named()` for the named subset or match `.kind`
-for structural types. Method patterns can inspect `type_parameters` or use
-`..`. Checked and provisional monomorphic signatures share the same type view.
-Generic call substitution and multiple value clauses are separate increments.
-
-The standalone compiler regression checks nested applications, same-spelled
-classes from distinct packages, polymorphic bounds and selected overload
-identity after dropping the session in either file order. The stdio regression
-checks structural hover text and ordinary signature help in UTF-8 and UTF-16,
-with an emoji before the queried call and a source edit from `Box[Int]` to
-`Box[Boolean]`. Text formatting belongs to that client.

@@ -1139,6 +1139,9 @@ simple named references, ordered type applications such as `Box[Box[Int]]`,
 unions, intersections, canonical class-owned type parameters, or polymorphic
 method parameter references. [`SourceType::as_named`] exposes the
 [`SourceNamedType`] leaf for clients using the simple named subset.
+Constructor instance views also use `SourceType`. Consumers previously reading
+`.name` or `.symbol` directly can use `as_named()` for a named leaf or match
+`kind`. Method patterns can inspect `type_parameters` or use `..`.
 Each view retains its original `TypeId`. Copied names and structure outlive
 the arenas, while IDs remain meaningful only within the original revision.
 

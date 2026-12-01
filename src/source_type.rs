@@ -19,7 +19,7 @@ pub struct SourceType {
 pub enum SourceTypeKind {
     /// A class or trait reference with no prefix or a package prefix.
     Named(SourceNamedType),
-    /// A canonical class-owned type parameter referenced by symbol.
+    /// A source type parameter referenced by its canonical symbol.
     TypeParameter {
         /// Exact declaration in the original symbol table.
         symbol: SymbolId,
@@ -249,9 +249,15 @@ impl Capture<'_> {
             Type::TypeRef {
                 prefix,
                 target: TypeRefTarget::Symbol(symbol),
-            } if matches!(self.store.types.try_get(*prefix), Some(Type::NoPrefix))
-                && self.store.symbols.contains(*symbol)
-                && self.store.symbols.get(*symbol).kind == SymbolKind::TypeParameter =>
+            } if self.store.symbols.contains(*symbol)
+                && self.store.symbols.get(*symbol).kind == SymbolKind::TypeParameter
+                && match self.store.types.try_get(*prefix) {
+                    Some(Type::NoPrefix) => true,
+                    Some(Type::ThisType { class }) => {
+                        self.store.symbols.get(*symbol).owner == Some(*class)
+                    }
+                    _ => false,
+                } =>
             {
                 let name = self
                     .store
@@ -290,6 +296,72 @@ impl Capture<'_> {
 mod tests {
     use super::*;
     use crate::core::{Definitions, Type};
+
+    #[test]
+    fn class_owned_type_parameters_keep_their_canonical_symbol() {
+        use crate::core::{Packages, SourceId, SymbolInfo};
+        let (symbol, view) = {
+            let mut store = SemanticStore::new();
+            let defs = Definitions::bootstrap(&mut store);
+            let mut packages = Packages::new();
+            let source = SourceId::from_index(7);
+            let file = crate::parse_source(
+                source,
+                "class Box[T] { def keep(x: T): T = x }",
+                Default::default(),
+            )
+            .unwrap()
+            .bind(&mut store.names)
+            .name("Box.scala", &mut store, &mut packages)
+            .unwrap()
+            .into_classes(&store)
+            .unwrap();
+            let class = &file.classes()[0];
+            let method = class.methods().next().unwrap().symbol;
+            let mut typer = crate::typer::SourceTyper::new(
+                file.ast(),
+                source,
+                file.index(),
+                &mut store,
+                defs,
+                &packages,
+            );
+            for symbol in [class.constructor, class.symbol, method] {
+                typer.complete_symbol(symbol).unwrap();
+            }
+            drop(typer);
+            let SymbolInfo::Complete(ty) = store.symbols.info(method) else {
+                panic!()
+            };
+            let Type::Method(method) = store.types.get(*ty) else {
+                panic!()
+            };
+            let Type::TypeRef {
+                target: TypeRefTarget::Symbol(symbol),
+                ..
+            } = store.types.get(method.result)
+            else {
+                panic!()
+            };
+            let symbol = *symbol;
+            let result = method.result;
+            let wrong_prefix = store.types.alloc(Type::ThisType {
+                class: class.constructor,
+            });
+            let wrong = store.types.alloc(Type::TypeRef {
+                prefix: wrong_prefix,
+                target: TypeRefTarget::Symbol(symbol),
+            });
+            assert_eq!(
+                SourceType::capture(&store, wrong),
+                Err(SourceTypeError::Unsupported(wrong))
+            );
+            (symbol, SourceType::capture(&store, result).unwrap())
+        };
+        assert!(
+            matches!(view.kind, SourceTypeKind::TypeParameter { symbol: id, ref name } if id == symbol && &**name == "T")
+        );
+    }
 
     #[test]
     fn same_named_method_parameters_keep_distinct_binders_after_analysis() {
