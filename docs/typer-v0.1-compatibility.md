@@ -2664,6 +2664,10 @@ accepts applied instance types only with exact constructor substitution evidence
 concrete parameters and the instance; `construction_signature_at` shares that
 view and canonical class-owned declarations and constructor-owned formals.
 Missing or foreign callee/allocation evidence contributes no generic navigation.
+Constructor-field declaration queries retain the completed class-owned field
+type, not the constructor formal's separately owned type parameters. Until that
+canonical generic field type is complete, declaration information is unavailable.
+
 The parser records the unqualified allocation token separately from explicit
 type arguments. `RequiredPrimaryClause` describes value shape independently of
 polymorphism; it does not itself authorize named generic arguments or JVM emission.

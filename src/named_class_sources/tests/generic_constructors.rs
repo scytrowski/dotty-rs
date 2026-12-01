@@ -230,7 +230,7 @@ fn inferred_construction_evidence_survives_extraction_and_merge_in_both_orders()
 fn retained_generic_constructor_queries_keep_concrete_types_and_canonical_formals() {
     let text = "class Use { def number(): Any = new Box[Int](7); def flag(): Any = new Box[Boolean](true); def inferred(): Any = new Box(8) }";
     for reverse in [false, true] {
-        let (index, caller, provider, class, ctor) = {
+        let (index, caller, provider, class, ctor, class_parameter) = {
             let mut store = SemanticStore::new();
             let defs = Definitions::bootstrap(&mut store);
             let mut packages = Packages::new();
@@ -265,6 +265,10 @@ fn retained_generic_constructor_queries_keep_concrete_types_and_canonical_formal
                 provider.source(),
                 provider.classes()[0].symbol,
                 provider.classes()[0].constructor,
+                store
+                    .source_class_type_parameters(provider.classes()[0].symbol)
+                    .unwrap()[0]
+                    .symbol,
             )
         };
         let expected = [
@@ -330,7 +334,7 @@ fn retained_generic_constructor_queries_keep_concrete_types_and_canonical_formal
             .symbol_info_at(provider, declaration.target.name.start())
             .unwrap();
         assert!(
-            matches!(&original.signature, crate::SourceSymbolSignature::Value(t) if !matches!(t.kind,crate::SourceTypeKind::Named(_)))
+            matches!(&original.signature, crate::SourceSymbolSignature::Value(t) if matches!(t.kind,crate::SourceTypeKind::TypeParameter {symbol,..} if symbol == class_parameter))
         );
     }
 }
@@ -521,4 +525,39 @@ fn unfinished_generic_constructors_keep_four_concrete_formals_and_filter_prefixe
                 .is_none()
         );
     }
+}
+
+#[test]
+fn a_generic_constructor_field_needs_its_own_completed_declaration_type() {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let text = "class Box[T](val value: T)";
+    let file = named(7, text, &mut store, &mut packages);
+    let sources = NamedClassSources::new([&file], &store).unwrap();
+    sources
+        .complete_constructor_signature(file.classes()[0].symbol, &mut store, defs, &packages)
+        .unwrap();
+    let at = text.find("value").unwrap() as u32;
+    let before =
+        crate::ResolvedMemberIndex::build(&sources, &Default::default(), &AstArena::new(), &store);
+    let field = before.symbol_at(file.source(), at).unwrap().symbol;
+    assert!(matches!(
+        store.symbols.info(field),
+        crate::core::SymbolInfo::Missing
+    ));
+    assert!(before.symbol_info_at(file.source(), at).is_none());
+    let arena = prepare_generic_sources(&sources, &mut store, defs, &packages);
+    let after = crate::ResolvedMemberIndex::build(&sources, &Default::default(), &arena, &store);
+    let (_, info) = after.symbol_info_at(file.source(), at).unwrap();
+    let crate::SourceSymbolSignature::Value(ty) = &info.signature else {
+        panic!()
+    };
+    let parameter = store
+        .source_class_type_parameters(file.classes()[0].symbol)
+        .unwrap()[0]
+        .symbol;
+    assert!(
+        matches!(ty.kind,crate::SourceTypeKind::TypeParameter {symbol,..} if symbol==parameter)
+    );
 }

@@ -133,6 +133,16 @@ fn concrete_constructor_queries_survive_session_release_in_either_order() {
             panic!()
         };
         assert_eq!(named(ty), "Int");
+        let (_, original) = index
+            .symbol_info_at(OPS, provider.find("value").unwrap() as u32)
+            .unwrap();
+        let dotty::SourceSymbolSignature::Value(original) = &original.signature else {
+            panic!()
+        };
+        assert_eq!(
+            original.ty, value.declaration,
+            "a field declaration must keep its class-owned type, not the constructor formal's type"
+        );
     }
 }
 

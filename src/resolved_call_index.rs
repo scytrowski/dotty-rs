@@ -574,12 +574,38 @@ impl ResolvedMemberIndex {
                         })
                         .map(|class| (class.constructor, class.constructor)),
                 )
-                .chain(parameters.iter().map(|p| {
+                .chain(parameters.iter().filter_map(|p| {
                     let formal = match p {
+                        ParameterDeclaration::Constructor(p)
+                            if p.kind != crate::ConstructorParameterKind::Plain =>
+                        {
+                            // A public constructor field has a class-owned
+                            // declaration type, distinct from its executable
+                            // constructor formal's type-parameter identities.
+                            match store.symbols.info(p.parameter) {
+                                crate::core::SymbolInfo::Complete(_) => p.parameter,
+                                _ => {
+                                    let crate::core::SymbolInfo::Complete(ty) =
+                                        store.symbols.info(p.constructor)
+                                    else {
+                                        return None;
+                                    };
+                                    if matches!(
+                                        store.types.try_get(*ty),
+                                        Some(crate::core::Type::Poly(_))
+                                    ) {
+                                        return None;
+                                    }
+                                    // Preserve the established monomorphic view
+                                    // before separate field completion.
+                                    p.formal
+                                }
+                            }
+                        }
                         ParameterDeclaration::Constructor(p) => p.formal,
                         ParameterDeclaration::Method(p) => p.parameter,
                     };
-                    (p.symbol(), formal)
+                    Some((p.symbol(), formal))
                 }));
             index
                 .signatures
