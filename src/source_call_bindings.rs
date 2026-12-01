@@ -181,6 +181,25 @@ pub(crate) fn checked_application<'a>(
     bindings: &'a crate::core::SourceTypedIndex,
     store: &SemanticStore,
 ) -> Option<CheckedApplication<'a>> {
+    checked_application_with_bindings(
+        tree,
+        source,
+        ast,
+        typed,
+        CallBindings::retained(bindings),
+        store,
+    )
+}
+
+pub(crate) fn checked_application_with_bindings<'a>(
+    tree: crate::core::TreeId<crate::core::Untyped>,
+    source: crate::core::SourceId,
+    ast: &crate::core::AstArena<crate::core::Untyped>,
+    typed: &crate::core::AstArena<crate::core::Typed>,
+    view: CallBindings<'a>,
+    store: &SemanticStore,
+) -> Option<CheckedApplication<'a>> {
+    let bindings = view.index;
     use crate::core::{MethodKind, TreeKind};
     let chain = crate::core::ast::SourceApplicationChain::capture(ast, source, tree)?;
     let current = chain.function();
@@ -190,7 +209,7 @@ pub(crate) fn checked_application<'a>(
         .named_call(bindings.get(source, first)?)
         .map_or(source_callee, |binding| binding.function);
     let (method, callable, instantiation) =
-        checked_callee(current, callee, source, ast, typed, bindings, store)?;
+        checked_callee_with_bindings(current, callee, source, ast, typed, view, store)?;
     let mut next = callable;
     let mut binding = None;
     for (ordinal, &root) in chain.applications().iter().enumerate() {
@@ -254,30 +273,6 @@ pub(crate) fn checked_application<'a>(
 
 // Resolve the exact method reference and substitution that produced this callee.
 // A source TypeApply is not interchangeable with another call's typed function.
-pub(crate) fn checked_callee<'a>(
-    source_function: crate::core::TreeId<crate::core::Untyped>,
-    function: crate::core::TreeId<crate::core::Typed>,
-    source: crate::core::SourceId,
-    ast: &crate::core::AstArena<crate::core::Untyped>,
-    typed: &crate::core::AstArena<crate::core::Typed>,
-    bindings: &'a crate::core::SourceTypedIndex,
-    store: &SemanticStore,
-) -> Option<(
-    SymbolId,
-    crate::core::TypeId,
-    Option<&'a crate::core::MethodInstantiation>,
-)> {
-    checked_callee_with_bindings(
-        source_function,
-        function,
-        source,
-        ast,
-        typed,
-        CallBindings::retained(bindings),
-        store,
-    )
-}
-
 pub(crate) fn checked_callee_with_bindings<'a>(
     source_function: crate::core::TreeId<crate::core::Untyped>,
     function: crate::core::TreeId<crate::core::Typed>,

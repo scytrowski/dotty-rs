@@ -252,3 +252,130 @@ fn explicit_method_arguments_keep_the_receiver_binder_and_substituted_bounds() {
         }
     }
 }
+
+#[test]
+fn completed_prefixes_retain_receiver_and_method_types_in_later_and_contextual_lists() {
+    let provider = "class Box[T] { def choose[U](x: T, y: U)(z: Int)(using n: Int): T = x; def empty()()(x: T): T = x; def value(x: T): T = x; def ambiguous(x: T)(y: Int): T = x; def ambiguous(x: T)(y: Boolean): T = x }";
+    for reverse in [false, true] {
+        for (expression, receiver, clause, origin, result, arg) in [
+            (
+                "b.choose[Boolean](7,true)(",
+                "Box[Int]",
+                1,
+                crate::core::TypeArgumentOrigin::Explicit,
+                "Int",
+                "Boolean",
+            ),
+            (
+                "b.choose(7,true)(",
+                "Box[Int]",
+                1,
+                crate::core::TypeArgumentOrigin::Inferred,
+                "Int",
+                "Boolean",
+            ),
+            (
+                "b.choose[Int](true,7)(1)(using ",
+                "Box[Boolean]",
+                2,
+                crate::core::TypeArgumentOrigin::Explicit,
+                "Boolean",
+                "Int",
+            ),
+            (
+                "b.choose(true,7)(1)(using ",
+                "Box[Boolean]",
+                2,
+                crate::core::TypeArgumentOrigin::Inferred,
+                "Boolean",
+                "Int",
+            ),
+            (
+                "b.choose(b.value(7),true)(",
+                "Box[Int]",
+                1,
+                crate::core::TypeArgumentOrigin::Inferred,
+                "Int",
+                "Boolean",
+            ),
+        ] {
+            let (index, text) = probe(provider, expression, receiver, reverse);
+            let start = text.find(expression).unwrap();
+            let help = index
+                .at(SourceId::from_index(2), (start + expression.len()) as u32)
+                .unwrap();
+            let [candidate] = &*help.candidates else {
+                panic!()
+            };
+            assert_eq!(candidate.active_clause, clause);
+            assert_eq!(candidate.active_parameter, Some(0));
+            assert_eq!(candidate.type_argument_origin, Some(origin));
+            assert_eq!(&*candidate.type_arguments[0].as_named().unwrap().name, arg);
+            assert_eq!(
+                &*candidate.clauses[0].parameters[0]
+                    .ty
+                    .as_named()
+                    .unwrap()
+                    .name,
+                result
+            );
+            assert_eq!(
+                &*candidate.clauses[0].parameters[1]
+                    .ty
+                    .as_named()
+                    .unwrap()
+                    .name,
+                arg
+            );
+            assert_eq!(&*candidate.result.as_named().unwrap().name, result);
+            assert_eq!(
+                candidate.clauses[2].kind,
+                crate::core::MethodKind::Contextual
+            );
+            let first = start + expression.find('(').unwrap() + 1;
+            let earlier = index.at(SourceId::from_index(2), first as u32).unwrap();
+            assert!(std::ptr::eq(
+                candidate.signature,
+                earlier.candidates[0].signature
+            ));
+            if expression.contains("value") {
+                let inner = start + expression.find("value(").unwrap() + 6;
+                let inner = index.at(SourceId::from_index(2), inner as u32).unwrap();
+                assert_eq!(&*inner.candidates[0].name, "value");
+                assert_eq!(&*inner.candidates[0].result.as_named().unwrap().name, "Int");
+            }
+        }
+        let expression = "b.empty()(";
+        let (index, text) = probe(provider, expression, "Box[Int]", reverse);
+        let start = text.find(expression).unwrap();
+        let help = index
+            .at(SourceId::from_index(2), (start + expression.len()) as u32)
+            .unwrap();
+        let candidate = &help.candidates[0];
+        assert_eq!(
+            (candidate.active_clause, candidate.active_parameter),
+            (1, None)
+        );
+        assert_eq!(&*candidate.result.as_named().unwrap().name, "Int");
+        let earlier = index
+            .at(SourceId::from_index(2), (start + "b.empty(".len()) as u32)
+            .unwrap();
+        assert!(std::ptr::eq(
+            candidate.signature,
+            earlier.candidates[0].signature
+        ));
+        for expression in [
+            "b.choose[Boolean](false,true)(",
+            "b.choose(7,true)(false)(using ",
+            "b.ambiguous(7)(",
+            "b.choose(7,true)(z = ",
+        ] {
+            let (index, text) = probe(provider, expression, "Box[Int]", reverse);
+            let cursor = text.find(expression).unwrap() + expression.len();
+            assert!(
+                index.at(SourceId::from_index(2), cursor as u32).is_none(),
+                "{expression}"
+            );
+        }
+    }
+}

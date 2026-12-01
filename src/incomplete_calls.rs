@@ -708,17 +708,17 @@ fn progressed_candidates(
     let remaining = typer
         .widen_expression_type(typer.typed_ast().get(function).ty)
         .ok()?;
-    let checked = crate::source_call_bindings::checked_application(
+    let checked = crate::source_call_bindings::checked_application_with_bindings(
         previous,
         file.source(),
         file.ast(),
         typer.typed_ast(),
-        typer.source_typed_index(),
+        crate::source_call_bindings::CallBindings::live(typer),
         typer.store(),
     )?;
     let signature = candidate_signature(
         checked.method,
-        None,
+        Some(checked.instantiation.map_or(checked.callable, |e| e.binder)),
         checked.instantiation,
         all,
         typer.store(),
@@ -764,12 +764,12 @@ fn completed_candidates(
         .iter()
         .filter(|list| list.unfinished.is_none() && list.constructor.is_none())
     {
-        let Some(checked) = crate::source_call_bindings::checked_application(
+        let Some(checked) = crate::source_call_bindings::checked_application_with_bindings(
             list.application,
             file.source(),
             file.ast(),
             typer.typed_ast(),
-            typer.source_typed_index(),
+            crate::source_call_bindings::CallBindings::live(typer),
             typer.store(),
         ) else {
             continue;
@@ -779,7 +779,7 @@ fn completed_candidates(
         } else {
             let Some(signature) = candidate_signature(
                 checked.method,
-                None,
+                Some(checked.instantiation.map_or(checked.callable, |e| e.binder)),
                 checked.instantiation,
                 all,
                 typer.store(),
