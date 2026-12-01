@@ -48,16 +48,14 @@ pub struct ResolvedCallArguments {
 impl ResolvedCallArguments {
     pub(crate) fn capture(
         call: ResolvedSourceCall,
+        callable: crate::core::TypeId,
         clause_index: usize,
         list: &CallArgumentList,
         formals: &[SourceMethodParameter],
         binding: Option<&NamedCallBinding>,
         store: &SemanticStore,
     ) -> Option<Self> {
-        let SymbolInfo::Complete(ty) = *store.symbols.info(call.method) else {
-            return None;
-        };
-        let mut next = ty;
+        let mut next = callable;
         for _ in 0..clause_index {
             let Type::Method(clause) = store.types.try_get(next)? else {
                 return None;
@@ -129,6 +127,7 @@ pub(crate) fn written_arguments<P: Copy>(
 pub(crate) struct CheckedApplication<'a> {
     pub method: SymbolId,
     pub clause: usize,
+    pub callable: crate::core::TypeId,
     pub first: crate::core::TreeId<crate::core::Untyped>,
     pub binding: Option<&'a NamedCallBinding>,
     pub instantiation: Option<&'a crate::core::MethodInstantiation>,
@@ -172,8 +171,9 @@ pub(crate) fn checked_application<'a>(
     let callee = bindings
         .named_call(bindings.get(source, first)?)
         .map_or(source_callee, |binding| binding.function);
-    let (method, mut next, instantiation) =
+    let (method, callable, instantiation) =
         checked_callee(current, callee, source, ast, typed, bindings, store)?;
+    let mut next = callable;
     let mut binding = None;
     for (ordinal, &root) in chain.iter().rev().enumerate() {
         let TreeKind::Apply(app) = &ast.get(root).kind else {
@@ -227,6 +227,7 @@ pub(crate) fn checked_application<'a>(
     Some(CheckedApplication {
         method,
         clause: chain.len() - 1,
+        callable,
         first: *chain.last()?,
         binding,
         instantiation,

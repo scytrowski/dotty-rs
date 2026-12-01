@@ -130,3 +130,71 @@ fn each_generic_call_retains_its_own_substitution_and_the_original_declaration()
         assert_eq!(ids[0], ids[2]);
     }
 }
+
+#[test]
+fn generic_argument_bindings_and_signature_help_use_the_actual_clause_types() {
+    let provider = (
+        7,
+        "class Ops { def id[T](x: T): T = x; def keep[T](a: T)(b: Int, c: Int)(using d: Int): T = a; def choose[T <: Int](x: T): T = x; def choose(x: Boolean): Int = 0 }",
+    );
+    let text = "class Use { def a(o: Ops): Int = o.id(42); def b(o: Ops): Boolean = o.id[Boolean](true); def c(o: Ops): Int = o.keep(7)(2,3)(using 4); def d(o: Ops): Int = o.keep[Int](8)(5,6)(using 9); def e(o: Ops): Int = o.choose(10); def f(o: Ops): Int = o.choose(true); def nested(o: Ops): Int = o.id(o.id(11)) }";
+    for files in [[provider, (2, text)], [(2, text), provider]] {
+        let index = analyze(&files);
+        let source = SourceId::from_index(2);
+        for (token, clause, ordinal, expected, generic) in [
+            ("42)", 0, 0, "Int", true),
+            ("Boolean](true", 0, 0, "Boolean", true),
+            ("7)", 0, 0, "Int", true),
+            ("2,", 1, 0, "Int", true),
+            ("3)", 1, 1, "Int", true),
+            ("4)", 2, 0, "Int", true),
+            ("8)", 0, 0, "Int", true),
+            ("5,", 1, 0, "Int", true),
+            ("6)", 1, 1, "Int", true),
+            ("9)", 2, 0, "Int", true),
+            ("10)", 0, 0, "Int", true),
+            ("choose(true", 0, 0, "Boolean", false),
+            ("11)", 0, 0, "Int", true),
+        ] {
+            let start = text.find(token).unwrap();
+            let cursor = start
+                + if token.contains("true") {
+                    token.find("true").unwrap()
+                } else {
+                    0
+                };
+            let help = index
+                .call_signature_at(source, cursor as u32)
+                .unwrap_or_else(|| panic!("missing {token}"));
+            assert_eq!(
+                (help.active_clause, help.active_parameter),
+                (clause, Some(ordinal))
+            );
+            assert_eq!(
+                &*help.parameters[ordinal].ty.as_named().unwrap().name,
+                expected
+            );
+            assert_eq!(help.instantiation.is_some(), generic);
+            if let Some(view) = help.instantiation {
+                assert_eq!(help.ty, view.callable);
+                assert_ne!(help.ty, view.binder);
+                assert!(std::ptr::eq(help.clauses, &*view.clauses));
+                assert!(std::ptr::eq(help.result, &view.result));
+            }
+            let args = index
+                .call_clause_arguments_at(source, cursor as u32)
+                .unwrap();
+            assert_eq!(args.call.method, help.call.method);
+            let formal = args.written[ordinal].parameter;
+            assert_eq!(
+                (formal.method, formal.clause, formal.ordinal),
+                (help.call.method, clause, ordinal)
+            );
+            assert_eq!(formal.target.source, SourceId::from_index(7));
+            assert_eq!(
+                index.parameter_at(formal.target.source, formal.target.name.start()),
+                Some(formal)
+            );
+        }
+    }
+}

@@ -56,9 +56,13 @@ pub struct ResolvedCallSignature<'a> {
     pub call: ResolvedSourceCall,
     /// Semantic name of the method.
     pub name: &'a str,
-    /// Completed method type in the original semantic arena.
+    /// Exact callable type used by the first value application. For generic calls
+    /// this is the completed substitution result in the original semantic arena.
     pub ty: crate::core::TypeId,
-    /// All value clauses of the selected declaration, in declaration order.
+    /// The completed generic substitution for this use, or `None` for a
+    /// monomorphic method. The original declaration remains in `symbol_info_at`.
+    pub instantiation: Option<&'a crate::ResolvedCallInstantiation>,
+    /// All value clauses of the selected signature after any type substitution.
     pub clauses: &'a [crate::SourceSignatureClause],
     /// Zero-based declaration clause selected by the written argument list.
     pub active_clause: usize,
@@ -66,7 +70,7 @@ pub struct ResolvedCallSignature<'a> {
     pub parameters: &'a [crate::SourceSignatureParameter],
     /// Omitted formals with their canonical getters in declaration order. Empty when all were supplied.
     pub defaulted: &'a [crate::ResolvedDefaultArgument],
-    /// Explicit or inferred result of the selected declaration.
+    /// Result of the selected signature after any type substitution.
     pub result: &'a crate::SourceType,
     /// Parentheses and argument expression ranges in the calling file.
     pub arguments: &'a crate::parser::CallArgumentList,
@@ -427,6 +431,7 @@ impl ResolvedMemberIndex {
                 }
                 let Some(arguments) = crate::ResolvedCallArguments::capture(
                     call,
+                    checked.callable,
                     checked.clause,
                     list,
                     method_formals.get(&call.method).map_or(&[], Vec::as_slice),
@@ -733,8 +738,9 @@ impl ResolvedMemberIndex {
     }
 
     /// Looks up the innermost complete method argument list at this UTF-8
-    /// insertion offset using committed clause bindings. Covers monomorphic
-    /// source methods with ordinary, implicit and explicit contextual clauses.
+    /// insertion offset using committed clause bindings. Covers checked
+    /// source methods, including completed generic substitutions, with ordinary,
+    /// implicit and explicit contextual clauses.
     /// The active parameter is local to `active_clause`; all declaration clauses
     /// are retained for presentation. Empty written lists have no active parameter.
     /// Named argument ordinals and omitted getters come from the typer's bindings.
@@ -759,9 +765,15 @@ impl ResolvedMemberIndex {
         else {
             return None;
         };
-        if !type_parameters.is_empty() {
-            return None;
-        }
+        let instantiation = file.instantiations.get(&call.origin.span().range().start());
+        let (ty, clauses, result) = if let Some(view) = instantiation {
+            (view.callable, &*view.clauses, &view.result)
+        } else {
+            if !type_parameters.is_empty() {
+                return None;
+            }
+            (*ty, &**clauses, result)
+        };
         let clause = clauses.get(resolved.clause)?;
         let parameters = &clause.parameters;
         let active_parameter = if arguments.arguments.is_empty() {
@@ -778,7 +790,8 @@ impl ResolvedMemberIndex {
         Some(ResolvedCallSignature {
             call,
             name: &info.name,
-            ty: *ty,
+            ty,
+            instantiation,
             clauses,
             active_clause: resolved.clause,
             parameters,
@@ -793,7 +806,8 @@ impl ResolvedMemberIndex {
     /// call whose callee token contains this UTF-8 byte offset. Returns the first
     /// written clause; use [`Self::call_clause_arguments_at`] for a later list.
     /// Both files must be indexed in the same revision. Requires a committed
-    /// direct monomorphic source method application. Rejected and unfinished calls yield
+    /// direct source method application. Generic formals keep their declaration identities
+    /// while `call_signature_at` supplies their instantiated types. Rejected and unfinished calls yield
     /// `None`. The result borrows the index and does not require the semantic arenas.
     pub fn call_arguments_at(
         &self,
