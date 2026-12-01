@@ -42,7 +42,8 @@ impl SourceMemberNames {
 
     /// Whole application trees and exact class-name tokens for simple written `new`
     /// expressions in token order. Includes a bare zero-argument construction.
-    /// Qualified, generic and anonymous class constructions are excluded.
+    /// Explicit type arguments preserve the unqualified class-name token.
+    /// Qualified and anonymous class constructions are excluded.
     pub fn constructions(&self) -> &[(TreeId<Untyped>, TextRange)] {
         &self.constructions
     }
@@ -233,6 +234,40 @@ mod tests {
                 ("Inner", "new Inner()")
             ]
         );
+    }
+
+    #[test]
+    fn generic_allocations_keep_only_the_exact_unqualified_class_token() {
+        let text = "class Use { def run() = { new /* 😀 */ `Box`[Int](7); new Box[Boolean](true); new pkg.Box[Int](7); new Box[Int](7) {} } }";
+        let parsed = crate::parse_compilation_unit(
+            SourceText::new(text).unwrap(),
+            SourceId::from_index(7),
+            dotty_lexer::ContextualScanner::new(text).unwrap(),
+            &mut NameInterner::new(),
+        );
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let sites = parsed.member_names.constructions();
+        assert_eq!(sites.len(), 2);
+        for (&(application, name), token) in sites.iter().zip(["`Box`", "Box"]) {
+            assert_eq!(&text[name.start() as usize..name.end() as usize], token);
+            let list = parsed
+                .call_arguments
+                .at(parsed
+                    .ast
+                    .get(application)
+                    .position
+                    .unwrap()
+                    .span()
+                    .range()
+                    .end()
+                    - 1)
+                .unwrap();
+            assert_eq!(list.application, application);
+            assert_eq!(
+                list.constructor,
+                Some(crate::ConstructorSyntax::Allocation(name))
+            );
+        }
     }
 
     #[test]

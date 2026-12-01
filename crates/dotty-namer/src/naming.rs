@@ -2891,9 +2891,8 @@ impl Namer<'_> {
         let mut private_local_parameters = Vec::new();
         use dotty_core::ast::ConstructorParameterKind;
         use dotty_core::symbols::RequiredPrimaryClause;
-        let mut primary_clause = (constructor.type_params.is_empty()
-            && constructor.value_param_clauses.len() == 1)
-            .then_some(RequiredPrimaryClause::Plain);
+        let mut primary_clause =
+            (constructor.value_param_clauses.len() == 1).then_some(RequiredPrimaryClause::Plain);
         let mut class_parameters = Vec::with_capacity(constructor.type_params.len());
         for parameter_tree in &constructor.type_params {
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {

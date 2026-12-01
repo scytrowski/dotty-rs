@@ -4,8 +4,10 @@ use crate::ids::{SymbolId, checked_index};
 use crate::symbols::completion::SymbolInfo;
 use crate::symbols::symbol::Symbol;
 
-/// Shape of one monomorphic source primary constructor clause with only
+/// Shape of one source primary constructor value clause with only
 /// required, strict parameters. Their order is in the source declaration.
+/// This records value-clause shape, independently of class type parameters;
+/// consumers must separately validate generic instantiation and supported semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequiredPrimaryClause {
     /// Every parameter has no explicit accessor.
@@ -54,7 +56,7 @@ impl SymbolTable {
         );
     }
 
-    /// Records a source primary constructor with no type parameters and one
+    /// Records a source primary constructor with one
     /// clause of required, strict, plain parameters. The source frontend must
     /// establish this shape in the original declaration before registration.
     /// Repeated registration is idempotent. Truncating a constructor also drops its record.

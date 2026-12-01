@@ -219,3 +219,182 @@ fn inferred_construction_evidence_survives_extraction_and_merge_in_both_orders()
         );
     }
 }
+
+#[test]
+fn retained_generic_constructor_queries_keep_concrete_types_and_canonical_formals() {
+    let text = "class Use { def number(): Any = new Box[Int](7); def flag(): Any = new Box[Boolean](true); def inferred(): Any = new Box(8) }";
+    for reverse in [false, true] {
+        let (index, caller, provider, class, ctor) = {
+            let mut store = SemanticStore::new();
+            let defs = Definitions::bootstrap(&mut store);
+            let mut packages = Packages::new();
+            let provider = named(7, "class Box[T](val value: T)", &mut store, &mut packages);
+            let caller = named(2, text, &mut store, &mut packages);
+            let sources = NamedClassSources::new(
+                if reverse {
+                    [&caller, &provider]
+                } else {
+                    [&provider, &caller]
+                },
+                &store,
+            )
+            .unwrap();
+            let mut arena = prepare_generic_sources(&sources, &mut store, defs, &packages);
+            let (body, report) = sources
+                .check_class_body(
+                    caller.classes()[0].symbol,
+                    &mut store,
+                    defs,
+                    &packages,
+                    &mut arena,
+                    NoResolver,
+                )
+                .into_parts();
+            assert!(report.errors.is_empty(), "{report:?}");
+            let mut bodies = crate::CheckedClassBodies::default();
+            bodies.record(body).unwrap();
+            (
+                crate::ResolvedMemberIndex::build(&sources, &bodies, &arena, &store),
+                caller.source(),
+                provider.source(),
+                provider.classes()[0].symbol,
+                provider.classes()[0].constructor,
+            )
+        };
+        let expected = [
+            ("Int", crate::core::TypeArgumentOrigin::Explicit),
+            ("Boolean", crate::core::TypeArgumentOrigin::Explicit),
+            ("Int", crate::core::TypeArgumentOrigin::Inferred),
+        ];
+        let mut formal = None;
+        for ((at, _), (expected, origin)) in text.match_indices("new Box").zip(expected) {
+            let name = (at + 4) as u32;
+            let cursor = (at + text[at..].find('(').unwrap() + 1) as u32;
+            let construction = index.construction_at(caller, name).unwrap();
+            assert_eq!(
+                (
+                    construction.class,
+                    construction.constructor,
+                    construction.target.source
+                ),
+                (class, ctor, provider)
+            );
+            assert_eq!(index.symbol_at(caller, name).unwrap().symbol, class);
+            assert!(index.construction_at(caller, name + 3).is_none());
+            let help = index.construction_signature_at(caller, cursor).unwrap();
+            let substitution = index.construction_instantiation_at(caller, name).unwrap();
+            assert_eq!(help.instantiation, Some(substitution));
+            assert_eq!(substitution.origin, origin);
+            assert_eq!(help.active_parameter, Some(0));
+            assert_eq!(&*help.parameters[0].name, "value");
+            assert_eq!(&*help.parameters[0].ty.as_named().unwrap().name, expected);
+            assert_eq!(
+                &*substitution.type_arguments[0].as_named().unwrap().name,
+                expected
+            );
+            let crate::SourceTypeKind::Applied {
+                constructor,
+                arguments,
+            } = &help.instance.kind
+            else {
+                panic!("{help:?}")
+            };
+            assert_eq!(constructor.as_named().unwrap().symbol, class);
+            assert_eq!(&*arguments[0].as_named().unwrap().name, expected);
+            let declaration = help.declarations[0];
+            assert_eq!(
+                (
+                    declaration.class,
+                    declaration.constructor,
+                    declaration.target.source
+                ),
+                (class, ctor, provider)
+            );
+            assert_eq!(declaration.kind, crate::ConstructorParameterKind::Val);
+            if let Some(first) = formal {
+                assert_eq!(declaration, first)
+            } else {
+                formal = Some(declaration)
+            };
+            let args = index.construction_arguments_at(caller, cursor).unwrap();
+            assert_eq!(args.written[0].parameter, declaration);
+        }
+        let declaration = formal.unwrap();
+        let (_, original) = index
+            .symbol_info_at(provider, declaration.target.name.start())
+            .unwrap();
+        assert!(
+            matches!(&original.signature, crate::SourceSymbolSignature::Value(t) if !matches!(t.kind,crate::SourceTypeKind::Named(_)))
+        );
+    }
+}
+
+#[test]
+fn generic_navigation_rejects_missing_or_foreign_constructor_evidence() {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let provider = named(7, "class Box[T](val value: T)", &mut store, &mut packages);
+    let caller = named(
+        2,
+        "class Use { def one(): Any = new Box[Int](7); def two(): Any = new Box[Boolean](true) }",
+        &mut store,
+        &mut packages,
+    );
+    let sources = NamedClassSources::new([&provider, &caller], &store).unwrap();
+    let mut arena = prepare_generic_sources(&sources, &mut store, defs, &packages);
+    let (body, report) = sources
+        .check_class_body(
+            caller.classes()[0].symbol,
+            &mut store,
+            defs,
+            &packages,
+            &mut arena,
+            NoResolver,
+        )
+        .into_parts();
+    assert!(report.errors.is_empty(), "{report:?}");
+    let bindings = body.bindings().unwrap();
+    let calls = caller.named().syntax().member_names.constructions();
+    let [(first, _), (second, _)] = calls else {
+        panic!("{calls:?}")
+    };
+    let callee = |tree| {
+        let TreeKind::Apply(call) = &caller.ast().get(tree).kind else {
+            panic!()
+        };
+        bindings.get(caller.source(), call.function).unwrap()
+    };
+    assert!(
+        crate::source_construction::selected_constructor(&caller, *first, bindings, &arena, &store)
+            .is_some()
+    );
+    let mut missing = crate::core::SourceTypedIndex::new();
+    for (tree, _) in caller.ast().iter() {
+        if let Some(typed) = bindings.get(caller.source(), tree) {
+            missing.insert(caller.source(), tree, typed).unwrap();
+        }
+    }
+    assert!(
+        crate::source_construction::selected_constructor(&caller, *first, &missing, &arena, &store)
+            .is_none()
+    );
+    let mut foreign = bindings.clone();
+    foreign.record_constructor_instantiation(
+        callee(*first),
+        bindings
+            .constructor_instantiation(callee(*second))
+            .unwrap()
+            .clone(),
+    );
+    assert!(
+        crate::source_construction::selected_constructor(&caller, *first, &foreign, &arena, &store)
+            .is_none()
+    );
+    assert!(
+        crate::source_construction::selected_constructor(
+            &caller, *second, &foreign, &arena, &store
+        )
+        .is_some()
+    );
+}

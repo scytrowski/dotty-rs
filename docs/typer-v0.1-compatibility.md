@@ -2653,6 +2653,17 @@ explicit/inferred origin. Failed enclosing expressions roll this evidence back.
 The allocation and substituted result are equivalent types, not necessarily
 identical arena IDs. Expected-type inference remains outside this contract.
 
+For one public required ordinary primary value clause, the retained facade
+accepts applied instance types only with exact constructor substitution evidence.
+`construction_instantiation_at` exposes copied type arguments, their origin,
+concrete parameters and the instance; `construction_signature_at` shares that
+view and canonical class-owned declarations and constructor-owned formals.
+Missing or foreign callee/allocation evidence contributes no generic navigation.
+The parser records the unqualified allocation token separately from explicit
+type arguments. `RequiredPrimaryClause` describes value shape independently of
+polymorphism; it does not itself authorize named generic arguments or JVM emission.
+
+
 
 ### Generic source receivers across files
 
