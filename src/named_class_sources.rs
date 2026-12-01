@@ -530,6 +530,7 @@ mod tests {
     mod constructor_parameters;
     mod constructor_types;
     mod field_access;
+    mod generic_calls;
     mod headers;
     mod locals;
     mod members;

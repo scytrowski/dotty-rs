@@ -151,6 +151,9 @@ pub use source_call_bindings::{
     ResolvedCallArguments, ResolvedDefaultArgument, ResolvedWrittenArgument,
 };
 
+mod source_call_instantiation;
+pub use source_call_instantiation::ResolvedCallInstantiation;
+
 mod resolved_call_index;
 pub use resolved_call_index::{
     ResolvedCallIndex, ResolvedCallSignature, ResolvedMemberIndex, ResolvedSourceParent,

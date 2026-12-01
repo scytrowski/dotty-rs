@@ -51,6 +51,11 @@ Use [`SourceMemberNames::class_name`] on an ordinary class declaration and
 [`SourceMemberNames::constructions`] lists the written type name and application tree
 of each simple explicit `new` in token order, including nested allocations.
 
+[`ParseResult::call_names`] retains the method token through a leading explicit
+type application: `o.id[Int](42)` records `id`, excluding the brackets. Only the
+first value application contributes that token; subsequent clauses have their
+own argument-list ranges. These syntax records do not resolve a method.
+
 A cursor between the parentheses of a completed call selects the innermost
 argument list. The returned index follows written argument order.
 

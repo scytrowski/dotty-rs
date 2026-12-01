@@ -18,6 +18,26 @@ pub(in crate::typer) struct ApplicationCandidate {
     pub(in crate::typer) callable: TypeId,
     pub(in crate::typer) member: Option<MemberCandidate>,
     pub(in crate::typer) rejection: Option<OverloadRejection>,
+    pub(in crate::typer) instantiation: Option<InferredMethodInstantiation>,
+}
+
+#[derive(Clone)]
+pub(in crate::typer) struct InferredMethodInstantiation {
+    binder: TypeId,
+    arguments: Box<[TypeId]>,
+    callable: TypeId,
+}
+
+impl InferredMethodInstantiation {
+    fn with_function(self, function: TreeId<Typed>) -> dotty_core::MethodInstantiation {
+        dotty_core::MethodInstantiation {
+            function,
+            binder: self.binder,
+            arguments: self.arguments,
+            callable: self.callable,
+            origin: dotty_core::TypeArgumentOrigin::Inferred,
+        }
+    }
 }
 
 pub(in crate::typer) struct ResolvedApplicationFunction {
@@ -848,6 +868,7 @@ impl SourceTyper<'_> {
         let named =
             self.bind_named_arguments(application_kind, callable, &argument_trees, tree_index)?;
         let mut inferred_witnesses = HashMap::new();
+        let mut instantiation = None;
         if application_kind == ApplyKind::Regular
             && named.is_some()
             && (!self.strict_ordinary_clause(callable)
@@ -1054,6 +1075,7 @@ impl SourceTyper<'_> {
                     error => error,
                 })?;
             }
+            let reference = function;
             if copy_defaults.is_some() || named.is_some() {
                 let mut b = TypedAstBuilder::new(&mut self.typed_arena, &self.store.types);
                 let targs = type_arguments
@@ -1062,6 +1084,13 @@ impl SourceTyper<'_> {
                     .collect();
                 function = b.type_apply(function, targs, instantiated.result, position);
             }
+            instantiation = Some(dotty_core::MethodInstantiation {
+                function: reference,
+                binder: callable,
+                arguments: type_arguments.into_boxed_slice(),
+                callable: instantiated.result,
+                origin: dotty_core::TypeArgumentOrigin::Inferred,
+            });
             callable = instantiated.result;
             typed_arguments = Some(arguments);
         }
@@ -1454,6 +1483,10 @@ impl SourceTyper<'_> {
                 },
             );
         }
+        if let Some(instantiation) = instantiation {
+            self.typed_index
+                .record_method_instantiation(original_function, instantiation);
+        }
         Ok(root)
     }
 
@@ -1534,7 +1567,11 @@ impl SourceTyper<'_> {
         }
 
         let mut typed_type_arguments = Vec::with_capacity(application.args.len());
-        for (source_argument, type_argument) in application.args.iter().copied().zip(type_arguments)
+        for (source_argument, type_argument) in application
+            .args
+            .iter()
+            .copied()
+            .zip(type_arguments.iter().copied())
         {
             typed_type_arguments.push(self.reify_type_argument(
                 source_argument,
@@ -1542,13 +1579,22 @@ impl SourceTyper<'_> {
                 new_mappings,
             )?);
         }
-        Ok(
-            TypedAstBuilder::new(&mut self.typed_arena, &self.store.types).type_apply(
+        let callee = TypedAstBuilder::new(&mut self.typed_arena, &self.store.types).type_apply(
+            function,
+            typed_type_arguments,
+            instantiated.result,
+            position,
+        );
+        self.typed_index.record_method_instantiation(
+            callee,
+            dotty_core::MethodInstantiation {
                 function,
-                typed_type_arguments,
-                instantiated.result,
-                position,
-            ),
-        )
+                binder: callable,
+                arguments: type_arguments.into_boxed_slice(),
+                callable: instantiated.result,
+                origin: dotty_core::TypeArgumentOrigin::Explicit,
+            },
+        );
+        Ok(callee)
     }
 }

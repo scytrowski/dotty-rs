@@ -1160,8 +1160,9 @@ binder, including empty lists. An empty array denotes a parameterless method;
 in place of the former optional `parameters` field. Capturing a declaration
 allows at most 64 value clauses and 256 total value parameters.
 
-For complete monomorphic calls, [`ResolvedMemberIndex::call_signature_at`] exposes
-all declaration clauses, the active clause and its clause-local active parameter.
+For complete checked calls, [`ResolvedMemberIndex::call_signature_at`] exposes
+all clauses after any type substitution, the active clause and its clause-local
+active parameter.
 Its `parameters` alias borrows the active clause's formals. `defaulted` contains
 [`ResolvedDefaultArgument`] values, including canonical parameter identities,
 local ordinals and getter symbols. Argument bindings authenticate each written
@@ -1169,15 +1170,35 @@ application against its exact typed callee; implicitly inserted contextual
 applications do not create written argument lists. Queries retain only committed
 members, so a failed sibling does not erase a successful member's navigation.
 
-The following example distinguishes a later empty list from the next parameter
-clause without retaining the analysis arenas:
+[`ResolvedMemberIndex::call_instantiation_at`] retains the selected method's
+leading type substitution for each written call. `id(42)` and `id(true)` therefore
+share a declaration but have separate [`ResolvedCallInstantiation`] values. The
+`binder` identifies the original `Poly`; `type_arguments`, `callable`, `clauses`
+and `result` describe the completed substitution. The shared
+[`core::TypeArgumentOrigin`] distinguishes written and inferred arguments.
+`symbol_info_at` keeps the original declaration, including `T` and its bounds.
+`ResolvedCallSignature::ty` is the actual callable type and its `instantiation`
+borrows the same retained view. Canonical value parameters still belong to the
+original method, with clause-local positions.
+
+The typer records this evidence when it completes the existing supported
+application semantics. The index authenticates the source callee and the typed
+reference, then projects the exact result read-only. Queries perform no
+inference or substitution. Missing evidence, rejected members and types outside
+the owned projection have no instantiation view. Capturing supports at most 256
+type arguments, 64 value clauses and 256 total value parameters, with the
+existing per-type projection budgets. Rebuild the index after an edit; session
+IDs and source ranges remain tied to their originating revision.
+
+The following example distinguishes empty value clauses and two uses of a
+generic method after releasing the analysis arenas:
 
 ```rust
 use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
 use dotty::{CheckedClassBodies, ClassHeaderBindings, ClassHeaderPhase,
     MemberSignaturePhase, NamedClassSources, ResolvedMemberIndex, parse_source};
 let source = SourceId::from_index(1);
-let text = "class C { def keep()()(x: Int): Int = x; def run(): Int = keep()()(7) }";
+let text = "class C { def keep()()(x: Int): Int = x; def id[T](x: T): T = x; def run(): Int = keep()()(7); def int(): Int = id(42); def bool(): Boolean = id(true) }";
 let mut store = SemanticStore::new();
 let defs = Definitions::bootstrap(&mut store);
 let mut packages = Packages::new();
@@ -1211,12 +1232,38 @@ let value = index.call_signature_at(source, cursor + 9).unwrap();
 assert_eq!((value.active_clause, value.active_parameter), (2, Some(0)));
 assert_eq!(value.clauses.len(), 3);
 assert_eq!(value.parameters[0].name.as_ref(), "x");
+let int = text.find("id(42)").unwrap() as u32;
+let boolean = text.find("id(true)").unwrap() as u32;
+let concrete = index.call_instantiation_at(source, int).unwrap();
+let other = index.call_instantiation_at(source, boolean).unwrap();
+assert_eq!(concrete.call.method, other.call.method);
+assert_eq!(concrete.origin, dotty::core::TypeArgumentOrigin::Inferred);
+assert_eq!(concrete.type_arguments[0].as_named().unwrap().name.as_ref(), "Int");
+assert_eq!(other.result.as_named().unwrap().name.as_ref(), "Boolean");
+let help = index.call_signature_at(source, int + 3).unwrap();
+assert_eq!(help.ty, concrete.callable);
+assert!(std::ptr::eq(help.instantiation.unwrap(), concrete));
+assert_eq!(help.parameters[0].ty.as_named().unwrap().name.as_ref(), "Int");
+let (_, original) = index.symbol_info_at(source, int).unwrap();
+let dotty::SourceSymbolSignature::Method { ty, result, .. } = &original.signature
+    else { panic!("expected declaration") };
+assert_eq!(*ty, concrete.binder);
+assert!(matches!(result.kind, dotty::SourceTypeKind::Parameter { binder, .. }
+    if binder == concrete.binder));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Unfinished call help still covers a single ordinary clause. Generic call
-instantiation, unfinished later clauses, and named arguments or defaults in
-later clauses remain outside this contract; typer rejections remain typed.
+Complete generic call views cover source methods with a leading polymorphic
+clause, in application forms already accepted by the typer, including curried
+ordinary and explicit contextual clauses. They do not broaden type inference,
+overload selection or backend lowering. Failed type bounds, wrong operands and
+ambiguous calls keep their existing typed `TyperError` payload and validated
+source span; successful sibling methods retain their call views.
+
+Unfinished call help still covers a single ordinary monomorphic clause.
+Unfinished generic calls, unfinished later clauses, and named arguments or
+defaults in later clauses remain outside this contract. Other unsupported
+application forms retain their typer rejection.
 Primary constructor queries retain their single plain required-parameter clause
 subset. The JVM backend's supported lowering subset is a separate contract.
 

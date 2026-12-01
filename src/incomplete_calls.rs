@@ -103,7 +103,7 @@ impl IncompleteCallIndex {
     /// Recovered naming and signature preparation use the consumed store and
     /// packages. Only owned candidate data escapes. Unavailable declarations,
     /// rejected contexts and unsupported calls contribute no candidates.
-    /// Clean provider signatures must already be complete. Accessible source methods
+    /// Clean provider signatures must already be complete. Accessible monomorphic source methods
     /// with one plain argument list and named parameter and result types are
     /// supported for unqualified calls and explicit receivers. The written
     /// arguments and any receiver are typed in their lexical

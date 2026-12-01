@@ -1269,6 +1269,7 @@ mod tests {
     mod issue_2354_constructor_parameter_identity;
     #[path = "issue_2355_enumeration_known_size.rs"]
     mod issue_2355_enumeration_known_size;
+    mod method_instantiation;
     use dotty_classloader::classloader::{
         ClassFormat, ClassOrigin, ClassPathEntry, ClassPathError, ClassResource,
     };
@@ -25910,12 +25911,14 @@ mod tests {
                 callable: generic_callable,
                 member: None,
                 rejection: None,
+                instantiation: None,
             },
             ApplicationCandidate {
                 symbol: monomorphic,
                 callable: monomorphic_callable,
                 member: None,
                 rejection: None,
+                instantiation: None,
             },
         ];
         let store_checkpoint = typer.store.checkpoint();

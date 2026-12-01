@@ -50,3 +50,11 @@ establish the provenance of a same-slot foreign ID. Symbol ownership, scope
 membership, type binders, and original source-to-typed bindings remain
 separate contracts. Allocation and syntactic construction do not perform
 Scala semantic checking.
+
+[`SourceTypedIndex`] also retains [`MethodInstantiation`] evidence for completed
+method type applications. The exact typed callee selects the original `Poly`
+binder, ordered arguments, substitution result and [`TypeArgumentOrigin`]. The
+reference below a written or generated `TypeApply` keeps its own identity.
+Recording this metadata performs no inference or tree rewriting. Session owners
+must supply canonical IDs and restore the index with their typing transaction
+on failure; merging indices preserves metadata from successful operations.

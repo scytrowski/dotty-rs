@@ -92,7 +92,8 @@ pub use source_semantics::{
     SourceDefinition, SourceExportSite, SourceSemanticIndex, SourceSemanticIndexError,
 };
 pub use source_typed_index::{
-    ConflictingTypedTree, DefaultedArgument, NamedCallBinding, SourceTypedIndex,
+    ConflictingTypedTree, DefaultedArgument, MethodInstantiation, NamedCallBinding,
+    SourceTypedIndex, TypeArgumentOrigin,
 };
 pub use store::{DefaultGetterError, SemanticStore, StoreCheckpoint};
 pub use symbols::{

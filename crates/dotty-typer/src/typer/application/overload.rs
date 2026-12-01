@@ -1,6 +1,7 @@
 //! Candidate discovery, filtering, and selection for callable overloads.
 
 use super::super::*;
+use super::InferredMethodInstantiation;
 use crate::typer::contextual::{ExtensionCall, ExtensionLookup};
 use crate::typer::expression::SelectedMemberRequest;
 use dotty_core::types::MethodParam;
@@ -132,6 +133,7 @@ impl SourceTyper<'_> {
                 callable,
                 member: None,
                 rejection: None,
+                instantiation: None,
             }]
         } else if self.any_ref_identity_operator_name(operator)
             && !self.is_external_class_identity_receiver(receiver)
@@ -167,6 +169,7 @@ impl SourceTyper<'_> {
                 callable,
                 member: None,
                 rejection: None,
+                instantiation: None,
             }]
         } else {
             let mut members = self
@@ -221,6 +224,7 @@ impl SourceTyper<'_> {
                         callable,
                         member: Some(member),
                         rejection: None,
+                        instantiation: None,
                     })
                 })
                 .collect::<Result<Vec<_>, TyperError>>()?;
@@ -247,6 +251,7 @@ impl SourceTyper<'_> {
                     callable,
                     member: None,
                     rejection: None,
+                    instantiation: None,
                 });
             }
             candidates
@@ -383,6 +388,10 @@ impl SourceTyper<'_> {
             function_type,
             position,
         );
+        if let Some(instantiation) = winner.instantiation {
+            self.typed_index
+                .record_method_instantiation(function, instantiation.with_function(function));
+        }
         Ok(ResolvedApplicationFunction {
             typed: function,
             callable: winner.callable,
@@ -608,6 +617,7 @@ impl SourceTyper<'_> {
                                 callable,
                                 member: None,
                                 rejection: None,
+                                instantiation: None,
                             })
                         })
                         .collect::<Result<Vec<_>, TyperError>>()?,
@@ -690,6 +700,7 @@ impl SourceTyper<'_> {
                             callable,
                             member: None,
                             rejection: None,
+                            instantiation: None,
                         }],
                         ApplicationFunctionShape::Select {
                             selection,
@@ -893,6 +904,7 @@ impl SourceTyper<'_> {
                                 callable,
                                 member: Some(member),
                                 rejection: None,
+                                instantiation: None,
                             })
                         })
                         .collect::<Result<Vec<_>, TyperError>>()?;
@@ -1158,6 +1170,12 @@ impl SourceTyper<'_> {
             }
         };
         self.record_typed_child(function_tree, function_type, new_mappings)?;
+        if let Some(instantiation) = winner.instantiation {
+            self.typed_index.record_method_instantiation(
+                function_type,
+                instantiation.with_function(function_type),
+            );
+        }
         Ok(Some(ResolvedApplicationFunction {
             typed: function_type,
             callable: winner.callable,
@@ -1764,6 +1782,11 @@ impl SourceTyper<'_> {
                 }
             }
             if supported_bounds {
+                candidate.instantiation = Some(InferredMethodInstantiation {
+                    binder: candidate.callable,
+                    arguments: type_arguments.into_boxed_slice(),
+                    callable: instantiated.result,
+                });
                 candidate.callable = instantiated.result;
             }
         }

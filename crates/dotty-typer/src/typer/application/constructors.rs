@@ -825,6 +825,7 @@ impl SourceTyper<'_> {
                 callable,
                 member: None,
                 rejection,
+                instantiation: None,
             });
         }
 
@@ -932,6 +933,7 @@ impl SourceTyper<'_> {
             callable: selected_callable,
             member: None,
             rejection: None,
+            instantiation: None,
         }];
         let winner = self.choose_constructor_overload_candidate(
             &mut selected_application,
