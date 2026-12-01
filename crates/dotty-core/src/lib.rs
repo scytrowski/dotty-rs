@@ -92,10 +92,10 @@ pub use source_semantics::{
     SourceDefinition, SourceExportSite, SourceSemanticIndex, SourceSemanticIndexError,
 };
 pub use source_typed_index::{
-    ConflictingTypedTree, DefaultedArgument, MethodInstantiation, NamedCallBinding,
-    SourceTypedIndex, TypeArgumentOrigin,
+    ConflictingTypedTree, DefaultedArgument, MemberReferenceType, MethodInstantiation,
+    NamedCallBinding, SourceTypedIndex, TypeArgumentOrigin,
 };
-pub use store::{DefaultGetterError, SemanticStore, StoreCheckpoint};
+pub use store::{DefaultGetterError, SemanticStore, SourceClassParametersError, StoreCheckpoint};
 pub use symbols::{
     OriginTable, Scope, ScopeArena, Symbol, SymbolFlags, SymbolInfo, SymbolKind, SymbolLinks,
     SymbolOrigin, SymbolTable, Visibility, source_modifier_flag,

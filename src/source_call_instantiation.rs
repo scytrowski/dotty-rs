@@ -11,8 +11,9 @@ use crate::{ResolvedSourceCall, SourceSignatureClause, SourceType};
 pub struct ResolvedCallInstantiation {
     /// Original overload, written name token and source declaration.
     pub call: ResolvedSourceCall,
-    /// Exact declaration `Type::Poly` binder. Its ordered parameters correspond
-    /// to `type_arguments`; the declaration signature remains separately queryable.
+    /// Exact receiver-adapted `Type::Poly` binder used by the typer. Its ordered
+    /// parameters correspond to `type_arguments`. This may differ from the
+    /// declaration binder; `member_type_at` preserves their relationship.
     pub binder: TypeId,
     /// Exact callable type used by the first value application after substitution.
     pub callable: TypeId,

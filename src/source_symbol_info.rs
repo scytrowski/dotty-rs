@@ -71,16 +71,18 @@ pub struct SourceSignatureClause {
     pub parameters: Box<[SourceSignatureParameter]>,
 }
 
-/// Declaration information supported by the retained source index.
+/// Signature information supported by the retained source index, describing
+/// either a declaration or one receiver-adapted member use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceSymbolSignature {
     /// An ordinary source class. Its identity is the symbol at the queried site.
     Class,
-    /// Completed declared or inferred type of a field, parameter or method local.
+    /// Completed declared, inferred or receiver-adapted value type.
     Value(crate::SourceType),
     /// A completed method with an optional leading type clause and ordered value clauses.
     Method {
-        /// Original declaration type for clients retaining the semantic store.
+        /// Exact method type described here. `symbol_info_at` retains the
+        /// declaration; `member_type_at` retains its receiver-adapted binder.
         ty: TypeId,
         /// Ordered type parameters of a leading polymorphic clause, or an empty slice.
         type_parameters: Box<[crate::SourceTypeParameter]>,
@@ -88,33 +90,42 @@ pub enum SourceSymbolSignature {
         /// An empty slice means a parameterless method. `()()` has two empty clauses.
         /// Capture supports at most 64 clauses and 256 total value parameters.
         clauses: Box<[SourceSignatureClause]>,
-        /// Completed explicit or inferred result type of this declaration.
+        /// Result type of the captured declaration or receiver-adapted signature.
         result: crate::SourceType,
     },
 }
 
-/// Spelling and typed declaration information shared by all sites of one symbol.
+/// Spelling and a captured signature. Declaration queries share one value per
+/// symbol; receiver-adapted member queries keep a separate value per use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceSymbolInfo {
     /// Semantic name of the declaration, without source quoting.
     pub name: Box<str>,
-    /// Captured declaration signature in this revision.
+    /// Captured declaration or receiver-adapted signature in this revision.
     pub signature: SourceSymbolSignature,
 }
 
 impl SourceSymbolInfo {
     pub(crate) fn capture(store: &SemanticStore, id: SymbolId) -> Option<Self> {
+        Self::capture_info(store, id, store.symbols.get(id).info)
+    }
+
+    pub(crate) fn capture_type(store: &SemanticStore, id: SymbolId, ty: TypeId) -> Option<Self> {
+        Self::capture_info(store, id, SymbolInfo::Complete(ty))
+    }
+
+    fn capture_info(store: &SemanticStore, id: SymbolId, info: SymbolInfo) -> Option<Self> {
         let symbol = store.symbols.get(id);
         let signature = match symbol.kind {
             SymbolKind::Class => SourceSymbolSignature::Class,
             SymbolKind::Field | SymbolKind::Parameter | SymbolKind::Local => {
-                let SymbolInfo::Complete(ty) = symbol.info else {
+                let SymbolInfo::Complete(ty) = info else {
                     return None;
                 };
                 SourceSymbolSignature::Value(crate::SourceType::capture(store, ty).ok()?)
             }
             SymbolKind::Method | SymbolKind::Constructor => {
-                let SymbolInfo::Complete(ty) = symbol.info else {
+                let SymbolInfo::Complete(ty) = info else {
                     return None;
                 };
                 let (type_parameters, callable) = match store.types.try_get(ty)? {

@@ -388,6 +388,11 @@ impl SourceTyper<'_> {
             function_type,
             position,
         );
+        let member_type = winner
+            .instantiation
+            .as_ref()
+            .map_or(winner.callable, |i| i.binder);
+        self.retain_member_type(function_type, member_type);
         if let Some(instantiation) = winner.instantiation {
             self.typed_index
                 .record_method_instantiation(function, instantiation.with_function(function));
@@ -1170,6 +1175,11 @@ impl SourceTyper<'_> {
             }
         };
         self.record_typed_child(function_tree, function_type, new_mappings)?;
+        let member_type = winner
+            .instantiation
+            .as_ref()
+            .map_or(winner.callable, |i| i.binder);
+        self.retain_member_type(self.typed_arena.get(function_type).ty, member_type);
         if let Some(instantiation) = winner.instantiation {
             self.typed_index.record_method_instantiation(
                 function_type,

@@ -268,17 +268,35 @@ pub(crate) fn checked_callee<'a>(
     let SymbolInfo::Complete(declaration) = *store.symbols.info(*method) else {
         return None;
     };
+    let receiver_type = if let Some(view) =
+        crate::source_member_type::checked_member_type(reference_node.ty, bindings, store)
+    {
+        view.ty
+    } else {
+        // Legacy unadapted evidence is sufficient only when a source owner
+        // has no known type parameters. Never invent a concrete generic view.
+        if store
+            .symbols
+            .get(*method)
+            .owner
+            .and_then(|owner| store.source_class_type_parameters(owner))
+            .is_some_and(|p| !p.is_empty())
+        {
+            return None;
+        }
+        declaration
+    };
     let Some(instantiation) = bindings.method_instantiation(function) else {
         return (function == expected
             && reference == function
             && !matches!(ast.get(source_function).kind, TreeKind::TypeApply(_)))
-        .then_some((*method, declaration, None));
+        .then_some((*method, receiver_type, None));
     };
-    let Type::Poly(poly) = store.types.try_get(declaration)? else {
+    let Type::Poly(poly) = store.types.try_get(receiver_type)? else {
         return None;
     };
     if instantiation.function != reference
-        || instantiation.binder != declaration
+        || instantiation.binder != receiver_type
         || instantiation.arguments.len() != poly.params.len()
     {
         return None;

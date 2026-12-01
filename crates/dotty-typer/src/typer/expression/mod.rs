@@ -913,7 +913,58 @@ impl SourceTyper<'_> {
         }
     }
 
+    pub(in crate::typer) fn retain_member_type(&mut self, reference: TypeId, ty: TypeId) {
+        let Some(Type::TermRef {
+            target: TermRefTarget::Symbol(member),
+            ..
+        }) = self.store.types.try_get(reference)
+        else {
+            return;
+        };
+        if !self.store.symbols.contains(*member)
+            || !matches!(
+                self.store.symbols.get(*member).kind,
+                SymbolKind::Method | SymbolKind::Field
+            )
+        {
+            return;
+        }
+        let SymbolInfo::Complete(declaration) = *self.store.symbols.info(*member) else {
+            return;
+        };
+        self.type_index.member_types.insert(
+            reference,
+            dotty_core::MemberReferenceType {
+                member: *member,
+                declaration,
+                ty,
+            },
+        );
+    }
+
     pub(in crate::typer) fn widen_expression_type_journaled(
+        &mut self,
+        ty: TypeId,
+        info_journal: &mut Vec<(SymbolId, SymbolInfo)>,
+        depth: usize,
+    ) -> Result<TypeId, TyperError> {
+        // Substitution can allocate a fresh Poly binder. Reuse this exact
+        // reference's committed projection so later widening cannot invalidate
+        // MethodInstantiation evidence bound to the earlier result.
+        if depth < crate::types::MAX_TYPE_NORMALIZATION_DEPTH
+            && let Some(view) = self.type_index.member_type(ty)
+            && self.store.symbols.contains(view.member)
+            && self.store.symbols.info(view.member) == &SymbolInfo::Complete(view.declaration)
+            && self.store.types.try_get(view.ty).is_some()
+        {
+            return Ok(view.ty);
+        }
+        let result = self.widen_expression_type_inner(ty, info_journal, depth)?;
+        self.retain_member_type(ty, result);
+        Ok(result)
+    }
+
+    pub(in crate::typer) fn widen_expression_type_inner(
         &mut self,
         ty: TypeId,
         info_journal: &mut Vec<(SymbolId, SymbolInfo)>,

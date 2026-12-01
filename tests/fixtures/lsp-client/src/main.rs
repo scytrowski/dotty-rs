@@ -383,6 +383,10 @@ impl Workspace {
         }
         if method == "textDocument/hover" {
             let (site, info) = analysis.members.symbol_info_at(source, pos)?;
+            let info = analysis
+                .members
+                .member_type_at(source, pos)
+                .map_or(info, |view| &view.info);
             let token = site
                 .usage
                 .map_or(site.target.name, |usage| usage.span().range());

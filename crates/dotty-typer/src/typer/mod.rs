@@ -953,14 +953,17 @@ impl<'a> SourceTyper<'a> {
 
     /// Transfers the accumulated session arena and this source unit's mappings.
     /// The caller can retain the index while passing the arena to the next typer.
-    pub fn into_typed_ast_and_index(self) -> (AstArena<Typed>, SourceTypedIndex) {
+    /// Checked receiver adaptations transfer from the rollback-aware type cache.
+    pub fn into_typed_ast_and_index(mut self) -> (AstArena<Typed>, SourceTypedIndex) {
+        self.transfer_member_types();
         (self.typed_arena, self.typed_index)
     }
 
     /// Moves the arena and index out of the driver and retains ordinary locals
     /// and pattern bindings separately. Uses the eligibility rules of
     /// [`Self::typed_local_binding_at`] and [`Self::typed_pattern_binding_at`].
-    pub fn into_typed_output(self) -> TypedSourceOutput {
+    pub fn into_typed_output(mut self) -> TypedSourceOutput {
+        self.transfer_member_types();
         let mut local_bindings: Vec<_> = self
             .local_symbols
             .keys()
@@ -979,6 +982,12 @@ impl<'a> SourceTyper<'a> {
             typed_ast: self.typed_arena,
             source_typed_index: self.typed_index,
             local_bindings,
+        }
+    }
+
+    fn transfer_member_types(&mut self) {
+        for (reference, evidence) in self.type_index.member_types.drain() {
+            self.typed_index.record_member_type(reference, evidence);
         }
     }
 
@@ -1007,7 +1016,8 @@ impl<'a> SourceTyper<'a> {
         &self.typed_arena
     }
 
-    /// Source-to-typed mappings produced by this typer instance.
+    /// Source-to-typed mappings produced by this typer instance. Live receiver
+    /// adaptations are in `source_type_index`; extraction transfers them here.
     pub fn source_typed_index(&self) -> &SourceTypedIndex {
         &self.typed_index
     }
@@ -1278,6 +1288,7 @@ mod tests {
     #[path = "issue_2355_enumeration_known_size.rs"]
     mod issue_2355_enumeration_known_size;
     mod method_instantiation;
+    mod receiver_members;
     use dotty_classloader::classloader::{
         ClassFormat, ClassOrigin, ClassPathEntry, ClassPathError, ClassResource,
     };

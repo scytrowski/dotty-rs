@@ -22,7 +22,7 @@ assert!(packages.is_empty());
 ```
 
 [`SemanticStore::checkpoint`] and [`SemanticStore::rollback_to`] undo new
-semantic allocations and the store's recorded default-getter relations. They
+semantic allocations, default-getter relations and source class parameter records. They
 do not generally restore arbitrary edits to pre-existing symbols and scopes.
 A transaction that changes existing entries needs its own journal; naming and
 typing maintain such phase-specific state. Syntax arenas and [`Packages`]
@@ -71,3 +71,17 @@ completion using `mark_body_unavailable`. This is target-independent
 availability metadata, separate from parser diagnostics. Derived identities
 cannot acquire this marker. Preserve it for the original source revision and
 build a new index after an edit; marking never revokes an already cached type.
+
+Naming publishes declaration-ordered [`ClassTypeParameter`] records through
+[`SemanticStore::record_source_class_type_parameters`]. Their symbols and
+variance remain available to other source units without borrowing the original
+AST. An empty registered list differs from unavailable metadata. Registration
+validates endpoints and never completes bounds; callers must preserve the
+original source order and single-session identity.
+
+[`SourceTypedIndex::member_type`] retains a [`MemberReferenceType`] keyed by
+an exact typed term-reference type. It separates the canonical declaration
+signature from the type adapted to that receiver, before a method's own type
+arguments are applied. Consumers authenticate the source-to-typed reference
+and its target before using this evidence; a symbol alone cannot distinguish
+`Box[Int]` and `Box[Boolean]` uses.

@@ -28,6 +28,7 @@ pub struct SemanticStore {
     pub origins: OriginTable,
     pub(super) exports: Vec<super::exports::ExportEntry>,
     pub(super) default_getters: super::default_getters::DefaultGetters,
+    pub(super) source_class_parameters: super::source_class_parameters::SourceClassParameters,
 }
 
 /// The allocation state of a [`SemanticStore`], taken by
@@ -40,6 +41,7 @@ pub struct StoreCheckpoint {
     annotations: usize,
     default_getters: usize,
     exports: usize,
+    source_class_parameters: usize,
 }
 
 impl StoreCheckpoint {
@@ -66,6 +68,7 @@ impl SemanticStore {
             annotations: self.annotations.len(),
             default_getters: self.default_getters.len(),
             exports: self.exports.len(),
+            source_class_parameters: self.source_class_parameters.len(),
         }
     }
 
@@ -74,7 +77,8 @@ impl SemanticStore {
     /// later allocations.
     ///
     /// Export forwarders published since the checkpoint are removed from their scopes.
-    /// Default getter relations recorded since the checkpoint are also removed.
+    /// Default getter relations and source class parameter records published
+    /// since the checkpoint are also removed, including for existing symbols.
     /// Interned names stay (an interned name is
     /// harmless and may be shared), registered origin ids stay (an unused id
     /// is harmless), and changes made to values that existed at the
@@ -90,6 +94,8 @@ impl SemanticStore {
             self.scopes.get_mut(entry.scope).remove(entry.method);
         }
         self.default_getters.truncate(checkpoint.default_getters);
+        self.source_class_parameters
+            .truncate(checkpoint.source_class_parameters);
         self.symbols.truncate(checkpoint.symbols);
         self.types.truncate(checkpoint.types);
         self.scopes.truncate(checkpoint.scopes);

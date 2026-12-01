@@ -30,6 +30,7 @@ struct IndexedFile {
     resolved_arguments: HashMap<u32, crate::ResolvedCallArguments>,
     first_arguments: HashMap<u32, u32>,
     instantiations: HashMap<u32, crate::ResolvedCallInstantiation>,
+    member_types: HashMap<u32, crate::ResolvedMemberType>,
     fields: Vec<ResolvedFieldAccess>,
     field_declarations: Vec<(SymbolId, SourceMemberTarget)>,
     method_declarations: Vec<(SymbolId, SourceMethodTarget)>,
@@ -49,7 +50,8 @@ pub struct ResolvedSourceParent {
 }
 
 /// Selected declaration and argument-to-parameter correspondence for a checked
-/// monomorphic method call. All names and types borrow the retained revision index.
+/// method call, including receiver and method type substitution. All names and
+/// types borrow the retained revision index.
 #[derive(Debug)]
 pub struct ResolvedCallSignature<'a> {
     /// Exact source overload, its written use, and its declaration.
@@ -500,6 +502,46 @@ impl ResolvedMemberIndex {
                     }
                 }
             }
+            let member_sites: HashMap<_, _> = calls
+                .iter()
+                .map(|call| (call.origin.span().range().start(), call.method))
+                .chain(
+                    fields
+                        .iter()
+                        .map(|field| (field.origin.span().range().start(), field.field)),
+                )
+                .collect();
+            let mut member_types = HashMap::new();
+            for name in file.named().syntax().member_names.term_names() {
+                let Some(&member) = member_sites.get(&name.name.start()) else {
+                    continue;
+                };
+                let Some(bindings) = navigation
+                    .class_at(name.name.start())
+                    .and_then(|owner| bodies.bindings(owner))
+                else {
+                    continue;
+                };
+                let Some(reference) = bindings
+                    .get(file.source(), name.tree)
+                    .and_then(|id| typed_ast.try_get(id))
+                else {
+                    continue;
+                };
+                if !matches!(
+                    reference.kind,
+                    crate::core::TreeKind::Ident(_) | crate::core::TreeKind::Select(_)
+                ) {
+                    continue;
+                }
+                let origin = SourceSpan::new(file.source(), Span::without_point(name.name));
+                if let Some(view) =
+                    crate::ResolvedMemberType::capture(origin, reference.ty, bindings, store)
+                        .filter(|v| v.member == member)
+                {
+                    member_types.insert(name.name.start(), view);
+                }
+            }
             let reads = parameter_uses
                 .iter()
                 .map(|(span, slot)| (parameters[*slot].symbol(), *span));
@@ -557,6 +599,7 @@ impl ResolvedMemberIndex {
                     resolved_arguments,
                     first_arguments,
                     instantiations,
+                    member_types,
                     fields,
                     field_declarations,
                     method_declarations,
@@ -755,7 +798,12 @@ impl ResolvedMemberIndex {
         let arguments = file.call_arguments.at(offset)?;
         let resolved = file.resolved_arguments.get(&arguments.range.start())?;
         let call = resolved.call;
-        let info = self.signatures.get(&call.method)?;
+        let declaration = self.signatures.get(&call.method)?;
+        let info = file
+            .member_types
+            .get(&call.origin.span().range().start())
+            .filter(|view| !matches!(view.info.signature, crate::SourceSymbolSignature::Method {ty,..} if ty == view.declaration))
+            .map_or(declaration, |view| &view.info);
         let crate::SourceSymbolSignature::Method {
             ty,
             type_parameters,
@@ -1050,6 +1098,26 @@ impl ResolvedMemberIndex {
     ) -> Option<(SourceSymbolSite, &crate::SourceSymbolInfo)> {
         let site = self.symbol_at(source, offset)?;
         Some((site, self.signatures.get(&site.symbol)?))
+    }
+
+    /// Returns a field or method's captured type at this committed written use.
+    /// Receiver arguments are already substituted; a method's own type parameters
+    /// remain in the returned signature. Use `call_instantiation_at` for their
+    /// completed substitution and `symbol_info_at` for the original declaration.
+    /// This reads only the retained index. Declarations, rejected uses, missing
+    /// adaptation evidence and unsupported structural types yield `None`.
+    pub fn member_type_at(
+        &self,
+        source: SourceId,
+        offset: u32,
+    ) -> Option<&crate::ResolvedMemberType> {
+        let site = self.symbol_at(source, offset)?;
+        let origin = site.usage?;
+        self.files
+            .get(&source)?
+            .member_types
+            .get(&origin.span().range().start())
+            .filter(|view| view.member == site.symbol)
     }
 
     /// Committed uses of this exact symbol, in input file order then
