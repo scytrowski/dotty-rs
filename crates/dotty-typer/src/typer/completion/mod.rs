@@ -31,7 +31,10 @@ impl SourceTyper<'_> {
     /// as [`SignatureCompletion::BlockedOn`]. `in_batch` identifies declarations
     /// the caller can schedule in this session. Dependencies outside that set
     /// and other typing failures retain their original errors. The caller
-    /// chooses retry order and detects cycles between sources.
+    /// chooses retry order and detects cycles between sources. A canonical method
+    /// whose inferred result is withheld by `SourceSemanticIndex::body_is_unavailable`
+    /// may also block within this source; the caller must classify that terminal
+    /// availability cause rather than retrying it as a recursive cycle.
     pub fn try_complete_signature(
         &mut self,
         symbol: SymbolId,
@@ -94,7 +97,7 @@ impl SourceTyper<'_> {
             _ => false,
         };
         if schedulable
-            && matches!(declaration.origin, SymbolOrigin::Source(source) if source != self.source)
+            && matches!(declaration.origin, SymbolOrigin::Source(source) if source != self.source || self.index.body_is_unavailable(dependency))
             && matches!(declaration.info, SymbolInfo::Missing)
             && in_batch(dependency)
         {
@@ -156,6 +159,15 @@ impl SourceTyper<'_> {
         symbol: SymbolId,
         info_journal: &mut Vec<(SymbolId, SymbolInfo)>,
     ) -> Result<TypeId, TyperError> {
+        if self.index.body_is_unavailable(symbol)
+            && let Some(SourceDefinition::Canonical { source, tree }) =
+                self.index.definition_of(symbol)
+            && source == self.source
+            && matches!(self.arena.try_get(tree).map(|n| &n.kind), Some(TreeKind::DefDef(def))
+                if matches!(self.arena.try_get(def.tpt).map(|n| &n.kind), Some(TreeKind::TypeTree(_))))
+        {
+            return Err(TyperError::MemberTypeUnavailable { symbol });
+        }
         // File owners have a declaration scope but no source template.
         if self.is_source_package_wrapper(symbol) {
             return self.complete_synthetic_module_class(symbol, info_journal);

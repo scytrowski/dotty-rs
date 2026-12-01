@@ -1571,3 +1571,12 @@ assert_eq!(file.recovered_bodies().len(), 1);
 assert!(diagnostics.iter().all(|d| matches!(d, dotty::PreparationDiagnostic::Syntax(_))));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+
+Recovered methods with explicit intact result types can still complete their
+signatures. Inference from a withheld body returns the typed
+`MemberSignatureError::BodyUnavailable` cause; the signature report and
+`SemanticIssue::BodyUnavailable` retain the original method identity. This is
+not a new typer error or a second syntax diagnostic. Dependencies remain tied to
+that provider, including same-file dependencies. Publish the original source
+preparation findings and inspect the availability cause separately.

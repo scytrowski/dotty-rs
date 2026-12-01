@@ -1,6 +1,6 @@
 //! Source-tree to semantic identity mappings produced by naming.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 
@@ -216,6 +216,7 @@ pub struct SourceExportSite {
 /// persistent symbols and scopes remain in [`SemanticStore`].
 #[derive(Debug, Default)]
 pub struct SourceSemanticIndex {
+    unavailable_bodies: HashSet<SymbolId>,
     symbols_by_tree: HashMap<(SourceId, TreeId<Untyped>), SymbolId>,
     derived_symbols_by_owner_and_tree: HashMap<(SymbolId, SourceId, TreeId<Untyped>), SymbolId>,
     generated_case_class_methods_by_class_and_role:
@@ -236,6 +237,31 @@ impl SourceSemanticIndex {
     /// Creates an empty source-side semantic index.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Marks a canonical source method's body as unavailable in this revision.
+    /// The caller must select a method; this index authenticates provenance, not
+    /// symbol kind or tree shape. Call before signature completion, using the index produced from the exact
+    /// source tree. No cached semantic type is revoked. This records availability,
+    /// not a parser diagnostic or a guessed type. Derived/unknown symbols return
+    /// `false` without changing the index. Repeated valid marks are idempotent.
+    /// Start a new index after edits; there is no recovery-state reset in place.
+    pub fn mark_body_unavailable(&mut self, symbol: SymbolId) -> bool {
+        let Some(SourceDefinition::Canonical { source, tree }) = self.definition_of(symbol) else {
+            return false;
+        };
+        if self.symbol_at(source, tree) != Some(symbol) {
+            return false;
+        }
+        self.unavailable_bodies.insert(symbol);
+        true
+    }
+
+    /// Whether this canonical method's body was explicitly withheld in this
+    /// source revision. Signature consumers may use an intact declared type, but
+    /// must not infer one from the unavailable body. IDs require the original index.
+    pub fn body_is_unavailable(&self, symbol: SymbolId) -> bool {
+        self.unavailable_bodies.contains(&symbol)
     }
 
     /// Returns the canonical symbol represented by a tree in the given source
@@ -991,6 +1017,32 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn only_canonical_definitions_can_withhold_bodies() {
+        let mut store = SemanticStore::new();
+        let canonical = method_symbol(&mut store);
+        let derived = method_symbol(&mut store);
+        let unknown = method_symbol(&mut store);
+        let source = SourceId::from_index(7);
+        let tree = tree_id();
+        let mut index = SourceSemanticIndex::new();
+        index.record_symbol(source, tree, canonical).unwrap();
+        index
+            .record_derived_symbol(canonical, source, tree, derived)
+            .unwrap();
+        assert!(!index.mark_body_unavailable(unknown));
+        assert!(!index.mark_body_unavailable(derived));
+        assert!(index.mark_body_unavailable(canonical));
+        assert!(index.mark_body_unavailable(canonical));
+        assert!(index.body_is_unavailable(canonical));
+        assert!(!index.body_is_unavailable(unknown));
+        assert!(!index.body_is_unavailable(derived));
+        assert_eq!(
+            index.definition_of(canonical),
+            Some(SourceDefinition::Canonical { source, tree })
+        );
+    }
 
     fn symbol(store: &mut SemanticStore) -> SymbolId {
         let name_id = store.names.intern("test");

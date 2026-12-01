@@ -152,7 +152,7 @@ impl ParsedSource<SyntaxDiagnostic> {
                                 .flat_map(|c| c.methods())
                                 .find(|d| d.tree == body.method);
                             if let Some(declaration) = declaration {
-                                file.recovered_bodies.push(crate::RecoveredMethodBody {
+                                file.record_recovered_body(crate::RecoveredMethodBody {
                                     declaration,
                                     applications: body.applications.into_boxed_slice(),
                                     diagnostics: body

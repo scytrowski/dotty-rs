@@ -42,7 +42,8 @@ impl<'file> ClassBodyWork<'file> {
         for failure in &report.failures {
             let member = match failure {
                 MemberSignatureFailure::Typing { report, .. } => report.member(),
-                MemberSignatureFailure::InvalidMember(id) => Some(*id),
+                MemberSignatureFailure::InvalidMember(id)
+                | MemberSignatureFailure::BodyUnavailable { member: id, .. } => Some(*id),
             };
             if let Some(member) = member {
                 skipped.insert(member, BodySkipReason::Rejected);

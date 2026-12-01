@@ -129,6 +129,13 @@ impl NamedClassSource {
         &self.recovered_bodies
     }
 
+    pub(crate) fn record_recovered_body(&mut self, body: crate::RecoveredMethodBody) {
+        self.named
+            .index
+            .mark_body_unavailable(body.declaration.symbol);
+        self.recovered_bodies.push(body);
+    }
+
     /// Prepares direct-call navigation on first use and reuses the same index on
     /// subsequent queries. Shares the original parsed tokens and AST. Signature
     /// completion and class planning can skip this operation entirely.

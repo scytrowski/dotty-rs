@@ -829,3 +829,67 @@ fn collecting_signatures_drains_retries_and_keeps_cycles_separate_from_rejection
             .any(|(id, reason)| id == answer && reason.is_none())
     );
 }
+
+#[test]
+fn recovered_inferred_results_have_a_typed_terminal_cause_for_local_and_cross_file_waiters() {
+    for reverse in [false, true] {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let text = "class A { def dependent() = editing(); def good(): Int = 7; def editing() = missing(\n def after(): Int = 8\n}";
+        let a = crate::parse_source(SourceId::from_index(7), text, Default::default())
+            .unwrap()
+            .bind(&mut store.names)
+            .prepare_classes_recovering_calls("A.scala", &mut store, &mut packages)
+            .into_parts()
+            .0
+            .unwrap();
+        let b = named(
+            2,
+            "class B { def use(a: A) = a.editing() }",
+            &mut store,
+            &mut packages,
+        );
+        let files = if reverse { [&b, &a] } else { [&a, &b] };
+        let sources = NamedClassSources::new(files, &store).unwrap();
+        headers(&sources, &mut store, defs, &packages);
+        let editing = a.recovered_bodies()[0].declaration.symbol;
+        let dependent = a.classes()[0].methods().next().unwrap().symbol;
+        let use_b = b.classes()[0].methods().next().unwrap().symbol;
+        let selection = sources
+            .member_signatures(files.iter().map(|f| f.classes()[0].symbol), &store)
+            .unwrap();
+        let before = store.checkpoint();
+        assert!(
+            matches!(selection.try_complete(editing,&mut store,defs,&packages),Err(crate::MemberSignatureError::BodyUnavailable {member,..}) if member==editing)
+        );
+        assert_eq!(store.checkpoint(), before);
+        let mut phase = crate::MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+        phase.complete_all(NoResolver);
+        let report = phase.finish();
+        assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+        assert!(
+            matches!(report.failures[0],crate::MemberSignatureFailure::BodyUnavailable {member,..} if member==editing)
+        );
+        for waiter in [dependent, use_b] {
+            assert!(
+                report
+                    .blockages
+                    .contains(&(waiter, crate::SignatureBlockage::Failed(editing))),
+                "{:?}",
+                report.blockages
+            );
+        }
+        assert!(report.remaining.is_empty());
+        assert_eq!(report.ready.len(), 2);
+        let issue = report
+            .failures
+            .into_iter()
+            .next()
+            .unwrap()
+            .into_semantic_diagnostic(&sources);
+        assert!(matches!(issue.issue,crate::SemanticIssue::BodyUnavailable(id) if id==editing));
+        assert_eq!(issue.member(), Some(editing));
+        assert!(issue.location().is_none());
+    }
+}

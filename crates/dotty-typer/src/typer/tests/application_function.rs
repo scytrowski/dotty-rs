@@ -108,3 +108,38 @@ fn the_probe_retains_explicit_and_prior_inferred_substitutions() {
         assert!(typer.source_typed_index().get(source, rhs).is_none());
     }
 }
+
+#[test]
+fn withheld_inference_blocks_same_source_dependencies_without_typing_the_bad_body() {
+    let (parsed, mut store, packages, defs, mut index, source) =
+        recovered("def editing() = missing( ; def answer() = editing(); def good(): Int = 7");
+    let (editing, body) = method_definition_and_rhs(&parsed, &store, &index, source, "editing");
+    let (answer, _) = method_definition_and_rhs(&parsed, &store, &index, source, "answer");
+    assert!(index.mark_body_unavailable(editing));
+    assert!(index.mark_body_unavailable(editing));
+    let before = store.checkpoint();
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    assert!(
+        matches!(typer.try_complete_signature(answer,|_|false),Err(TyperError::MemberTypeUnavailable {symbol}) if symbol==editing)
+    );
+    assert_eq!(
+        typer
+            .try_complete_signature(answer, |id| id == editing)
+            .unwrap(),
+        SignatureCompletion::BlockedOn(editing)
+    );
+    assert_eq!(typer.store().checkpoint(), before);
+    assert!(typer.source_typed_index().get(source, body).is_none());
+}
+
+#[test]
+fn a_withheld_body_still_exposes_its_declared_signature() {
+    let (parsed, mut store, packages, defs, mut index, source) =
+        recovered("def editing(): Int = missing(");
+    let (editing, body) = method_definition_and_rhs(&parsed, &store, &index, source, "editing");
+    assert!(index.mark_body_unavailable(editing));
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let ty = typer.complete_symbol(editing).unwrap();
+    assert!(matches!(typer.store().types.get(ty),Type::Method(m) if m.result==defs.int));
+    assert!(typer.source_typed_index().get(source, body).is_none());
+}
