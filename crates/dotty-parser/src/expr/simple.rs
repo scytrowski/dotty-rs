@@ -814,11 +814,17 @@ where
         mark: crate::Mark,
         function: TreeId<Untyped>,
     ) -> TreeId<Untyped> {
+        let name = self
+            .last_written_name
+            .take()
+            .filter(|(tree, _)| *tree == function);
         let args = self.parse_type_argument_list(false);
-        self.alloc_from(
+        let applied = self.alloc_from(
             mark,
             TreeKind::TypeApply(dotty_core::ast::TypeApply { function, args }),
-        )
+        );
+        self.last_written_name = name.map(|(_, range)| (applied, range));
+        applied
     }
 
     pub(super) fn simple_expr_rest(

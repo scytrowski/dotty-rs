@@ -135,6 +135,7 @@ impl SourceCallArguments {
 
 #[cfg(test)]
 mod tests {
+    use dotty_core::TreeKind;
     use dotty_core::{NameInterner, SourceId, SourceText};
     use dotty_lexer::ContextualScanner;
 
@@ -145,6 +146,29 @@ mod tests {
             ContextualScanner::new(text).unwrap(),
             &mut NameInterner::new(),
         )
+    }
+
+    #[test]
+    fn explicit_type_arguments_preserve_only_the_written_method_token() {
+        for (text, start, end) in [("o.id[Int](42)", 2, 4), ("`keep`[Int](7)(2)", 0, 6)] {
+            let parsed = parse(text);
+            let (name, tree) = parsed.call_names.call_name_at(start).unwrap();
+            assert_eq!(name, dotty_core::TextRange::new(start, end).unwrap());
+            assert!(parsed.call_names.call_at(end).is_none());
+            assert_eq!(parsed.call_names.iter().count(), 1);
+            let TreeKind::Apply(call) = &parsed.ast.get(tree).kind else {
+                panic!()
+            };
+            assert!(matches!(
+                parsed.ast.get(call.function).kind,
+                TreeKind::TypeApply(_)
+            ));
+            let list = parsed
+                .call_arguments
+                .at(text.find('(').unwrap() as u32 + 1)
+                .unwrap();
+            assert_eq!(list.callee, Some(name));
+        }
     }
 
     #[test]
