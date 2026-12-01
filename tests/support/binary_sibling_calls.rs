@@ -564,8 +564,6 @@ fn binary_sibling_argument_receiver_and_expression_boundaries_remain_explicit() 
     for (ty, literal, _) in &TYPES[..5] {
         let original = source(ty, ty, ty, literal, 3);
         for body in [
-            format!("inner.accept({literal},right)"),
-            format!("inner.accept(left,{literal})"),
             "inner.accept((left),right)".into(),
             "inner.accept(left,(right))".into(),
             format!("inner.accept(left,(right: {ty}))"),

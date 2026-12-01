@@ -82,7 +82,7 @@ fn source(ty: &str, literal: &str, style: usize) -> String {
 }
 
 #[test]
-fn literal_arguments_reproduce_all_145_paired_rejections() {
+fn literal_arguments_emit_all_145_research_forms() {
     for (ty, literals) in LITERALS {
         for literal in literals {
             for style in 0..5 {
@@ -92,7 +92,7 @@ fn literal_arguments_reproduce_all_145_paired_rejections() {
                         "Literals.scala",
                         SOURCE_ID
                     )
-                    .is_err()
+                    .is_ok()
                 );
             }
         }

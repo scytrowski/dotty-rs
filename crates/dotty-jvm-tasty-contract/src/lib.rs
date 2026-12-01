@@ -10,6 +10,8 @@
 #![deny(missing_docs)]
 #![doc = include_str!("guide.md")]
 
+mod literal_call_argument;
+
 use std::error::Error;
 use std::fmt;
 
@@ -4772,29 +4774,6 @@ fn validate_primitive_sibling_call_code(
     {
         return Err("primitive target descriptor differs from the canonical signature".into());
     }
-    let mut arguments = Vec::new();
-    for (&argument, expected) in call.args.iter().zip(callee.descriptor().parameters()) {
-        let symbol = formal_reference(argument)?;
-        let local = caller_method
-            .parameters()
-            .iter()
-            .find(|p| p.symbol() == symbol)
-            .ok_or_else(|| "primitive argument is not a caller formal".to_owned())?;
-        let (load, compact) = match local.ty() {
-            JvmType::Int | JvmType::Boolean => (0x15, 0x1a),
-            JvmType::Long => (0x16, 0x1e),
-            JvmType::Float => (0x17, 0x22),
-            JvmType::Double => (0x18, 0x26),
-            JvmType::Reference(_) => return Err("sibling argument is not primitive".into()),
-        };
-        if local.ty() != *expected {
-            return Err(
-                "primitive argument category differs from the exact target parameter".into(),
-            );
-        }
-        // Preserve actual occurrence order, including repeated use of one formal.
-        arguments.push((local, load, compact));
-    }
     let return_opcode = match callee.descriptor().result() {
         JvmReturnType::Value(JvmType::Int | JvmType::Boolean) => 0xac,
         JvmReturnType::Value(JvmType::Long) => 0xad,
@@ -4827,9 +4806,11 @@ fn validate_primitive_sibling_call_code(
         })
         .ok_or_else(|| "primitive local layout overflows".to_owned())?;
     if code.max_stack
-        != 1 + arguments
+        != 1 + callee
+            .descriptor()
+            .parameters()
             .iter()
-            .map(|(p, _, _)| u16::from(p.ty().slot_width()))
+            .map(|p| u16::from(p.slot_width()))
             .sum::<u16>()
         || code.max_locals != locals
         || !code.exception_table.is_empty()
@@ -4884,7 +4865,7 @@ fn validate_primitive_sibling_call_code(
             .iter()
             .find(|p| p.symbol() == receiver)
             .ok_or_else(|| "primitive receiver is not a caller formal".to_owned())?;
-        if !(2..=call.args.len() + 1).contains(&caller_method.parameters().len())
+        if !(1..=call.args.len() + 1).contains(&caller_method.parameters().len())
             || caller_method
                 .parameters()
                 .iter()
@@ -4899,7 +4880,53 @@ fn validate_primitive_sibling_call_code(
         }
         take_factory_local(code.code, &mut pc, false, receiver_local.slot())?;
     }
-    for (argument_local, load, compact) in arguments {
+    for (&argument, expected) in call.args.iter().zip(callee.descriptor().parameters()) {
+        let node = tasty
+            .typed_ast
+            .try_get(argument)
+            .ok_or("stale primitive argument")?;
+        if let TreeKind::Literal(literal) = &node.kind {
+            let category_matches = matches!(
+                (&literal.value, expected),
+                (dotty_core::types::Constant::Int(_), JvmType::Int)
+                    | (dotty_core::types::Constant::Boolean(_), JvmType::Boolean)
+                    | (dotty_core::types::Constant::Long(_), JvmType::Long)
+                    | (dotty_core::types::Constant::FloatBits(_), JvmType::Float)
+                    | (dotty_core::types::Constant::DoubleBits(_), JvmType::Double)
+            );
+            if !category_matches
+                || !matches!(tasty.store.types.try_get(node.ty),Some(Type::Constant(value)) if value==&literal.value)
+            {
+                return Err(
+                    "literal category or singleton type differs from canonical target".into(),
+                );
+            }
+            literal_call_argument::take_literal(
+                &class_file.constant_pool,
+                code.code,
+                &mut pc,
+                &literal.value,
+            )?;
+            continue;
+        }
+        let symbol = formal_reference(argument)?;
+        let argument_local = caller_method
+            .parameters()
+            .iter()
+            .find(|p| p.symbol() == symbol)
+            .ok_or_else(|| "primitive argument is not a caller formal".to_owned())?;
+        let (load, compact) = match argument_local.ty() {
+            JvmType::Int | JvmType::Boolean => (0x15, 0x1a),
+            JvmType::Long => (0x16, 0x1e),
+            JvmType::Float => (0x17, 0x22),
+            JvmType::Double => (0x18, 0x26),
+            JvmType::Reference(_) => return Err("sibling argument is not primitive".into()),
+        };
+        if argument_local.ty() != *expected {
+            return Err(
+                "primitive argument category differs from the exact target parameter".into(),
+            );
+        }
         let slot = argument_local.slot();
         if slot <= 3 {
             take_factory_call_opcode(
