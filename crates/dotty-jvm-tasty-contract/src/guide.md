@@ -86,19 +86,22 @@ typed return, result stack width, and caller parameter local layout. The separat
 Int-specific dual-reference and constructor receipts are unchanged.
 
 Direct sibling calls may take one or two exact Int/Boolean/Long/Float/Double
-arguments, each a primitive literal or a direct caller formal. The unique public
-source callee has one plain clause of the same primitive types and a primitive
+arguments, each a primitive literal, a direct caller formal, or canonical Int
+arithmetic over Int literal/formal leaves. The five binary operators +, -, *, /
+and % may nest, with transparent parentheses inside an arithmetic argument.
+The unique public source callee has one plain clause of the same primitive types and a primitive
 or Unit result. The receiver is an existing immutable injected field or one
 reference caller formal. A unary caller may have zero or one primitive formal;
 a binary caller may have zero through two, with the reference in any position.
 Field callers retain unused primitive formals. Ordered operands retain distinct
 source/typed leaves, including repeated symbols or literal values. Whole-call
-parentheses are transparent; argument parentheses/ascriptions, computed/local
-operands, conversions and new nested calls remain excluded.
+parentheses are transparent; standalone parenthesized leaves, argument
+ascriptions, local/field operands, other computed expressions, conversions and
+new nested calls remain excluded.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators
 and constant projection are reused. The encoded audit checks each actual local
-load or exact constant push, pool tag/value/index width, receiver, Methodref/
-Fieldref, typed return and exact stack/local bounds. Legacy constructor and local
+load, exact constant push or Int arithmetic opcode, recursive stack peaks, pool
+tag/value/index width, receiver, Methodref/Fieldref, typed return and exact stack/local bounds. Legacy constructor and local
 receiver receipts retain their separate scopes; failures remain read-only.

@@ -620,7 +620,7 @@ impl Validator<'_, '_> {
     // validator. That validator also supports fields, locals, calls and CFGs,
     // which do not belong to this straight-line argument contract.
     fn int_call_argument_shape(
-        &self,
+        &mut self,
         source: TreeId<Untyped>,
         typed: TreeId<Typed>,
         method: &MethodPicklePlan,
@@ -634,6 +634,9 @@ impl Validator<'_, '_> {
                 limit,
             });
         }
+        // Account for the shape preflight as well as semantic validation,
+        // so malformed trees cannot traverse beyond the caller's item budget.
+        self.charge(1)?;
         let source_node = self.source_tree(source)?;
         let typed_node = self
             .plan
