@@ -2646,6 +2646,13 @@ retain bound and value-argument checks, and work independently of input order.
 Constructor bound diagnostics locate a written type argument when that exact
 source application is available; inferred-bound failures locate the call.
 Missing or inconsistent source trees never manufacture a location.
+Raw `new Box(7)` also uses the existing operand-driven inference across files.
+`SourceTypedIndex::constructor_instantiation` retains the exact primary callee,
+allocation, original Poly binder, ordered arguments, substituted callable and
+explicit/inferred origin. Failed enclosing expressions roll this evidence back.
+The allocation and substituted result are equivalent types, not necessarily
+identical arena IDs. Expected-type inference remains outside this contract.
+
 
 ### Generic source receivers across files
 

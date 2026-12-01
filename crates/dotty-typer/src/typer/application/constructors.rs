@@ -323,6 +323,7 @@ impl SourceTyper<'_> {
                 instance_class,
             });
         }
+        let mut completed_type_arguments = None;
         let candidate_callable = self.store.types.try_get(candidate.callable).cloned();
         let (callable, instantiated_generic, inferred_arguments) = match candidate_callable {
             Some(Type::Poly(poly)) if raw_new => {
@@ -400,6 +401,10 @@ impl SourceTyper<'_> {
                     info_journal,
                     new_mappings,
                 )?;
+                completed_type_arguments = Some((
+                    type_arguments.into_boxed_slice(),
+                    dotty_core::TypeArgumentOrigin::Inferred,
+                ));
                 (instantiated.result, true, Some(arguments))
             }
             Some(Type::Poly(poly)) if !poly.params.is_empty() || !type_arguments.is_empty() => {
@@ -438,6 +443,27 @@ impl SourceTyper<'_> {
                         info_journal,
                     )?;
                 }
+                // Preparing a curried raw construction may already have finalized its
+                // New node. Read the source type syntax, not that finalized instance,
+                // to distinguish inference from explicit (including aliased) arguments.
+                let argument_origin =
+                    if let Some(TreeKind::New(new)) = qualifier_node.as_ref().map(|n| &n.kind) {
+                        let type_context = self.expression_type_context(context)?;
+                        let source_type =
+                            self.type_of_tpt_inner_journaled(new.tpt, type_context, info_journal)?;
+                        let (_, written) =
+                            self.constructor_instance_type_arguments(source_type, info_journal)?;
+                        if written.is_empty() {
+                            dotty_core::TypeArgumentOrigin::Inferred
+                        } else {
+                            dotty_core::TypeArgumentOrigin::Explicit
+                        }
+                    } else {
+                        dotty_core::TypeArgumentOrigin::Explicit
+                    };
+
+                completed_type_arguments =
+                    Some((type_arguments.clone().into_boxed_slice(), argument_origin));
                 (instantiated.result, true, None)
             }
             Some(Type::Poly(_)) => (candidate.callable, false, None),
@@ -503,6 +529,25 @@ impl SourceTyper<'_> {
                 attempted: error.attempted.index(),
             })?;
         new_mappings.push((self.source, function_tree));
+        if let Some((arguments, origin)) = completed_type_arguments
+            && self
+                .store
+                .source_primary_constructor(class)
+                .is_some_and(|p| p.constructor == candidate.symbol)
+        {
+            self.typed_index.record_constructor_instantiation(
+                typed,
+                dotty_core::ConstructorInstantiation {
+                    constructor: candidate.symbol,
+                    allocation: qualifier,
+                    binder: candidate.callable,
+                    arguments,
+                    callable,
+                    instance: instance_type,
+                    origin,
+                },
+            );
+        }
         Ok(Some((typed, callable, inferred_arguments)))
     }
 

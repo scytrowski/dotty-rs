@@ -92,8 +92,8 @@ pub use source_semantics::{
     SourceDefinition, SourceExportSite, SourceSemanticIndex, SourceSemanticIndexError,
 };
 pub use source_typed_index::{
-    ConflictingTypedTree, DefaultedArgument, MemberReferenceType, MethodInstantiation,
-    NamedCallBinding, SourceTypedIndex, TypeArgumentOrigin,
+    ConflictingTypedTree, ConstructorInstantiation, DefaultedArgument, MemberReferenceType,
+    MethodInstantiation, NamedCallBinding, SourceTypedIndex, TypeArgumentOrigin,
 };
 pub use store::{
     DefaultGetterError, SemanticStore, SourceClassParametersError, SourceConstructorError,

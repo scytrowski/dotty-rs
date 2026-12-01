@@ -33,6 +33,7 @@ pub struct SourceTypedIndex {
     trees: HashMap<(SourceId, TreeId<Untyped>), TreeId<Typed>>,
     named_calls: HashMap<TreeId<Typed>, NamedCallBinding>,
     method_instantiations: HashMap<TreeId<Typed>, MethodInstantiation>,
+    constructor_instantiations: HashMap<TreeId<Typed>, ConstructorInstantiation>,
     synthetic_definitions: HashMap<TreeId<Typed>, SymbolId>,
     member_types: HashMap<TypeId, MemberReferenceType>,
 }
@@ -98,6 +99,29 @@ pub struct MethodInstantiation {
     pub origin: TypeArgumentOrigin,
 }
 
+/// A successful generic primary constructor substitution for one exact callee.
+/// The key is the typed `<init>` selection used by the value application. This
+/// evidence belongs to the same semantic session and typed arena as the index;
+/// it is not proof that arbitrary foreign IDs or later source revisions match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstructorInstantiation {
+    /// Original primary constructor selected by typing.
+    pub constructor: SymbolId,
+    /// Exact typed `New` receiver of the constructor selection.
+    pub allocation: TreeId<Typed>,
+    /// Original constructor `Type::Poly` binder.
+    pub binder: TypeId,
+    /// Completed arguments in that binder's declaration order.
+    pub arguments: Box<[TypeId]>,
+    /// Callable after type substitution and before applying value arguments.
+    pub callable: TypeId,
+    /// Exact allocation instance type. The substituted callable result is semantically
+    /// equivalent, but may have a different arena identity.
+    pub instance: TypeId,
+    /// Whether the source supplied or typing inferred the arguments.
+    pub origin: TypeArgumentOrigin,
+}
+
 impl SourceTypedIndex {
     /// Creates an empty source-to-typed mapping.
     pub fn new() -> Self {
@@ -137,6 +161,7 @@ impl SourceTypedIndex {
         if self.is_empty()
             && self.named_calls.is_empty()
             && self.method_instantiations.is_empty()
+            && self.constructor_instantiations.is_empty()
             && self.synthetic_definitions.is_empty()
             && self.member_types.is_empty()
         {
@@ -163,6 +188,8 @@ impl SourceTypedIndex {
         self.named_calls.extend(other.named_calls);
         self.method_instantiations
             .extend(other.method_instantiations);
+        self.constructor_instantiations
+            .extend(other.constructor_instantiations);
         self.synthetic_definitions
             .extend(other.synthetic_definitions);
         self.member_types.extend(other.member_types);
@@ -221,6 +248,27 @@ impl SourceTypedIndex {
     /// or substitution is performed and the original semantic arenas are required.
     pub fn method_instantiation(&self, callee: TreeId<Typed>) -> Option<&MethodInstantiation> {
         self.method_instantiations.get(&callee)
+    }
+
+    /// Records a constructor substitution authenticated by the producer against
+    /// the original source, canonical declaration, exact callee and allocation.
+    /// All IDs must belong to this session. A containing failed expression must
+    /// restore the previous index, including this evidence.
+    pub fn record_constructor_instantiation(
+        &mut self,
+        callee: TreeId<Typed>,
+        evidence: ConstructorInstantiation,
+    ) {
+        self.constructor_instantiations.insert(callee, evidence);
+    }
+
+    /// Borrows substitution evidence for this exact typed constructor callee.
+    /// Missing evidence does not trigger reconstruction or inference.
+    pub fn constructor_instantiation(
+        &self,
+        callee: TreeId<Typed>,
+    ) -> Option<&ConstructorInstantiation> {
+        self.constructor_instantiations.get(&callee)
     }
 
     /// Records a successful receiver adaptation for an exact typed `TermRef`.
