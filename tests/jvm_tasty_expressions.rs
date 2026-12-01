@@ -440,3 +440,6 @@ mod literal_sibling_arguments;
 
 #[path = "support/int_call_arguments.rs"]
 mod int_call_arguments;
+
+#[path = "support/field_call_arguments.rs"]
+mod field_call_arguments;
