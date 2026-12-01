@@ -43,13 +43,17 @@ impl<'file> ClassBodyWork<'file> {
             .collect();
         let mut skipped = HashMap::new();
         for failure in &report.failures {
-            let member = match failure {
-                MemberSignatureFailure::Typing { report, .. } => report.member(),
-                MemberSignatureFailure::InvalidMember(id)
-                | MemberSignatureFailure::BodyUnavailable { member: id, .. } => Some(*id),
+            let (member, reason) = match failure {
+                MemberSignatureFailure::Typing { report, .. } => {
+                    (report.member(), BodySkipReason::Rejected)
+                }
+                MemberSignatureFailure::InvalidMember(id) => (Some(*id), BodySkipReason::Rejected),
+                MemberSignatureFailure::BodyUnavailable { member, .. } => {
+                    (Some(*member), BodySkipReason::UnavailableBody)
+                }
             };
             if let Some(member) = member {
-                skipped.insert(member, BodySkipReason::Rejected);
+                skipped.insert(member, reason);
             }
         }
         skipped.extend(
@@ -67,7 +71,9 @@ impl<'file> ClassBodyWork<'file> {
         for &(file, class) in classes.values() {
             for body in file.recovered_bodies() {
                 if class.methods().any(|d| d == body.declaration) {
-                    skipped.insert(body.declaration.symbol, BodySkipReason::UnavailableBody);
+                    skipped
+                        .entry(body.declaration.symbol)
+                        .or_insert(BodySkipReason::UnavailableBody);
                 }
             }
         }

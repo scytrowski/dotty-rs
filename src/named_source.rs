@@ -116,7 +116,7 @@ pub struct NamedSource {
 pub struct NamedClassSource {
     named: NamedSource,
     classes: Vec<SourceClass>,
-    navigation: OnceLock<Result<SourceFileCalls, DeclarationError>>,
+    navigation: OnceLock<Result<Box<SourceFileCalls>, DeclarationError>>,
     pub(crate) recovered_bodies: Vec<crate::RecoveredMethodBody>,
 }
 
@@ -144,8 +144,10 @@ impl NamedClassSource {
         self.navigation
             .get_or_init(|| {
                 SourceFileCalls::from_parse(&self.named.syntax, self.named.index(), self.classes())
+                    .map(Box::new)
             })
             .as_ref()
+            .map(Box::as_ref)
             .map_err(|e| *e)
     }
 

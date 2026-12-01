@@ -248,3 +248,26 @@ known generic arguments from Int to Boolean and reject invalid completed
 prefixes, in UTF-8/UTF-16 with an emoji and CRLF documents. Parser diagnostics
 remain visible throughout recovery and clear after a successful repair. These
 owned provisional snapshots never become checked hover/navigation targets.
+
+For bounded unfinished calls in intact method bodies, the fixture now uses
+`ParsedSource::prepare_classes_recovering_calls`. The file enters the normal
+header/member phases once, with its original parser diagnostics and canonical
+recovery records. A declared result can remain available while the body is
+withheld; an inferred result has the typed `BodyUnavailable` cause and its
+waiters retain the provider identity. The fixture publishes the original syntax
+findings rather than a second marker for that availability cause.
+`ClassBodyWork` skips withheld bodies, checks independent siblings and retains
+partial committed mappings. The checked index and provisional call index share
+those original named sources. A partial class cannot supply a complete body for
+backend planning, even when its only syntax defect is a missing closing `)`.
+
+Two stdio regressions edit a method in a CRLF document through clean input,
+unfinished application and repair. Hover, definition and references for methods
+before and after the edit stay available, and a third document continues to
+resolve the class and its good method. Another case with an inferred result
+keeps the original syntax diagnostics and an independent argument-type error
+without adding missing-class or dependency markers. Both cases run in UTF-8 and
+UTF-16 with emoji. All previous provisional-call/constructor tests remain in the
+protocol suite. Lexer findings, damaged headers, missing enclosing class closers
+and unrelated syntax recovery retain the conservative path; this is a bounded
+source-recovery API, not acceptance of arbitrary malformed input.

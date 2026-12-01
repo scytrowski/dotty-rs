@@ -1592,3 +1592,58 @@ even if all operands exist and only the closing parenthesis is missing.
 After building the checked member index, call
 [`IncompleteCallIndex::from_named_sources`] as the final store-consuming step.
 Both retained views use the original named files; no source is named twice.
+
+The full recovered-source workflow uses the same canonical files throughout:
+
+```rust
+use dotty::{
+    ClassPreparation, NamedClassSources, ClassHeaderBindings, ClassHeaderPhase,
+    MemberSignaturePhase, CheckedClassBodies, CheckedBodyError, ResolvedMemberIndex,
+    IncompleteCallIndex, parse_source,
+};
+use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let mut packages = Packages::new();
+let id = SourceId::from_index(0);
+let text = "class A { def add(a: Int)(b: Int): Int = a + b; def good(): Int = 7; def editing(): Int = add(1)( }";
+let parsed = parse_source(id, text, Default::default())?.bind(&mut store.names);
+let ClassPreparation::Prepared { file, diagnostics } =
+    parsed.prepare_classes_recovering_calls("A.scala", &mut store, &mut packages)
+else { return Err("recovery rejected".into()) };
+assert!(!diagnostics.is_empty()); // keep these original typed syntax findings
+let class = file.classes()[0].symbol;
+let good = file.classes()[0].methods().nth(1).unwrap();
+let sources = NamedClassSources::new([&file], &store)?;
+let mut arena = AstArena::new();
+let mut headers = ClassHeaderBindings::default();
+let mut phase = ClassHeaderPhase::prepare(&sources, &mut store, defs, &packages, &mut arena, &mut headers);
+phase.complete_all();
+let report = phase.finish();
+assert!(report.failures.is_empty() && report.blockages.is_empty());
+let selection = sources.member_signatures(report.ready, &store)?;
+let mut phase = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+phase.complete_all(NoResolver);
+let (signatures, work) = phase.finish_with_body_work();
+assert!(signatures.failures.is_empty());
+let (body, report) = work.check(class, &mut store, defs, &packages, &mut arena, NoResolver);
+assert!(report.errors.is_empty()); // the unavailable body was skipped
+let mut bodies = CheckedClassBodies::default();
+bodies.record(body)?;
+assert_eq!(bodies.complete(class).unwrap_err(), CheckedBodyError::Partial(class));
+assert!(bodies.bindings(class).unwrap().get(id, good.tree).is_some());
+let checked = ResolvedMemberIndex::build_with_headers(&sources, &bodies, &headers, &arena, &store);
+assert!(checked.symbol_info_at(id, text.find("good").unwrap() as u32).is_some());
+let pending = IncompleteCallIndex::from_named_sources(&sources, store, defs, packages);
+let cursor = text.find("add(1)(").unwrap() as u32 + 7;
+assert_eq!(pending.at(id, cursor).unwrap().candidates[0].active_clause, 1);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A successful signature still does not make an unavailable body suitable for
+planning. A real signature error retains precedence over the body-availability
+skip reason. After an edit, rebuild all these session-bound objects; do not
+reuse symbol/tree IDs against the new parse. If an editor also keeps unsupported
+recovery files for the older disposable probe, `IncompleteCallIndex::build`
+combines those files with admitted recovered providers without renaming the
+providers. Its original disjoint-source-ID obligations still apply.

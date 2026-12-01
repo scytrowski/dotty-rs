@@ -3089,3 +3089,165 @@ fn known_generic_prefixes_refresh_provisional_and_checked_signatures_in_both_enc
         client.shutdown();
     }
 }
+
+fn recovered_call_reports(client: &mut Client, version: i32, extra: Vec<Value>) {
+    let mut reports: Vec<_> = [
+        "parser.expression.missing_argument",
+        "parser.expected_token",
+        "parser.template.expected_member_separator",
+    ]
+    .into_iter()
+    .map(|code| {
+        json!({
+            "range":range(3,2,5),"severity":1,"source":"dotty","code":code,
+            "message":format!("Parser diagnostic ({code})")
+        })
+    })
+    .collect();
+    reports.extend(extra);
+    client.diagnostics(B, version, json!(reports));
+}
+
+#[test]
+fn recovered_bodies_keep_sibling_navigation_and_the_third_document_across_edits() {
+    const C: &str = "file:///fixture/C.scala";
+    let value = "  def value(n: Int): Int = n";
+    let provider =
+        format!("class Ops {{\r\n{value}\r\n  def add(a: Int)(b: Int): Int = a + b\r\n}}");
+    let before = "  def before(o: Ops): Int = /* 😀 */ o.value(7)";
+    let after = "  def after(o: Ops): Int = /* 😀 */ o.value(8)";
+    let caller = "  def read(u: Use, o: Ops): Int = /* 😀 */ u.before(o)";
+    let line = "  def editing(o: Ops): Int = /* 😀 */ o.add(1)(2)";
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A, C]);
+        client.open(A, &provider);
+        client.open(
+            B,
+            &format!("class Use {{\r\n{before}\r\n{line}\r\n{after}\r\n}}"),
+        );
+        client.diagnostics(B, 1, json!([]));
+        client.open(C, &format!("class Entry {{\r\n{caller}\r\n}}"));
+        client.diagnostics(B, 1, json!([]));
+        let mut previous = line.to_owned();
+        for (i, current) in [line.to_owned(), line.replace("(2)", "("), line.to_owned()]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                let length = if enc == "utf-8" {
+                    previous.len()
+                } else {
+                    previous.encode_utf16().count()
+                };
+                client.edit(B, i as i32 + 1, range(2, 0, length), &current);
+                if i == 1 {
+                    recovered_call_reports(&mut client, 2, vec![]);
+                } else {
+                    client.diagnostics(B, 3, json!([]));
+                }
+            }
+            for (row, text) in [(1, before), (3, after)] {
+                let column = token_column(enc, text, "value");
+                let hover = client.hover(B, row, column);
+                assert_eq!(hover["contents"]["value"], "def value(n: Int): Int");
+                assert_eq!(hover["range"], range(row, column, column + 5));
+                let definition = client.request(
+                    "textDocument/definition",
+                    json!({"textDocument":{"uri":B},"position":{"line":row,"character":column}}),
+                );
+                let declaration = token_column(enc, value, "value");
+                assert_eq!(definition[0]["targetUri"], A);
+                assert_eq!(
+                    definition[0]["targetSelectionRange"],
+                    range(1, declaration, declaration + 5)
+                );
+                assert_eq!(
+                    definition[0]["originSelectionRange"],
+                    range(row, column, column + 5)
+                );
+            }
+            assert_eq!(
+                client.references(A, 1, token_column(enc, value, "value"), false),
+                json!([
+                    {"uri":B,"range":range(1,token_column(enc,before,"value"),token_column(enc,before,"value")+5)},
+                    {"uri":B,"range":range(3,token_column(enc,after,"value"),token_column(enc,after,"value")+5)}
+                ])
+            );
+            assert_eq!(
+                client.hover(C, 1, token_column(enc, caller, "Use"))["contents"]["value"],
+                "class Use"
+            );
+            let target=client.request("textDocument/definition",json!({"textDocument":{"uri":C},"position":{"line":1,"character":token_column(enc,caller,"before")}}));
+            let before_name = token_column(enc, before, "before");
+            assert_eq!(target[0]["targetUri"], B);
+            assert_eq!(
+                target[0]["targetSelectionRange"],
+                range(1, before_name, before_name + 6)
+            );
+            let end = if enc == "utf-8" {
+                current.len()
+            } else {
+                current.encode_utf16().count()
+            };
+            let mut help = json!({"signatures":[{"label":"def add(a: Int)(b: Int): Int","parameters":[{"label":"a: Int"},{"label":"b: Int"}]}],"activeParameter":1});
+            if i != 1 {
+                help["activeSignature"] = json!(0);
+            }
+            assert_eq!(client.signature_help(B, 2, end - usize::from(i != 1)), help);
+            previous = current;
+        }
+        client.shutdown();
+    }
+}
+
+#[test]
+fn unavailable_inference_keeps_its_syntax_marker_and_an_independent_typer_error() {
+    const C: &str = "file:///fixture/C.scala";
+    let provider = "class Ops { def value(n: Int): Int = n; def add(a: Int)(b: Int): Int = a + b }";
+    let before = "  def before(o: Ops): Int = o.value(7)";
+    let editing = "  def editing(o: Ops) = /* 😀 */ o.add(1)(2)";
+    let after = "  def after(o: Ops): Int = /* 😀 */ o.value(false)";
+    let entry = "class Entry { def wait(u: Use, o: Ops) = u.editing(o); def read(u: Use, o: Ops): Int = u.before(o) }";
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A, C]);
+        client.open(A, provider);
+        client.open(
+            B,
+            &format!("class Use {{\r\n{before}\r\n{editing}\r\n{after}\r\n}}"),
+        );
+        let bad = token_column(enc, after, "false");
+        let independent = json!({"range":range(3,bad,bad+5),"severity":1,"source":"dotty","code":"typer.application_argument_type_mismatch","message":"Expected Int, found Boolean"});
+        client.diagnostics(B, 1, json!([independent]));
+        client.open(C, entry);
+        client.diagnostics(B, 1, json!([independent]));
+        let mut previous = editing.to_owned();
+        for (i, current) in [editing.replace("(2)", "("), editing.to_owned()]
+            .into_iter()
+            .enumerate()
+        {
+            let length = if enc == "utf-8" {
+                previous.len()
+            } else {
+                previous.encode_utf16().count()
+            };
+            client.edit(B, i as i32 + 2, range(2, 0, length), &current);
+            if i == 0 {
+                recovered_call_reports(&mut client, 2, vec![independent.clone()]);
+            } else {
+                client.diagnostics(B, 3, json!([independent]));
+            }
+            assert_eq!(
+                client.hover(B, 1, token_column(enc, before, "value"))["contents"]["value"],
+                "def value(n: Int): Int"
+            );
+            assert_eq!(
+                client.hover(C, 0, entry.find("u.before").unwrap() + 2)["contents"]["value"],
+                "def before(o: Ops): Int"
+            );
+            let hover = client.hover(C, 0, entry.find("u.editing").unwrap() + 2);
+            assert_eq!(hover.is_null(), i == 0);
+            previous = current;
+        }
+        client.shutdown();
+    }
+}

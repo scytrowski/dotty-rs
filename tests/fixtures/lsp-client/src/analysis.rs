@@ -38,6 +38,11 @@ pub enum Problem {
 }
 
 fn record_semantic(results: &mut HashMap<SourceId, FileResult>, diagnostic: SemanticDiagnostic) {
+    // Source preparation already owns the original syntax findings. The typed
+    // availability cause classifies dependencies without adding another marker.
+    if matches!(&diagnostic.issue, dotty::SemanticIssue::BodyUnavailable(_)) {
+        return;
+    }
     let source = diagnostic
         .source()
         .expect("only indexed declarations were scheduled");
@@ -149,6 +154,7 @@ pub fn analyze_with_classpath(
                 .unfinished_lists()
                 .next()
                 .is_some()
+            && !parsed.supports_call_recovery()
         {
             result.problems.extend(
                 parsed
@@ -161,7 +167,7 @@ pub fn analyze_with_classpath(
             unfinished.push((filename, parsed));
         } else {
             let (file, diagnostics) = parsed
-                .prepare_classes(filename, &mut store, &mut packages)
+                .prepare_classes_recovering_calls(filename, &mut store, &mut packages)
                 .into_parts();
             units.extend(file);
             result

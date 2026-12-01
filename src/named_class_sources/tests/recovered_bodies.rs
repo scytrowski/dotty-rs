@@ -208,3 +208,92 @@ fn direct_class_typing_cannot_emit_a_recovered_call_with_complete_operands() {
         matches!(error,crate::ClassBodyError::Member {error:crate::typer::TyperError::SourceBodyUnavailable {symbol},..} if symbol==editing)
     );
 }
+
+#[test]
+fn a_real_signature_error_keeps_precedence_over_the_unavailable_body_reason() {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = crate::parse_source(
+        SourceId::from_index(7),
+        "class A { def editing(x: Missing): Int = f( }",
+        Default::default(),
+    )
+    .unwrap()
+    .bind(&mut store.names)
+    .prepare_classes_recovering_calls("A.scala", &mut store, &mut packages)
+    .into_parts()
+    .0
+    .unwrap();
+    let sources = NamedClassSources::new([&file], &store).unwrap();
+    let mut arena = AstArena::new();
+    let mut bindings = ClassHeaderBindings::default();
+    let mut headers = crate::ClassHeaderPhase::prepare(
+        &sources,
+        &mut store,
+        defs,
+        &packages,
+        &mut arena,
+        &mut bindings,
+    );
+    headers.complete_all();
+    let ready = headers.finish().ready;
+    let selection = sources.member_signatures(ready, &store).unwrap();
+    let mut phase = crate::MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+    phase.complete_all(NoResolver);
+    let (report, work) = phase.finish_with_body_work();
+    assert!(matches!(
+        report.failures.as_slice(),
+        [crate::MemberSignatureFailure::Typing { .. }]
+    ));
+    let (_, reason) = work
+        .members(file.classes()[0].symbol)
+        .unwrap()
+        .next()
+        .unwrap();
+    assert_eq!(reason, Some(&crate::BodySkipReason::Rejected));
+}
+
+#[test]
+fn admitted_and_conservatively_probed_files_keep_one_provider_identity() {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let ops = named(
+        7,
+        "class Ops { def add(a: Int)(b: Int): Int = a + b }",
+        &mut store,
+        &mut packages,
+    );
+    let text = "class Use { def editing(o: Ops): Int = o.add(1)( }";
+    let file = crate::parse_source(SourceId::from_index(2), text, Default::default())
+        .unwrap()
+        .bind(&mut store.names)
+        .prepare_classes_recovering_calls("Use.scala", &mut store, &mut packages)
+        .into_parts()
+        .0
+        .unwrap();
+    let sources = NamedClassSources::new([&ops, &file], &store).unwrap();
+    prepare_bodies(&sources, &mut store, defs, &packages);
+    let legacy = "class Other { def editing(o: Ops): Int = o.add(1)(";
+    let parsed = crate::parse_source(SourceId::from_index(9), legacy, Default::default())
+        .unwrap()
+        .bind(&mut store.names);
+    assert!(!parsed.supports_call_recovery());
+    let pending = crate::IncompleteCallIndex::build(
+        &sources,
+        [("Other.scala", parsed)],
+        store,
+        defs,
+        packages,
+    );
+    let method = ops.classes()[0].methods().next().unwrap().symbol;
+    for (source, cursor) in [
+        (file.source(), text.find("add(1)(").unwrap() as u32 + 7),
+        (SourceId::from_index(9), legacy.len() as u32),
+    ] {
+        let help = pending.at(source, cursor).unwrap();
+        assert_eq!(help.candidates[0].method, method);
+        assert_eq!(help.candidates[0].active_clause, 1);
+    }
+}

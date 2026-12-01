@@ -93,9 +93,11 @@ impl PreparationDiagnostic {
 pub enum ClassPreparation {
     /// Naming and projection produced a view suitable for [`crate::NamedClassSources`].
     Prepared {
-        /// Original named file with all complete ordinary classes in source order.
+        /// Original named file with structurally projected ordinary classes in
+        /// source order. Inspect recovered bodies before semantic checking.
         file: NamedClassSource,
-        /// Committed naming diagnostics, then projection rejections in source order.
+        /// Original syntax findings for explicit recovery mode, followed by
+        /// committed naming diagnostics and projection rejections.
         diagnostics: Vec<PreparationDiagnostic>,
     },
     /// Syntax, naming or a fatal projection error prevented preparation.

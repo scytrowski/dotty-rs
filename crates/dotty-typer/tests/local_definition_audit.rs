@@ -20786,6 +20786,7 @@ fn typer_error_name(error: &TyperError) -> &'static str {
         TyperError::TypeSelectionInExpression { .. } => "TypeSelectionInExpression",
         TyperError::UnsupportedSuper { .. } => "UnsupportedSuper",
         TyperError::MemberLookup(..) => "MemberLookup",
+        TyperError::SourceBodyUnavailable { .. } => "SourceBodyUnavailable",
         TyperError::UnsupportedExpression { .. } => "UnsupportedExpression",
         TyperError::UnsupportedFunctionLiteralParameter { .. } => {
             "UnsupportedFunctionLiteralParameter"
