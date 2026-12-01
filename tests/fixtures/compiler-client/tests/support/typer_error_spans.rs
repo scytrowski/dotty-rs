@@ -282,6 +282,46 @@ fn check_body_error(marked: &str, check: impl FnOnce(TyperError, Definitions, &S
 }
 
 #[test]
+fn unsupported_expression_report_keeps_its_source_and_span_after_analysis() {
+    let text = "class Example:\n  def bad(): Int = try 1 finally ()\n  def good(): Int = 42\n";
+    let (source, report) = {
+        let (mut store, defs, packages, unit) = named(text);
+        let units = std::slice::from_ref(&unit);
+        let mut headers = complete_signatures(units, &mut store, defs, &packages).unwrap();
+        let sources = NamedClassSources::new(units, &store).unwrap();
+        let (body, report) = sources
+            .check_class_body(
+                unit.classes()[0].symbol,
+                &mut store,
+                defs,
+                &packages,
+                &mut headers.arena,
+                dotty::core::NoResolver,
+            )
+            .into_parts();
+        assert!(matches!(body, dotty::CheckedClassBody::Partial(_)));
+        let mut diagnostics = report.into_semantic_diagnostics(&sources);
+        let dotty::SemanticIssue::Typing(error) = diagnostics.next().unwrap().issue else {
+            panic!("expected a body typing error");
+        };
+        assert!(diagnostics.next().is_none());
+        (unit.source(), error)
+    };
+    assert!(
+        matches!(report.error(), TyperError::UnsupportedExpression { source: id, .. } if *id == source)
+    );
+    assert_eq!(report.source(), Some(source));
+    let location = report.location().unwrap();
+    assert_eq!(location.source(), source);
+    let range = location.span().range();
+    assert_eq!(
+        &text[range.start() as usize..range.end() as usize],
+        "try 1 finally ()"
+    );
+    assert_eq!(report.render().location, Some(location));
+}
+
+#[test]
 fn control_flow_errors_locate_conditions_and_return_values() {
     check_body_error(
         "class C { def f(): Int = if «1» then 1 else 0 }",

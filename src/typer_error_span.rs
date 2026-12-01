@@ -25,6 +25,8 @@ enum ErrorSite {
 ///   selection identifies the whole call.
 /// - Expected expression type mismatches identify the checked expression.
 ///   Local value type mismatches identify the initializer.
+/// - [`TyperError::UnsupportedExpression`] identifies the whole expression
+///   reported by the typer in the original untyped AST.
 /// - An immutable or non-assignable assignment target identifies the left-hand side.
 /// - A condition type mismatch points to the condition of the `if` or `while`.
 ///   A return type mismatch points to the returned expression, or the bare `return`.
@@ -32,7 +34,7 @@ enum ErrorSite {
 ///   error when present, otherwise the reported tree's position. A missing
 ///   member points to its reported expression (the whole selection for `x.y`).
 ///
-/// A missing source position, a foreign tree, an inconsistent recorded name
+/// A missing source position, a position from a different source, an inconsistent recorded name
 /// position, or an unsupported tree shape or error variant yields `None`.
 pub fn typer_error_span(error: &TyperError, ast: &AstArena<Untyped>) -> Option<SourceSpan> {
     typer_error_span_with(error, |_| Some(ast))
@@ -60,6 +62,9 @@ pub fn typer_error_span_with<'a>(
             source, tree_index, ..
         }
         | TyperError::ExpectedExpressionTypeMismatch {
+            source, tree_index, ..
+        }
+        | TyperError::UnsupportedExpression {
             source, tree_index, ..
         }
         | TyperError::ConflictingInferenceConstraints {
@@ -242,6 +247,40 @@ mod tests {
         .into_session(&mut store.names);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         parsed.ast
+    }
+
+    #[test]
+    fn unsupported_expression_keeps_its_source_when_the_site_is_unavailable() {
+        let source = SourceId::from_index(7);
+        let other = SourceId::from_index(8);
+        let text = "class C { def f(): Int = try 1 finally () }";
+        let mut store = SemanticStore::new();
+        let mut ast = parse_ast(text, source, &mut store);
+        let foreign = parse_ast(text, other, &mut store);
+        let tree = ast
+            .iter()
+            .find(|(_, node)| {
+                matches!(
+                    node.kind,
+                    TreeKind::PhaseSpecific(crate::core::UntypedNode::ParsedTry(_))
+                )
+            })
+            .unwrap()
+            .0;
+        ast.get_mut(tree).position = None;
+        for available in [None, Some(&ast), Some(&foreign)] {
+            let error = TyperError::UnsupportedExpression {
+                source,
+                tree_index: tree.index(),
+                expression_kind: "try",
+            };
+            let report = crate::ReportedTyperError::from_typer(error, |id| {
+                assert_eq!(id, source);
+                available
+            });
+            assert_eq!(report.source(), Some(source));
+            assert_eq!(report.location(), None);
+        }
     }
 
     #[test]
