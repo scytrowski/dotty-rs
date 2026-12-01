@@ -398,3 +398,121 @@ fn generic_navigation_rejects_missing_or_foreign_constructor_evidence() {
         .is_some()
     );
 }
+
+fn pending_constructor(
+    provider: &str,
+    expression: &str,
+    reverse: bool,
+) -> (crate::IncompleteCallIndex, String) {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let text = format!("class Use {{\n def run(): Any = {expression}\n}}");
+    let mut inputs = [
+        (SourceId::from_index(7), "Box.scala", provider),
+        (SourceId::from_index(2), "Use.scala", text.as_str()),
+    ];
+    if reverse {
+        inputs.reverse();
+    }
+    let units: Vec<_> = inputs
+        .into_iter()
+        .map(|(source, name, text)| {
+            let (file, issues) = crate::parse_source(source, text, Default::default())
+                .unwrap()
+                .bind(&mut store.names)
+                .prepare_classes_recovering_calls(name, &mut store, &mut packages)
+                .into_parts();
+            file.unwrap_or_else(|| panic!("{expression}: {issues:?}"))
+        })
+        .collect();
+    let sources = NamedClassSources::new(&units, &store).unwrap();
+    prepare_generic_sources(&sources, &mut store, defs, &packages);
+    (
+        crate::IncompleteCallIndex::from_named_sources(&sources, store, defs, packages),
+        text,
+    )
+}
+
+#[test]
+fn unfinished_generic_constructors_keep_four_concrete_formals_and_filter_prefixes() {
+    let provider = "class Box[T](val first: T, second: Int, val third: T, var fourth: Int)";
+    for reverse in [false, true] {
+        for (argument, first, third) in [("Int", "7", "8"), ("Boolean", "true", "false")] {
+            for (suffix, slot) in [
+                ("".to_owned(), 0),
+                (format!("{first},"), 1),
+                (format!("{first},1,"), 2),
+                (format!("{first},1,{third},"), 3),
+            ] {
+                let expression = format!("new Box[{argument}]({suffix}");
+                let (index, text) = pending_constructor(provider, &expression, reverse);
+                let help = index
+                    .primary_constructor_at(
+                        SourceId::from_index(2),
+                        text.rfind('\n').unwrap() as u32,
+                    )
+                    .unwrap();
+                assert_eq!(help.active_parameter, slot);
+                assert_eq!(
+                    help.type_argument_origin,
+                    Some(crate::core::TypeArgumentOrigin::Explicit)
+                );
+                assert_ne!(help.ty, help.declaration_ty);
+                assert_eq!(&*help.type_arguments[0].as_named().unwrap().name, argument);
+                assert_eq!(
+                    help.parameters
+                        .iter()
+                        .map(|p| p.ty.as_named().unwrap().name.as_ref())
+                        .collect::<Vec<_>>(),
+                    [argument, "Int", argument, "Int"]
+                );
+                assert_eq!(
+                    help.declarations.iter().map(|p| p.kind).collect::<Vec<_>>(),
+                    [
+                        crate::ConstructorParameterKind::Val,
+                        crate::ConstructorParameterKind::Plain,
+                        crate::ConstructorParameterKind::Val,
+                        crate::ConstructorParameterKind::Var
+                    ]
+                );
+                let crate::SourceTypeKind::Applied {
+                    constructor,
+                    arguments,
+                } = &help.instance.kind
+                else {
+                    panic!("{help:?}")
+                };
+                assert_eq!(&*constructor.as_named().unwrap().name, "Box");
+                assert_eq!(&*arguments[0].as_named().unwrap().name, argument);
+            }
+        }
+        for expression in [
+            "new Box(",
+            "new Box(7,",
+            "new Box[Int](7,1,false,",
+            "new Box[Int](first = ",
+        ] {
+            let (index, text) = pending_constructor(provider, expression, reverse);
+            assert!(
+                index
+                    .primary_constructor_at(
+                        SourceId::from_index(2),
+                        text.rfind('\n').unwrap() as u32
+                    )
+                    .is_none(),
+                "{expression}"
+            );
+        }
+        let (index, text) = pending_constructor(
+            "class Limited[T <: Int](val value: T)",
+            "new Limited[Boolean](",
+            reverse,
+        );
+        assert!(
+            index
+                .primary_constructor_at(SourceId::from_index(2), text.rfind('\n').unwrap() as u32)
+                .is_none()
+        );
+    }
+}

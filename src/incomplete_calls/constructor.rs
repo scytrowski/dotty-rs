@@ -9,9 +9,17 @@ use crate::{SourceConstructorParameter, SourceConstructorUse};
 pub struct ProvisionalConstructorSignature<'a> {
     /// Whether the source allocates a class or initializes its direct parent.
     pub usage: SourceConstructorUse,
-    /// Constructor owned by the class designated by the named leaf of `instance`.
+    /// Constructor owned by the class designated by `instance` or its applied type constructor.
     pub constructor: SymbolId,
-    /// Named result type and canonical source class.
+    /// Exact substituted callable in this disposable session.
+    pub ty: crate::core::TypeId,
+    /// Original constructor declaration binder in the same session.
+    pub declaration_ty: crate::core::TypeId,
+    /// Known owner arguments, copied without inferring from unfinished operands.
+    pub type_arguments: &'a [SourceType],
+    /// Explicit arguments for generic candidates; absent for monomorphic constructors.
+    pub type_argument_origin: Option<crate::core::TypeArgumentOrigin>,
+    /// Concrete result type and canonical source class, including explicit type arguments.
     pub instance: &'a SourceType,
     /// Strict formals in declaration order.
     pub parameters: &'a [SourceSignatureParameter],
@@ -26,6 +34,10 @@ pub(super) struct ConstructorCandidate {
     usage: SourceConstructorUse,
     pub(super) prefix: PrefixMatch,
     constructor: SymbolId,
+    ty: crate::core::TypeId,
+    declaration_ty: crate::core::TypeId,
+    type_arguments: Box<[SourceType]>,
+    type_argument_origin: Option<crate::core::TypeArgumentOrigin>,
     instance: SourceType,
     pub(super) parameters: Box<[SourceSignatureParameter]>,
     declarations: Box<[SourceConstructorParameter]>,
@@ -36,6 +48,10 @@ impl ConstructorCandidate {
         ProvisionalConstructorSignature {
             usage: self.usage,
             constructor: self.constructor,
+            ty: self.ty,
+            declaration_ty: self.declaration_ty,
+            type_arguments: &self.type_arguments,
+            type_argument_origin: self.type_argument_origin,
             instance: &self.instance,
             parameters: &self.parameters,
             declarations: &self.declarations,
@@ -64,6 +80,35 @@ impl ConstructorCandidate {
         let [candidate] = candidates.as_slice() else {
             return None;
         };
+        let mut callable = candidate.callable;
+        let mut type_arguments = Box::default();
+        let mut type_argument_origin = None;
+        if matches!(
+            typer.store().types.try_get(candidate.callable),
+            Some(crate::core::Type::Poly(_))
+        ) {
+            if !list.positional {
+                return None;
+            }
+            // Reuse the typer's exact constructor substitution. Do not substitute
+            // declaration parameters or class parameters independently here.
+            let function = typer
+                .type_application_function(list.application, context)
+                .ok()?;
+            let evidence = typer
+                .source_typed_index()
+                .constructor_instantiation(function)?;
+            if evidence.constructor != candidate.symbol || evidence.binder != candidate.callable {
+                return None;
+            }
+            callable = evidence.callable;
+            type_arguments = evidence
+                .arguments
+                .iter()
+                .map(|&ty| SourceType::capture(typer.store(), ty).ok())
+                .collect::<Option<_>>()?;
+            type_argument_origin = Some(evidence.origin);
+        }
         let store = typer.store();
         let (provider, class) = sources.class(candidate.owner)?;
         if let SourceConstructorUse::DirectParent { child } = usage
@@ -86,7 +131,7 @@ impl ConstructorCandidate {
             clauses,
             result: instance,
             ..
-        } = SourceSymbolInfo::capture(store, candidate.symbol)?.signature
+        } = SourceSymbolInfo::capture_type(store, candidate.symbol, callable)?.signature
         else {
             return None;
         };
@@ -101,7 +146,13 @@ impl ConstructorCandidate {
             crate::source_parameters::constructor_declarations(provider, class, store)?;
         if parameters.is_empty()
             || parameters.len() != declarations.len()
-            || instance.as_named()?.symbol != class.symbol
+            || match &instance.kind {
+                crate::SourceTypeKind::Named(named) => named.symbol != class.symbol,
+                crate::SourceTypeKind::Applied { constructor, .. } => {
+                    constructor.as_named()?.symbol != class.symbol
+                }
+                _ => true,
+            }
         {
             return None;
         }
@@ -111,6 +162,10 @@ impl ConstructorCandidate {
             prefix,
             usage,
             constructor: candidate.symbol,
+            ty: callable,
+            declaration_ty: candidate.callable,
+            type_arguments,
+            type_argument_origin,
             instance,
             parameters,
             declarations,

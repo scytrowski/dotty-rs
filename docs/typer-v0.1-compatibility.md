@@ -2663,6 +2663,15 @@ The parser records the unqualified allocation token separately from explicit
 type arguments. `RequiredPrimaryClause` describes value shape independently of
 polymorphism; it does not itself authorize named generic arguments or JVM emission.
 
+Unfinished explicit `new Box[Int](` reuses `type_application_function` to
+instantiate a unique public primary constructor without checking the current
+operands. Provisional constructor views expose the original binder, concrete
+callable, ordered arguments and origin. Complete operands constrain all formal
+positions; raw generic unfinished calls, named generic operands and unsupported
+constructor shapes contribute no candidate. An inspection never certifies the
+unfinished application or publishes it as a committed reference.
+
+
 
 
 ### Generic source receivers across files

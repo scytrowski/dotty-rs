@@ -162,3 +162,44 @@ fn a_missing_closer_cannot_bypass_a_withheld_body_through_direct_typing() {
     assert_eq!(typer.store().checkpoint(), before);
     assert!(typer.source_typed_index().get(source, body).is_none());
 }
+
+#[test]
+fn primary_constructor_prefix_retains_explicit_substitution_without_typing_operands() {
+    let (parsed, mut store, packages, defs, index, source) =
+        parse_and_name("class Box[T](val value: T); def run(): Any = new Box[Int](missing)");
+    let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let context = typer.expression_context_for(run).unwrap();
+    let callee = typer.type_application_function(rhs, context).unwrap();
+    let evidence = typer
+        .source_typed_index()
+        .constructor_instantiation(callee)
+        .unwrap();
+    assert_eq!(evidence.origin, dotty_core::TypeArgumentOrigin::Explicit);
+    assert_eq!(&*evidence.arguments, &[defs.int]);
+    let Type::Method(method) = typer.store().types.get(evidence.callable) else {
+        panic!()
+    };
+    assert_eq!(method.params[0].ty, defs.int);
+    assert!(typer.source_typed_index().get(source, rhs).is_none());
+}
+
+#[test]
+fn raw_generic_constructor_prefix_cannot_infer_from_unchecked_operands() {
+    let (parsed, mut store, packages, defs, index, source) =
+        parse_and_name("class Box[T](val value: T); def run(): Any = new Box(7)");
+    let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let context = typer.expression_context_for(run).unwrap();
+    let before = typer.store().checkpoint();
+    assert!(matches!(
+        typer.type_application_function(rhs, context),
+        Err(TyperError::ConstructorTargetGenericArityMismatch {
+            expected: 1,
+            actual: 0,
+            ..
+        })
+    ));
+    assert_eq!(typer.store().checkpoint(), before);
+    assert!(typer.source_typed_index().is_empty());
+}
