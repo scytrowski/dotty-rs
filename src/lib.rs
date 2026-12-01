@@ -157,6 +157,9 @@ pub use resolved_call_index::{
     SourceSymbolSite,
 };
 
+mod source_type;
+pub use source_type::{SourceType, SourceTypeError, SourceTypeKind, SourceTypeParameter};
+
 mod source_symbol_info;
 pub use source_symbol_info::{
     SourceNamedType, SourceSignatureParameter, SourceSymbolInfo, SourceSymbolSignature,

@@ -2534,3 +2534,71 @@ fn unfinished_constructor_help_tracks_label_provider_and_repaired_call() {
         }
     }
 }
+
+#[test]
+fn structural_type_hovers_and_signature_help_follow_source_edits_in_both_encodings() {
+    let lines = [
+        "class Box[T]",
+        "class Ops {",
+        "  def keep(x: Box[Int]): Box[Int] = x",
+        "  def identity[T](x: T): T = x",
+        "  def choose(flag: Boolean): Int | Boolean = if flag then 1 else false",
+        "  def meet(x: Box[Int] & Ops): Int = 0",
+        "  def run(x: Box[Int]): Box[Int] = /* 😀 */ keep(x)",
+        "}",
+    ];
+    for encoding in ["utf-8", "utf-16"] {
+        let mut client = Client::start(encoding, vec![]);
+        client.open(
+            A,
+            &lines.join(
+                "
+",
+            ),
+        );
+        client.diagnostics(A, 1, json!([]));
+        assert_eq!(
+            client.hover(A, 3, 6)["contents"]["value"],
+            "def identity[T >: Nothing <: Any](x: T): T"
+        );
+        assert_eq!(
+            client.hover(A, 4, 6)["contents"]["value"],
+            "def choose(flag: Boolean): (Int | Boolean)"
+        );
+        assert_eq!(
+            client.hover(A, 5, 6)["contents"]["value"],
+            "def meet(x: (Box[Int] & Ops)): Int"
+        );
+        for (version, argument) in [(1, "Int"), (2, "Boolean")] {
+            let current: Vec<_> = lines
+                .iter()
+                .map(|line| line.replace("Box[Int]", &format!("Box[{argument}]")))
+                .collect();
+            if version == 2 {
+                client.edit(
+                    A,
+                    2,
+                    json!({"start":{"line":0,"character":0},"end":{"line":7,"character":1}}),
+                    &current.join(
+                        "
+",
+                    ),
+                );
+                client.diagnostics(A, 2, json!([]));
+            }
+            let start = token_column(encoding, &current[6], "keep");
+            let hover = client.hover(A, 6, start);
+            assert_eq!(hover["range"], range(6, start, start + 4));
+            let label = format!("def keep(x: Box[{argument}]): Box[{argument}]");
+            assert_eq!(hover["contents"]["value"], label);
+            let signature = client.signature_help(A, 6, start + 5);
+            assert_eq!(signature["signatures"][0]["label"], label);
+            assert_eq!(
+                signature["signatures"][0]["parameters"][0]["label"],
+                format!("x: Box[{argument}]")
+            );
+            assert_eq!(signature["activeParameter"], 0);
+        }
+        client.shutdown();
+    }
+}

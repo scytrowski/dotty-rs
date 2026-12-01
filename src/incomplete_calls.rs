@@ -12,8 +12,8 @@ use crate::parser::{CallArgumentList, SourceCallArguments};
 use crate::typer::{ExpressionContext, SourceTyper};
 use crate::{
     ClassHeaderBindings, ClassHeaderPhase, MemberSignaturePhase, NamedClassSource,
-    NamedClassSources, ParsedSource, SourceMemberTarget, SourceNamedType, SourceSignatureParameter,
-    SourceSymbolInfo, SourceSymbolSignature, SyntaxDiagnostic,
+    NamedClassSources, ParsedSource, SourceMemberTarget, SourceSignatureParameter,
+    SourceSymbolInfo, SourceSymbolSignature, SourceType, SyntaxDiagnostic,
 };
 
 /// A source overload compatible with the written prefix. This is a declaration
@@ -29,7 +29,7 @@ pub struct CallSignatureCandidate {
     /// Ordered formals of the ordinary value clause.
     pub parameters: Box<[SourceSignatureParameter]>,
     /// Declared or inferred result of the candidate.
-    pub result: SourceNamedType,
+    pub result: SourceType,
 }
 
 /// Alternatives at an insertion point, distinct from a committed
@@ -442,6 +442,7 @@ fn prefix_candidates(
             name,
             signature:
                 SourceSymbolSignature::Method {
+                    type_parameters,
                     parameters: Some(parameters),
                     result,
                     ..
@@ -450,6 +451,9 @@ fn prefix_candidates(
         else {
             continue;
         };
+        if !type_parameters.is_empty() {
+            continue;
+        }
         let prefix = PrefixMatch::new(list, &parameters, &prefix, typer);
         found.push(CandidatePrefix {
             signature: CallSignatureCandidate {

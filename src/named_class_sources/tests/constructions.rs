@@ -263,7 +263,7 @@ fn unfinished_parent_uses_the_child_formal_and_rejects_its_uninitialized_receive
                 assert_eq!(sig.declarations[0].target.source, SourceId::from_index(1));
                 assert_eq!((sig.active_parameter, &*sig.parameters[0].name), (0, "id"));
                 assert!(
-                    matches!(sig.usage, crate::SourceConstructorUse::DirectParent { child } if child != sig.instance.symbol)
+                    matches!(sig.usage, crate::SourceConstructorUse::DirectParent { child } if child != sig.instance.as_named().unwrap().symbol)
                 );
             }
         }

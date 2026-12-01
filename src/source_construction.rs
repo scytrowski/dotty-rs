@@ -51,7 +51,7 @@ pub struct ResolvedConstructionSignature<'a> {
     /// Written invocation and canonical identities.
     pub construction: ResolvedSourceConstruction,
     /// Constructed source class, including its semantic name.
-    pub instance: &'a crate::SourceNamedType,
+    pub instance: &'a crate::SourceType,
     /// Strict formal parameters in declaration order.
     pub parameters: &'a [crate::SourceSignatureParameter],
     /// Source declarations in the same order as `parameters`, with field roles and formal IDs.

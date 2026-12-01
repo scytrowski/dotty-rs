@@ -761,12 +761,12 @@ let (site, info) = index.symbol_info_at(id, offset).ok_or("missing signature")?;
 assert_eq!(site.symbol, call.method);
 let dotty::SourceSymbolSignature::Method { parameters: Some(params), result, .. } = &info.signature
     else { panic!("ordinary method expected") };
-assert_eq!((&*params[0].name, &*params[0].ty.name, &*result.name), ("x", "Int", "Int"));
+assert_eq!((&*params[0].name, &*params[0].ty.as_named().unwrap().name, &*result.as_named().unwrap().name), ("x", "Int", "Int"));
 let cursor = offset + "only(".len() as u32;
 let signature = index.call_signature_at(id, cursor).ok_or("missing positional call")?;
 assert_eq!(signature.call.method, call.method);
 assert_eq!(signature.active_parameter, Some(0));
-assert_eq!(signature.parameters[0].ty.name.as_ref(), "Int");
+assert_eq!(signature.parameters[0].ty.as_named().unwrap().name.as_ref(), "Int");
 let arguments = index.call_arguments_at(id, offset).ok_or("missing checked call")?;
 let [argument] = &*arguments.written else { panic!("expected one argument") };
 assert_eq!(argument.ordinal, 0);
@@ -891,7 +891,7 @@ for (text, kind, declaration) in [
     assert_eq!(site.kind, kind);
     let (_, info) = index.symbol_info_at(id, offset).ok_or("missing type")?;
     let dotty::SourceSymbolSignature::Value(ty) = &info.signature else { panic!("value expected") };
-    assert_eq!((&*info.name, &*ty.name), ("count", "Int"));
+    assert_eq!((&*info.name, &*ty.as_named().unwrap().name), ("count", "Int"));
     assert_eq!(site.target.name.start(), text.find(declaration).unwrap() as u32);
     assert_eq!(index.references_to(site.symbol), &[site.usage.unwrap()]);
 }
@@ -1029,7 +1029,7 @@ for (text, selected) in [(original, 0), (edited.as_str(), 1), (original, 0)] {
     assert_eq!(signature.declarations[0], args.written[0].parameter);
     let kind = [dotty::ConstructorParameterKind::Val, dotty::ConstructorParameterKind::Var][selected];
     assert_eq!(signature.declarations[0].kind, kind);
-    assert_eq!(&*signature.parameters[0].ty.name, "Int");
+    assert_eq!(&*signature.parameters[0].ty.as_named().unwrap().name, "Int");
     let expected = &file.classes()[selected];
     assert_eq!((site.class, site.constructor), (expected.symbol, expected.constructor));
     assert_eq!(index.references_to(site.class), &[site.origin]);
@@ -1130,6 +1130,38 @@ for (text, param_class) in [(original, 0), (edit.as_str(), 1), (original, 0)] {
 }
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+## Retain structured types and polymorphic declarations
+
+The type fields of [`SourceSignatureParameter`], [`SourceSymbolSignature::Value`]
+and method results use [`SourceType`]. Match [`SourceType::kind`] to read
+simple named references, ordered type applications such as `Box[Box[Int]]`,
+unions, intersections, canonical class-owned type parameters, or polymorphic
+method parameter references. [`SourceType::as_named`] exposes the
+[`SourceNamedType`] leaf for clients using the simple named subset.
+Constructor instance views also use `SourceType`. Consumers previously reading
+`.name` or `.symbol` directly can use `as_named()` for a named leaf or match
+`kind`. Method patterns can inspect `type_parameters` or use `..`.
+Each view retains its original `TypeId`. Copied names and structure outlive
+the arenas, while IDs remain meaningful only within the original revision.
+
+A method signature's `type_parameters` preserves the leading `Poly` binder,
+parameter order, variance metadata, and lower and upper bounds. A reference
+to `T` keeps the exact binder and ordinal. Two methods declaring `T` therefore
+keep separate identities. Declaration queries can expose `def keep[T](x: T): T`.
+Checked and unfinished call signature queries cover ordinary monomorphic
+methods with one plain clause. Generic call instantiation and multi-clause
+signature help remain separate contracts.
+
+[`SourceType::capture`] projects an exact semantic type read-only and returns
+[`SourceTypeError`] for unsupported, unavailable, cyclic or over-budget data.
+Expansion allows at most 64 levels and 256 visited nodes per view, counting
+repeated structural children. [`SourceTypeParameter::capture_all`] shares
+that node budget across all parameters and their bounds. Binder references
+retain identity without recursively expanding the binder, so recursive bounds
+can be represented. Index queries retain their existing optional behavior for
+types outside this projection's subset. Clients choose how to render all
+these typed values, including parentheses and parameter bounds.
 
 ## Follow signature dependencies between source files
 
@@ -1318,7 +1350,7 @@ assert!(!parsed.diagnostics.is_empty());
 let pending = IncompleteCallIndex::build(&providers, [("Use.scala", parsed)], store, defs, Packages::new());
 let help = pending.at(id, text.len() as u32).unwrap();
 assert_eq!(help.active_parameter, 1);
-assert_eq!(help.candidates[0].parameters[1].ty.name.as_ref(), "Boolean");
+assert_eq!(help.candidates[0].parameters[1].ty.as_named().unwrap().name.as_ref(), "Boolean");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
