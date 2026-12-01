@@ -26,6 +26,20 @@ pub enum SourceTypeKind {
         /// Ordered arguments, preserving nesting and original type IDs.
         arguments: Box<[SourceType]>,
     },
+    /// A semantic union with its original operand order and nesting.
+    Union {
+        /// Left operand in the original type graph.
+        left: Box<SourceType>,
+        /// Right operand in the original type graph.
+        right: Box<SourceType>,
+    },
+    /// A semantic intersection with its original operand order and nesting.
+    Intersection {
+        /// Left operand in the original type graph.
+        left: Box<SourceType>,
+        /// Right operand in the original type graph.
+        right: Box<SourceType>,
+    },
 }
 
 /// Reason a semantic type cannot be projected into an owned source view.
@@ -50,7 +64,7 @@ impl std::error::Error for SourceTypeError {}
 
 impl SourceType {
     /// Copies the supported type structure and names from the original session.
-    /// Supports simple class and trait references and their type applications. Traversal is bounded
+    /// Supports simple class and trait references, type applications, unions and intersections. Traversal is bounded
     /// to 64 levels and 256 nodes, counting repeated visits to shared children.
     /// The store is borrowed read-only and an error returns no partial view.
     /// The caller must supply an ID from this store. Same-slot foreign IDs cannot
@@ -108,6 +122,21 @@ impl Capture<'_> {
                     .into_boxed_slice(),
             });
         }
+        match self.store.types.get(ty) {
+            Type::Or { left, right } => {
+                return Ok(SourceTypeKind::Union {
+                    left: Box::new(self.capture(*left)?),
+                    right: Box::new(self.capture(*right)?),
+                });
+            }
+            Type::And { left, right } => {
+                return Ok(SourceTypeKind::Intersection {
+                    left: Box::new(self.capture(*left)?),
+                    right: Box::new(self.capture(*right)?),
+                });
+            }
+            _ => {}
+        }
         SourceNamedType::capture(self.store, ty)
             .map(SourceTypeKind::Named)
             .ok_or(SourceTypeError::Unsupported(ty))
@@ -118,6 +147,39 @@ impl Capture<'_> {
 mod tests {
     use super::*;
     use crate::core::{Definitions, Type};
+
+    #[test]
+    fn unions_and_intersections_preserve_shape_without_normalizing() {
+        let (intersection, union, int, boolean, view) = {
+            let mut store = SemanticStore::new();
+            let defs = Definitions::bootstrap(&mut store);
+            let union = store.types.alloc(Type::Or {
+                left: defs.int,
+                right: defs.boolean,
+            });
+            let intersection = store.types.alloc(Type::And {
+                left: union,
+                right: defs.int,
+            });
+            (
+                intersection,
+                union,
+                defs.int,
+                defs.boolean,
+                SourceType::capture(&store, intersection).unwrap(),
+            )
+        };
+        assert_eq!(view.ty, intersection);
+        let SourceTypeKind::Intersection { left, right } = view.kind else {
+            panic!()
+        };
+        assert_eq!((left.ty, right.ty), (union, int));
+        let SourceTypeKind::Union { left, right } = left.kind else {
+            panic!()
+        };
+        assert_eq!((left.ty, right.ty), (int, boolean));
+        assert_eq!(&*left.as_named().unwrap().name, "Int");
+    }
 
     #[test]
     fn applications_preserve_nested_arguments_and_canonical_identity() {
