@@ -29,6 +29,7 @@ struct IndexedFile {
     calls: Vec<ResolvedSourceCall>,
     resolved_arguments: HashMap<u32, crate::ResolvedCallArguments>,
     first_arguments: HashMap<u32, u32>,
+    instantiations: HashMap<u32, crate::ResolvedCallInstantiation>,
     fields: Vec<ResolvedFieldAccess>,
     field_declarations: Vec<(SymbolId, SourceMemberTarget)>,
     method_declarations: Vec<(SymbolId, SourceMethodTarget)>,
@@ -362,6 +363,7 @@ impl ResolvedMemberIndex {
             let mut calls = Vec::new();
             let mut resolved_arguments = HashMap::new();
             let mut first_arguments = HashMap::new();
+            let mut instantiations = HashMap::new();
             let mut base_calls = HashMap::new();
             // A target navigation error is reported once when visiting its file.
             for site in sources
@@ -416,6 +418,13 @@ impl ResolvedMemberIndex {
                 else {
                     continue;
                 };
+                if checked.clause == 0
+                    && let Some(evidence) = checked.instantiation
+                    && let Some(view) =
+                        crate::ResolvedCallInstantiation::capture(call, evidence, store)
+                {
+                    instantiations.insert(call.origin.span().range().start(), view);
+                }
                 let Some(arguments) = crate::ResolvedCallArguments::capture(
                     call,
                     checked.clause,
@@ -542,6 +551,7 @@ impl ResolvedMemberIndex {
                     calls,
                     resolved_arguments,
                     first_arguments,
+                    instantiations,
                     fields,
                     field_declarations,
                     method_declarations,
@@ -700,6 +710,26 @@ impl ResolvedMemberIndex {
         parents
             .get(i)
             .filter(|p| p.origin.span().range().contains(offset))
+    }
+
+    /// Returns the typer's completed type substitution at a written source
+    /// method name token. The result belongs to this exact use, rather than only
+    /// its method symbol. Declaration queries keep their original generic binders.
+    /// Requires committed bodies and authenticated callee bindings. Unsupported
+    /// type projections, failed or unfinished calls and non-generic methods yield
+    /// `None`. Captures at most 256 type arguments, 64 value clauses and 256 total
+    /// value parameters, with the per-type limits of [`crate::SourceType::capture`].
+    /// The retained data borrows no semantic arenas and this lookup performs no typing.
+    pub fn call_instantiation_at(
+        &self,
+        source: SourceId,
+        offset: u32,
+    ) -> Option<&crate::ResolvedCallInstantiation> {
+        let call = self.call_at(source, offset)?;
+        self.files
+            .get(&source)?
+            .instantiations
+            .get(&call.origin.span().range().start())
     }
 
     /// Looks up the innermost complete method argument list at this UTF-8

@@ -71,3 +71,62 @@ fn explicit_generic_calls_navigate_to_the_exact_definition_and_references() {
         }
     }
 }
+
+#[test]
+fn each_generic_call_retains_its_own_substitution_and_the_original_declaration() {
+    use crate::core::TypeArgumentOrigin;
+    use crate::{SourceSymbolSignature, SourceTypeKind};
+    let provider = (
+        7,
+        "class Ops { def id[T](x: T): T = x; def keep[T](a: T)(b: Int): T = a; def contextual[T](x: T)(using n: Int): T = x }",
+    );
+    let text = "class Use { def a(o: Ops): Int = o.id(42); def b(o: Ops): Boolean = o.id(true); def c(o: Ops): Int = o.id[Int](7); def d(o: Ops): Int = o.keep(8)(2); def e(o: Ops): Int = o.contextual(9)(using 1) }";
+    for files in [[provider, (2, text)], [(2, text), provider]] {
+        let index = analyze(&files);
+        let source = SourceId::from_index(2);
+        let mut ids = Vec::new();
+        for (token, expected, origin, clauses) in [
+            ("id(42)", "Int", TypeArgumentOrigin::Inferred, 1),
+            ("id(true)", "Boolean", TypeArgumentOrigin::Inferred, 1),
+            ("id[Int](7)", "Int", TypeArgumentOrigin::Explicit, 1),
+            ("keep(8)", "Int", TypeArgumentOrigin::Inferred, 2),
+            ("contextual(9)", "Int", TypeArgumentOrigin::Inferred, 2),
+        ] {
+            let offset = text.find(token).unwrap() as u32;
+            let view = index
+                .call_instantiation_at(source, offset)
+                .unwrap_or_else(|| panic!("missing {token}"));
+            ids.push(view.call.method);
+            assert_eq!(view.origin, origin);
+            assert_eq!(view.clauses.len(), clauses);
+            assert_eq!(&*view.type_arguments[0].as_named().unwrap().name, expected);
+            assert_eq!(
+                &*view.clauses[0].parameters[0].ty.as_named().unwrap().name,
+                expected
+            );
+            assert_eq!(&*view.result.as_named().unwrap().name, expected);
+            let (_, declaration) = index.symbol_info_at(source, offset).unwrap();
+            let SourceSymbolSignature::Method {
+                ty,
+                type_parameters,
+                result,
+                ..
+            } = &declaration.signature
+            else {
+                panic!()
+            };
+            assert_eq!(*ty, view.binder);
+            assert_eq!(type_parameters.len(), 1);
+            assert!(
+                matches!(result.kind,SourceTypeKind::Parameter { binder,index:0,.. } if binder==view.binder)
+            );
+            assert!(
+                index
+                    .call_instantiation_at(source, view.call.origin.span().range().end())
+                    .is_none()
+            );
+        }
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(ids[0], ids[2]);
+    }
+}

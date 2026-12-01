@@ -131,6 +131,7 @@ pub(crate) struct CheckedApplication<'a> {
     pub clause: usize,
     pub first: crate::core::TreeId<crate::core::Untyped>,
     pub binding: Option<&'a NamedCallBinding>,
+    pub instantiation: Option<&'a crate::core::MethodInstantiation>,
 }
 
 // Authenticate every written application against its exact typed callee.
@@ -171,7 +172,8 @@ pub(crate) fn checked_application<'a>(
     let callee = bindings
         .named_call(bindings.get(source, first)?)
         .map_or(source_callee, |binding| binding.function);
-    let (method, mut next) = checked_callee(current, callee, source, ast, typed, bindings, store)?;
+    let (method, mut next, instantiation) =
+        checked_callee(current, callee, source, ast, typed, bindings, store)?;
     let mut binding = None;
     for (ordinal, &root) in chain.iter().rev().enumerate() {
         let TreeKind::Apply(app) = &ast.get(root).kind else {
@@ -227,20 +229,25 @@ pub(crate) fn checked_application<'a>(
         clause: chain.len() - 1,
         first: *chain.last()?,
         binding,
+        instantiation,
     })
 }
 
 // Resolve the exact method reference and substitution that produced this callee.
 // A source TypeApply is not interchangeable with another call's typed function.
-fn checked_callee(
+fn checked_callee<'a>(
     source_function: crate::core::TreeId<crate::core::Untyped>,
     function: crate::core::TreeId<crate::core::Typed>,
     source: crate::core::SourceId,
     ast: &crate::core::AstArena<crate::core::Untyped>,
     typed: &crate::core::AstArena<crate::core::Typed>,
-    bindings: &crate::core::SourceTypedIndex,
+    bindings: &'a crate::core::SourceTypedIndex,
     store: &SemanticStore,
-) -> Option<(SymbolId, crate::core::TypeId)> {
+) -> Option<(
+    SymbolId,
+    crate::core::TypeId,
+    Option<&'a crate::core::MethodInstantiation>,
+)> {
     use crate::core::{TermRefTarget, TreeKind, TypeArgumentOrigin};
     let source_reference = match &ast.try_get(source_function)?.kind {
         TreeKind::TypeApply(app) => app.function,
@@ -283,7 +290,7 @@ fn checked_callee(
         return (function == expected
             && reference == function
             && !matches!(ast.get(source_function).kind, TreeKind::TypeApply(_)))
-        .then_some((*method, declaration));
+        .then_some((*method, declaration, None));
     };
     let Type::Poly(poly) = store.types.try_get(declaration)? else {
         return None;
@@ -315,5 +322,5 @@ fn checked_callee(
     } else if function != reference {
         return None;
     }
-    Some((*method, instantiation.callable))
+    Some((*method, instantiation.callable, Some(instantiation)))
 }

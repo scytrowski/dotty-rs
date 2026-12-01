@@ -58,7 +58,7 @@ pub struct SourceSignatureParameter {
     pub ty: crate::SourceType,
 }
 
-/// One completed value parameter clause in a method declaration.
+/// One completed value parameter clause in a method signature.
 /// Names and types are owned. The binder and all referenced IDs belong to the
 /// original session. Empty clauses remain observable in declaration order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,44 +124,12 @@ impl SourceSymbolInfo {
                     ),
                     _ => (Box::default(), ty),
                 };
-                let mut clauses: Vec<SourceSignatureClause> = Vec::new();
-                let mut next = callable;
-                let mut ordinal = 0;
-                while let Some(Type::Method(method)) = store.types.try_get(next) {
-                    if clauses.len() == 64
-                        || clauses.iter().any(|clause| clause.ty == next)
-                        || ordinal + method.params.len() > 256
-                    {
-                        return None;
-                    }
-                    let parameters = method
-                        .params
-                        .iter()
-                        .enumerate()
-                        .map(|(i, p)| {
-                            if p.erased || p.varargs {
-                                return None;
-                            }
-                            Some(SourceSignatureParameter {
-                                default_getter: store.default_getter(id, ordinal + i),
-                                name: store.names.resolve(p.name.as_name().text()).into(),
-                                ty: crate::SourceType::capture(store, p.ty).ok()?,
-                            })
-                        })
-                        .collect::<Option<Box<[_]>>>()?;
-                    ordinal += method.params.len();
-                    clauses.push(SourceSignatureClause {
-                        ty: next,
-                        kind: method.kind,
-                        parameters,
-                    });
-                    next = method.result;
-                }
+                let (clauses, result) = capture_clauses(store, id, callable)?;
                 SourceSymbolSignature::Method {
                     ty,
                     type_parameters,
-                    clauses: clauses.into_boxed_slice(),
-                    result: crate::SourceType::capture(store, next).ok()?,
+                    clauses,
+                    result,
                 }
             }
             _ => return None,
@@ -171,4 +139,49 @@ impl SourceSymbolInfo {
             signature,
         })
     }
+}
+
+// Shared owned projection for declarations and the typer's exact substitutions.
+pub(crate) fn capture_clauses(
+    store: &SemanticStore,
+    id: SymbolId,
+    callable: TypeId,
+) -> Option<(Box<[SourceSignatureClause]>, crate::SourceType)> {
+    let mut clauses: Vec<SourceSignatureClause> = Vec::new();
+    let mut next = callable;
+    let mut ordinal = 0;
+    while let Some(Type::Method(method)) = store.types.try_get(next) {
+        if clauses.len() == 64
+            || clauses.iter().any(|clause| clause.ty == next)
+            || ordinal + method.params.len() > 256
+        {
+            return None;
+        }
+        let parameters = method
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if p.erased || p.varargs {
+                    return None;
+                }
+                Some(SourceSignatureParameter {
+                    default_getter: store.default_getter(id, ordinal + i),
+                    name: store.names.resolve(p.name.as_name().text()).into(),
+                    ty: crate::SourceType::capture(store, p.ty).ok()?,
+                })
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        ordinal += method.params.len();
+        clauses.push(SourceSignatureClause {
+            ty: next,
+            kind: method.kind,
+            parameters,
+        });
+        next = method.result;
+    }
+    Some((
+        clauses.into_boxed_slice(),
+        crate::SourceType::capture(store, next).ok()?,
+    ))
 }
