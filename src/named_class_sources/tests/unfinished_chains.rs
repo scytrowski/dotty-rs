@@ -149,3 +149,99 @@ fn a_bad_or_ambiguous_previous_list_does_not_produce_a_later_signature() {
         );
     }
 }
+
+#[test]
+fn known_generic_arguments_instantiate_every_clause_and_survive_the_session() {
+    use crate::core::TypeArgumentOrigin::{Explicit, Inferred};
+    let provider = "class Ops { def keep[T](a: T)(b: T)(using c: Int): T = a; def pair[A, B](a: A)(b: B): B = b }";
+    for (expression, origin, argument) in [
+        ("o.keep[Int](", Explicit, "Int"),
+        ("o.keep[Int](7)(", Explicit, "Int"),
+        ("o.keep(7)(", Inferred, "Int"),
+        ("o.keep(true)(", Inferred, "Boolean"),
+        ("o.keep(7)(8)(using ", Inferred, "Int"),
+    ] {
+        let (index, text) = index(provider, expression);
+        let help = index
+            .at(SourceId::from_index(2), text.len() as u32)
+            .unwrap();
+        let candidate = &help.candidates[0];
+        assert_eq!(candidate.type_argument_origin, Some(origin));
+        assert_ne!(candidate.ty, candidate.declaration_ty);
+        assert_eq!(
+            &*candidate.type_arguments[0].as_named().unwrap().name,
+            argument
+        );
+        for clause in &candidate.clauses[..2] {
+            assert_eq!(&*clause.parameters[0].ty.as_named().unwrap().name, argument);
+        }
+        assert_eq!(&*candidate.result.as_named().unwrap().name, argument);
+        if expression.contains(")(") {
+            let first = text.find(expression).unwrap() + expression.find('(').unwrap() + 1;
+            let earlier = index.at(SourceId::from_index(2), first as u32).unwrap();
+            assert!(std::ptr::eq(
+                candidate.signature,
+                earlier.candidates[0].signature
+            ));
+        }
+    }
+    let (index, text) = index(provider, "o.pair[Int, Boolean](7)(");
+    let help = index
+        .at(SourceId::from_index(2), text.len() as u32)
+        .unwrap();
+    let candidate = &help.candidates[0];
+    assert_eq!(
+        candidate
+            .type_arguments
+            .iter()
+            .map(|t| &*t.as_named().unwrap().name)
+            .collect::<Vec<_>>(),
+        ["Int", "Boolean"]
+    );
+    assert_eq!(
+        &*candidate.parameters[0].ty.as_named().unwrap().name,
+        "Boolean"
+    );
+    assert_eq!(&*candidate.result.as_named().unwrap().name, "Boolean");
+}
+
+#[test]
+fn unknown_or_invalid_generic_prefixes_are_not_guessed() {
+    let provider =
+        "class Ops { def keep[T](a: T)(b: T): T = a; def bounded[T <: Int](a: T)(b: Int): T = a }";
+    for expression in [
+        "o.keep(",
+        "o.keep(7, ",
+        "o.keep[Int](false)(",
+        "o.bounded[Boolean](",
+        "o.keep[Int, Boolean](",
+        "o.keep(7)(false",
+    ] {
+        let (index, text) = index(provider, expression);
+        assert!(
+            index
+                .at(SourceId::from_index(2), text.len() as u32)
+                .is_none(),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn completed_nested_generic_calls_keep_separate_substitutions_of_the_same_method() {
+    let provider =
+        "class Ops { def id[T](x: T): T = x; def both[A, B](a: A, b: B)(c: Int): Int = c }";
+    let (index, text) = index(provider, "o.both(o.id(1), o.id(true))(");
+    let first = index
+        .at(SourceId::from_index(2), text.find("1)").unwrap() as u32)
+        .unwrap();
+    let second = index
+        .at(SourceId::from_index(2), text.find("true)").unwrap() as u32)
+        .unwrap();
+    let a = &first.candidates[0];
+    let b = &second.candidates[0];
+    assert_eq!((a.method, a.declaration_ty), (b.method, b.declaration_ty));
+    assert_ne!(a.ty, b.ty);
+    assert_eq!(&*a.result.as_named().unwrap().name, "Int");
+    assert_eq!(&*b.result.as_named().unwrap().name, "Boolean");
+}

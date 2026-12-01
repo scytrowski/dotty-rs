@@ -217,7 +217,7 @@ pub(crate) fn checked_application<'a>(
 
 // Resolve the exact method reference and substitution that produced this callee.
 // A source TypeApply is not interchangeable with another call's typed function.
-fn checked_callee<'a>(
+pub(crate) fn checked_callee<'a>(
     source_function: crate::core::TreeId<crate::core::Untyped>,
     function: crate::core::TreeId<crate::core::Typed>,
     source: crate::core::SourceId,
