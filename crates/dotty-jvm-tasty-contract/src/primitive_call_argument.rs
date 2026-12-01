@@ -34,12 +34,24 @@ impl ArgumentAudit<'_> {
             .try_get(argument)
             .ok_or("stale primitive argument")?;
         if let TreeKind::Apply(call) = &node.kind {
-            if *expected != JvmType::Int
-                || !(node.ty == self.definitions.int
-                    || matches!(
-                        self.store.types.try_get(node.ty),
-                        Some(Type::Constant(dotty_core::types::Constant::Int(_)))
-                    ))
+            let result_matches = match expected {
+                JvmType::Int => {
+                    node.ty == self.definitions.int
+                        || matches!(
+                            self.store.types.try_get(node.ty),
+                            Some(Type::Constant(dotty_core::types::Constant::Int(_)))
+                        )
+                }
+                JvmType::Boolean => {
+                    node.ty == self.definitions.boolean
+                        || matches!(
+                            self.store.types.try_get(node.ty),
+                            Some(Type::Constant(dotty_core::types::Constant::Boolean(_)))
+                        )
+                }
+                _ => false,
+            };
+            if !result_matches
                 || call.kind != dotty_core::ast::ApplyKind::Regular
                 || call.args.len() != 1
             {
@@ -66,24 +78,62 @@ impl ArgumentAudit<'_> {
             {
                 return Err("argument operator prefix differs from its operand".into());
             }
-            let operators = self
-                .definitions
-                .int_primitive_operator_symbols(self.store)
-                .ok_or("missing canonical Int operators")?;
-            let opcode = [
-                (operators.plus, 0x60),
-                (operators.minus, 0x64),
-                (operators.multiply, 0x68),
-                (operators.divide, 0x6c),
-                (operators.remainder, 0x70),
-            ]
-            .into_iter()
-            .find_map(|(symbol, opcode)| (symbol == *target).then_some(opcode))
-            .ok_or("argument is not canonical Int arithmetic")?;
-            let left = self.take(select.qualifier, &JvmType::Int, pc, depth + 1)?;
-            let right = self.take(call.args[0], &JvmType::Int, pc, depth + 1)?;
-            take_factory_call_opcode(self.code, pc, opcode, "Int argument operator")?;
+            let opcode = if *expected == JvmType::Boolean {
+                let operators = self
+                    .definitions
+                    .boolean_primitive_operator_ids()
+                    .ok_or("missing canonical Boolean operators")?;
+                [
+                    (operators.eager_and, 0x7e),
+                    (operators.eager_or, 0x80),
+                    (operators.xor, 0x82),
+                ]
+                .into_iter()
+                .find_map(|(symbol, opcode)| (symbol == *target).then_some(opcode))
+                .ok_or("argument is not canonical eager Boolean logic")?
+            } else {
+                let operators = self
+                    .definitions
+                    .int_primitive_operator_symbols(self.store)
+                    .ok_or("missing canonical Int operators")?;
+                [
+                    (operators.plus, 0x60),
+                    (operators.minus, 0x64),
+                    (operators.multiply, 0x68),
+                    (operators.divide, 0x6c),
+                    (operators.remainder, 0x70),
+                ]
+                .into_iter()
+                .find_map(|(symbol, opcode)| (symbol == *target).then_some(opcode))
+                .ok_or("argument is not canonical Int arithmetic")?
+            };
+            let left = self.take(select.qualifier, expected, pc, depth + 1)?;
+            let right = self.take(call.args[0], expected, pc, depth + 1)?;
+            take_factory_call_opcode(self.code, pc, opcode, "primitive argument operator")?;
             return Ok(left.max(1 + right));
+        }
+        if let TreeKind::Select(select) = &node.kind
+            && let Some(Type::TermRef {
+                prefix,
+                target: TermRefTarget::Symbol(target),
+            }) = self.store.types.try_get(node.ty)
+            && self
+                .definitions
+                .boolean_primitive_operator_ids()
+                .is_some_and(|ops| ops.unary_not == *target)
+        {
+            if *expected != JvmType::Boolean
+                || self
+                    .ast
+                    .try_get(select.qualifier)
+                    .is_none_or(|n| n.ty != *prefix)
+            {
+                return Err("Boolean negation argument has a different type or prefix".into());
+            }
+            let peak = self.take(select.qualifier, &JvmType::Boolean, pc, depth + 1)?;
+            take_factory_call_opcode(self.code, pc, 0x04, "Boolean negation iconst_1")?;
+            take_factory_call_opcode(self.code, pc, 0x82, "Boolean negation ixor")?;
+            return Ok(peak.max(2));
         }
         if let TreeKind::Literal(literal) = &node.kind {
             let category_matches = matches!(

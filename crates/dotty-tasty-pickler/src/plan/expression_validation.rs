@@ -616,14 +616,15 @@ impl Validator<'_, '_> {
         })
     }
 
-    // Restrict call operands before reusing the ordinary Int expression
+    // Restrict call operands before reusing the ordinary primitive expression
     // validator. That validator also supports locals, calls and CFGs,
     // which do not belong to this straight-line argument contract.
-    fn int_call_argument_shape(
+    fn primitive_call_argument_shape(
         &mut self,
         source: TreeId<Untyped>,
         typed: TreeId<Typed>,
         method: &MethodPicklePlan,
+        value_type: TypeId,
         depth: usize,
         seen: &mut HashSet<TreeId<Typed>>,
     ) -> Result<(), PickleError> {
@@ -644,14 +645,24 @@ impl Validator<'_, '_> {
             .try_get(typed)
             .ok_or(PickleError::InvalidTypedTree { tree: typed })?;
         if let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) = &source_node.kind {
-            return self.int_call_argument_shape(parens.inner, typed, method, depth + 1, seen);
+            return self.primitive_call_argument_shape(
+                parens.inner,
+                typed,
+                method,
+                value_type,
+                depth + 1,
+                seen,
+            );
         }
         if !seen.insert(typed) {
             return Err(PickleError::RepeatedExpression { tree: typed });
         }
         match (&source_node.kind, &typed_node.kind) {
             (TreeKind::PhaseSpecific(UntypedNode::InfixOp(infix)), TreeKind::Apply(call))
-                if ["+", "-", "*", "/", "%"].contains(&self.name_text(infix.op.text())?)
+                if ((value_type == self.plan.definitions.int
+                    && ["+", "-", "*", "/", "%"].contains(&self.name_text(infix.op.text())?))
+                    || (value_type == self.plan.definitions.boolean
+                        && ["&", "|", "^"].contains(&self.name_text(infix.op.text())?)))
                     && call.kind == ApplyKind::Regular
                     && call.args.len() == 1 =>
             {
@@ -665,14 +676,35 @@ impl Validator<'_, '_> {
                         self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
                     );
                 };
-                self.int_call_argument_shape(
+                self.primitive_call_argument_shape(
                     infix.left,
                     select.qualifier,
                     method,
+                    value_type,
                     depth + 1,
                     seen,
                 )?;
-                self.int_call_argument_shape(infix.right, call.args[0], method, depth + 1, seen)
+                self.primitive_call_argument_shape(
+                    infix.right,
+                    call.args[0],
+                    method,
+                    value_type,
+                    depth + 1,
+                    seen,
+                )
+            }
+            (TreeKind::PhaseSpecific(UntypedNode::PrefixOp(prefix)), TreeKind::Select(select))
+                if value_type == self.plan.definitions.boolean
+                    && self.name_text(prefix.op.text())? == "!" =>
+            {
+                self.primitive_call_argument_shape(
+                    prefix.operand,
+                    select.qualifier,
+                    method,
+                    value_type,
+                    depth + 1,
+                    seen,
+                )
             }
             (
                 TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_)),
@@ -683,7 +715,7 @@ impl Validator<'_, '_> {
                 if matches!(self.ty(typed_node.ty)?, Type::TermRef { target: TermRefTarget::Symbol(symbol), .. }
                     if (method.parameter_clauses.iter().flatten().any(|p| p == symbol)
                         || self.symbol(*symbol)?.kind == SymbolKind::Field)
-                        && self.complete(*symbol)? == self.plan.definitions.int)
+                        && self.complete(*symbol)? == value_type)
                 {
                     Ok(())
                 } else {
@@ -978,7 +1010,13 @@ impl Validator<'_, '_> {
                     .ok_or(PickleError::InvalidTypedTree {
                         tree: typed_argument,
                     })?;
-            let ty = if matches!(typed.kind, TreeKind::Apply(_)) {
+            let boolean_not = matches!(typed.kind, TreeKind::Select(_))
+                && (matches!(
+                    source.kind,
+                    TreeKind::PhaseSpecific(UntypedNode::PrefixOp(_))
+                ) || matches!(self.ty(typed.ty)?, Type::TermRef { target: TermRefTarget::Symbol(symbol), .. }
+                        if p.definitions.boolean_primitive_operator_ids().is_some_and(|ops| ops.unary_not == *symbol)));
+            let ty = if matches!(typed.kind, TreeKind::Apply(_)) || boolean_not {
                 let expected = signature
                     .params
                     .get(index)
@@ -987,26 +1025,37 @@ impl Validator<'_, '_> {
                         role: TypeRole::Parameter,
                     })?
                     .ty;
-                if expected != p.definitions.int {
+                if ![p.definitions.int, p.definitions.boolean].contains(&expected) {
                     return Err(PickleError::BodyType {
                         tree: typed_argument,
                         ty: typed.ty,
                     });
                 }
-                self.int_call_argument_shape(
+                self.primitive_call_argument_shape(
                     source_argument,
                     typed_argument,
                     method,
+                    expected,
                     depth + 1,
                     &mut HashSet::new(),
                 )?;
-                self.validate_int_expression(
-                    source_argument,
-                    typed_argument,
-                    method,
-                    depth + 1,
-                    visited,
-                )?;
+                if expected == p.definitions.boolean {
+                    self.validate_if_condition(
+                        source_argument,
+                        typed_argument,
+                        method,
+                        depth + 1,
+                        visited,
+                    )?;
+                } else {
+                    self.validate_int_expression(
+                        source_argument,
+                        typed_argument,
+                        method,
+                        depth + 1,
+                        visited,
+                    )?;
+                }
                 expected
             } else if matches!(
                 (&source.kind, &typed.kind),

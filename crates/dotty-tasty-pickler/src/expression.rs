@@ -902,6 +902,15 @@ fn lower_expression_inner(
                         // Int arithmetic; reuse its existing expression projection.
                         return Ok(context.definitions().int);
                     }
+                    if (matches!(node.kind, TreeKind::Apply(_))
+                        && (node.ty == context.definitions().boolean
+                            || matches!(store.types.try_get(node.ty), Some(Type::Constant(Constant::Boolean(_))))))
+                        || (matches!(node.kind, TreeKind::Select(_))
+                            && matches!(store.types.try_get(node.ty), Some(Type::TermRef {target: TermRefTarget::Symbol(target), ..})
+                                if context.is_registered_boolean_unary_not_target(*target)?))
+                    {
+                        return Ok(context.definitions().boolean);
+                    }
                     if let TreeKind::Literal(literal) = &node.kind {
                         if !matches!(store.types.try_get(node.ty),Some(Type::Constant(value)) if value==&literal.value) {
                             return Err(PickleError::BodyType {tree:argument,ty:node.ty});
