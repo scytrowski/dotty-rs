@@ -78,6 +78,9 @@ pub use named_source::{
     ClassProjection, ClassProjectionError, NameSourceError, NamedClassSource, NamedSource,
 };
 
+mod call_recovery;
+pub use call_recovery::RecoveredMethodBody;
+
 mod class_preparation;
 pub use class_preparation::{ClassPreparation, PreparationDiagnostic};
 

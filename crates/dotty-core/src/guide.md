@@ -64,3 +64,10 @@ applications by tree identity, including empty lists. Nested operand calls and
 calls in a selected receiver remain outside that spine. The view borrows no
 arena but its IDs require the original parse. It does not establish that each
 application is a method clause; semantic callers validate that distinction.
+
+
+`SourceSemanticIndex` can withhold a canonical declaration's body before
+completion using `mark_body_unavailable`. This is target-independent
+availability metadata, separate from parser diagnostics. Derived identities
+cannot acquire this marker. Preserve it for the original source revision and
+build a new index after an edit; marking never revokes an already cached type.

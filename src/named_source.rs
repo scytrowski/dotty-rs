@@ -116,10 +116,26 @@ pub struct NamedSource {
 pub struct NamedClassSource {
     named: NamedSource,
     classes: Vec<SourceClass>,
-    navigation: OnceLock<Result<SourceFileCalls, DeclarationError>>,
+    navigation: OnceLock<Result<Box<SourceFileCalls>, DeclarationError>>,
+    pub(crate) recovered_bodies: Vec<crate::RecoveredMethodBody>,
 }
 
 impl NamedClassSource {
+    /// Method bodies admitted through bounded call recovery, in declaration order.
+    /// Their headers remain available for signature work; these bodies must be
+    /// skipped during ordinary checking. The parser findings remain authoritative.
+    /// Empty for a source prepared through the strict clean-input API.
+    pub fn recovered_bodies(&self) -> &[crate::RecoveredMethodBody] {
+        &self.recovered_bodies
+    }
+
+    pub(crate) fn record_recovered_body(&mut self, body: crate::RecoveredMethodBody) {
+        self.named
+            .index
+            .mark_body_unavailable(body.declaration.symbol);
+        self.recovered_bodies.push(body);
+    }
+
     /// Prepares direct-call navigation on first use and reuses the same index on
     /// subsequent queries. Shares the original parsed tokens and AST. Signature
     /// completion and class planning can skip this operation entirely.
@@ -128,8 +144,10 @@ impl NamedClassSource {
         self.navigation
             .get_or_init(|| {
                 SourceFileCalls::from_parse(&self.named.syntax, self.named.index(), self.classes())
+                    .map(Box::new)
             })
             .as_ref()
+            .map(Box::as_ref)
             .map_err(|e| *e)
     }
 
@@ -250,6 +268,7 @@ impl NamedSource {
                 named: self,
                 classes,
                 navigation: OnceLock::new(),
+                recovered_bodies: Vec::new(),
             }),
             Err(error) => Err(ClassProjectionError {
                 error,

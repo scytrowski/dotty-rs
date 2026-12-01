@@ -13,6 +13,13 @@ use crate::{
 pub enum MemberSignatureFailure {
     /// The requested symbol was ineligible or did not match the canonical declaration.
     InvalidMember(SymbolId),
+    /// Inference was withheld because this method's body is unavailable.
+    BodyUnavailable {
+        /// Original declaring source, class and member kind.
+        declaration: SourceDeclaration,
+        /// Canonical method requiring the unavailable body.
+        member: SymbolId,
+    },
     /// The selected field or method was rejected. The source owning the member
     /// and the actual site of a recursive failure can differ.
     Typing {
@@ -30,6 +37,13 @@ impl MemberSignatureFailure {
     ) -> Self {
         match error {
             MemberSignatureError::InvalidMember(id) => Self::InvalidMember(id),
+            MemberSignatureError::BodyUnavailable {
+                member,
+                declaration,
+            } => Self::BodyUnavailable {
+                member,
+                declaration,
+            },
             MemberSignatureError::Typing {
                 member,
                 declaration,
@@ -58,6 +72,13 @@ impl MemberSignatureFailure {
                 declaration,
                 report,
             } => (Some(declaration), crate::SemanticIssue::Typing(report)),
+            Self::BodyUnavailable {
+                member,
+                declaration,
+            } => (
+                Some(declaration),
+                crate::SemanticIssue::BodyUnavailable(member),
+            ),
             Self::InvalidMember(id) => (
                 sources.declarations().get(id),
                 crate::SemanticIssue::InvalidMember(id),

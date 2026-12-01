@@ -117,3 +117,13 @@ semantic data before that driver's typed arena is dropped. The outer application
 gets no checked mapping. Errors retain their original ADT and expression
 transactions restore failed attempts; successful semantic allocations remain in
 the disposable inspection session.
+
+
+A canonical method marked by `SourceSemanticIndex::mark_body_unavailable` can
+complete an intact declared result but cannot infer a result from that body.
+Completion returns the existing typed `MemberTypeUnavailable` cause, or
+`SignatureCompletion::BlockedOn` for an eligible dependency, including one in
+the same source. The facade classifies the unavailable provider as a terminal
+availability cause rather than a recursive cycle. Failed attempts retain the
+ordinary rollback guarantees. This contract does not parse recovery metadata or
+introduce a parser dependency into the typer.

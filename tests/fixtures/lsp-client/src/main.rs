@@ -580,6 +580,12 @@ fn render_semantic(report: &dotty::SemanticDiagnostic) -> SourceDiagnostic {
         dotty::SemanticIssue::InvalidClass(id) => {
             unlocated_error(&dotty::ClassHeaderError::InvalidClass(*id))
         }
+        dotty::SemanticIssue::BodyUnavailable(id) => SourceDiagnostic {
+            code: None,
+            severity: DiagnosticSeverity::Error,
+            message: format!("Source body unavailable: {id:?}"),
+            location: None,
+        },
         dotty::SemanticIssue::InvalidMember(id) => {
             unlocated_error(&dotty::MemberSignatureError::InvalidMember(*id))
         }

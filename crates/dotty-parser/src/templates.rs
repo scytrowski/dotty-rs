@@ -190,6 +190,7 @@ where
         delimiter_terminates: bool,
     ) -> TemplateBodyResult {
         let mut members = Vec::new();
+        let mut unclosed_call = None;
         self.consume_template_separators(closing);
         let self_val = self.parse_template_self();
         self.consume_template_separators(closing);
@@ -265,10 +266,21 @@ where
                 && (self.current().kind == TokenKind::Keyword(HardKeyword::Def)
                     || self.starts_definition_prefix());
             let diagnostics_start = self.diagnostics.len();
+            let calls_start = self.call_arguments.len();
             let statement = self
                 .with_secondary_constructor_allowed(allow_secondary_constructor, |parser| {
                     parser.parse_statement(Location::InBlock)
                 });
+            if let Some((relative, _)) = self.call_arguments[calls_start..]
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, list)| {
+                    list.unfinished.is_some() && !list.recovery_diagnostics.is_empty()
+                })
+            {
+                unclosed_call = Some(calls_start + relative);
+            }
             let ended_nested_indented_body = self.last_advance_was_outdent;
             match statement {
                 crate::statements::ParsedStatement::Definition(tree)
@@ -331,12 +343,29 @@ where
                 // next statement/member, including inside a braced template
                 // where the outer body itself has no layout delimiter.
             } else if !self.template_body_ended(closing) {
+                let separator_start = self.diagnostics.len();
+                let boundary = self.current().span.start();
                 self.recover_statement_separator(
                     diagnostics_start,
                     ParseIssue::Template(TemplateIssue::ExpectedMemberSeparator {
                         found: self.current().kind,
                     }),
                 );
+                // A missing physical ')' keeps suppressing layout newlines in
+                // later members. Preserve the active recovery's provenance for
+                // those separator cascades, but never claim a same-line error.
+                let newline = dotty_core::TextRange::new(self.last_real_token_end, boundary)
+                    .ok()
+                    .and_then(|range| self.source.slice(range).ok())
+                    .is_some_and(|text| text.chars().any(dotty_core::is_line_break_char));
+                if self.diagnostics.len() == separator_start + 1
+                    && let Some(owner) = unclosed_call
+                    && (self.call_arguments[owner].range.end() == boundary || newline)
+                {
+                    let mut owners = self.call_arguments[owner].recovery_diagnostics.to_vec();
+                    owners.push(separator_start);
+                    self.call_arguments[owner].recovery_diagnostics = owners.into_boxed_slice();
+                }
                 self.consume_template_separators(closing);
             }
         }

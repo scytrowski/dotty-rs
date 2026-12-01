@@ -15,6 +15,14 @@ use crate::{SourceDeclaration, SourceDeclarationIndex, TypingDiagnostic};
 pub enum MemberSignatureError {
     /// The symbol is outside the member batch or disagrees with the supplied naming inputs.
     InvalidMember(SymbolId),
+    /// An intact declaration requires inference from an unavailable source body.
+    /// Original syntax findings remain in the prepared file's recovery records.
+    BodyUnavailable {
+        /// Method whose inferred result cannot be completed in this revision.
+        member: SymbolId,
+        /// Canonical declaration in the original naming session.
+        declaration: SourceDeclaration,
+    },
     /// The typer rejected the member in its declaring class and source.
     Typing {
         /// Declaration or member rejected by the current completion or typing operation.
@@ -91,7 +99,9 @@ impl MemberSignatureError {
         ast_for: impl FnOnce(SourceId) -> Option<&'a AstArena<Untyped>>,
     ) -> TypingDiagnostic {
         match self {
-            Self::InvalidMember(_) => TypingDiagnostic::error(self.to_string(), None),
+            Self::InvalidMember(_) | Self::BodyUnavailable { .. } => {
+                TypingDiagnostic::error(self.to_string(), None)
+            }
             Self::Typing { error, .. } => TypingDiagnostic::from_typer(error, ast_for),
         }
     }
@@ -100,6 +110,9 @@ impl MemberSignatureError {
 impl fmt::Display for MemberSignatureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::BodyUnavailable { member, .. } => {
+                write!(f, "source body unavailable for {member:?}")
+            }
             Self::InvalidMember(id) => write!(f, "invalid source member {id:?}"),
             Self::Typing {
                 member,
@@ -120,7 +133,7 @@ impl std::error::Error for MemberSignatureError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Typing { error, .. } => Some(error),
-            Self::InvalidMember(_) => None,
+            Self::InvalidMember(_) | Self::BodyUnavailable { .. } => None,
         }
     }
 }
@@ -184,6 +197,15 @@ pub(crate) fn try_complete_selected_member(
         || node.position.is_some_and(|pos| pos.source() != source)
     {
         return Err(invalid());
+    }
+
+    if index.body_is_unavailable(member)
+        && matches!(&node.kind, TreeKind::DefDef(def) if matches!(ast.try_get(def.tpt).map(|n| &n.kind), Some(TreeKind::TypeTree(_))))
+    {
+        return Err(MemberSignatureError::BodyUnavailable {
+            member,
+            declaration,
+        });
     }
 
     SourceTyper::new(ast, source, index, store, definitions, packages)

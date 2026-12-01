@@ -540,6 +540,7 @@ mod tests {
     mod own_fields;
     mod parameters;
     mod parent_navigation;
+    mod recovered_bodies;
     mod rejected_calls;
     mod retained_types;
     mod unfinished_chains;

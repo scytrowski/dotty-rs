@@ -49,6 +49,13 @@ pub struct CallArgumentList {
     /// Original application in the parse arena when its closing parenthesis is
     /// missing. Only the first `arguments.len()` argument trees are written.
     pub unfinished: Option<TreeId<Untyped>>,
+    /// Indices into this parse's original `ParseResult::diagnostics` attributed
+    /// to recovery of this unfinished application. Includes template separator
+    /// cascades on physical newlines while the call remains unclosed.
+    /// These indices describe provenance, not safe semantic admission. They are
+    /// empty for completed lists and are cleared by `Parser::take_diagnostics`.
+    /// Keep the original diagnostic ordering and parse arena when using them.
+    pub recovery_diagnostics: Box<[usize]>,
     pub(crate) includes_end: bool,
     pub(crate) comma_ends: Box<[u32]>,
     pub(crate) parent: Option<usize>,
@@ -125,6 +132,17 @@ impl SourceCallArguments {
         self.0.iter()
     }
 
+    /// Finds the canonical unfinished application responsible for this original
+    /// parser diagnostic. The diagnostic's range may be on the next declaration;
+    /// it must not be used to infer ownership. Unattributed diagnostics yield
+    /// `None`. This is bounded call recovery evidence, not general syntax validity.
+    pub fn recovery_owner(&self, diagnostic: usize) -> Option<TreeId<Untyped>> {
+        self.0
+            .iter()
+            .find(|list| list.recovery_diagnostics.binary_search(&diagnostic).is_ok())
+            .map(|list| list.application)
+    }
+
     /// Visits unfinished lists with an intact argument prefix in opening-token
     /// order. Inspect `positional` to exclude named or contextual arguments.
     pub fn unfinished_lists(&self) -> impl Iterator<Item = &CallArgumentList> {
@@ -154,6 +172,92 @@ mod tests {
             ContextualScanner::new(text).unwrap(),
             &mut NameInterner::new(),
         )
+    }
+
+    #[test]
+    fn an_unclosed_call_keeps_newline_separator_cascades_in_the_same_template() {
+        for (separator, claimed) in [("\n", true), (" ", false)] {
+            let text = format!(
+                "class A {{ def editing(): Int = f(\n def a(): Int = 1{separator}def b(): Int = 2\n}}"
+            );
+            let parsed = crate::parse_compilation_unit(
+                SourceText::new(&text).unwrap(),
+                SourceId::from_index(1),
+                ContextualScanner::new(&text).unwrap(),
+                &mut NameInterner::new(),
+            );
+            assert_eq!(parsed.diagnostics.len(), 4);
+            let last = parsed.diagnostics.len() - 1;
+            assert_eq!(
+                parsed.call_arguments.recovery_owner(last).is_some(),
+                claimed,
+                "{separator:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn recovered_call_owns_diagnostics_at_the_following_definition() {
+        for suffix in ["(", "(using ", "(right = "] {
+            let text = format!(
+                "class Use {{\n def before(): Int = 7\n def editing(): Int = add(1){suffix}\n def after(): Int = 8\n}}"
+            );
+            let mut names = NameInterner::new();
+            let parsed = crate::parse_compilation_unit(
+                SourceText::new(&text).unwrap(),
+                SourceId::from_index(1),
+                ContextualScanner::new(&text).unwrap(),
+                &mut names,
+            );
+            let list = parsed.call_arguments.unfinished_lists().next().unwrap();
+            assert_eq!(
+                parsed.diagnostics.len(),
+                3,
+                "{suffix}: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(&*list.recovery_diagnostics, &[0, 1, 2]);
+            for (i, d) in parsed.diagnostics.iter().enumerate() {
+                assert_eq!(
+                    &text[d.span().start() as usize..d.span().end() as usize],
+                    "def"
+                );
+                assert_eq!(
+                    parsed.call_arguments.recovery_owner(i),
+                    Some(list.application)
+                );
+            }
+            let methods: Vec<_> = parsed
+                .ast
+                .iter()
+                .filter_map(|(_, n)| match &n.kind {
+                    TreeKind::DefDef(d) => Some(names.resolve(d.name.as_name().text())),
+                    _ => None,
+                })
+                .collect();
+            assert!(methods.contains(&"before") && methods.contains(&"after"));
+            assert!(parsed.call_arguments.recovery_owner(3).is_none());
+        }
+    }
+
+    #[test]
+    fn call_recovery_does_not_claim_unrelated_syntax_or_a_missing_class_closer() {
+        let text = "class Use { val n: Int 1; def editing(): Int = add(";
+        let parsed = crate::parse_compilation_unit(
+            SourceText::new(text).unwrap(),
+            SourceId::from_index(1),
+            ContextualScanner::new(text).unwrap(),
+            &mut NameInterner::new(),
+        );
+        assert_eq!(parsed.call_arguments.recovery_owner(0), None);
+        assert_eq!(
+            parsed
+                .call_arguments
+                .recovery_owner(parsed.diagnostics.len() - 1),
+            None
+        );
+        let list = parsed.call_arguments.unfinished_lists().next().unwrap();
+        assert_eq!(list.recovery_diagnostics.len(), 2);
     }
 
     #[test]

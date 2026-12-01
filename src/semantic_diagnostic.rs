@@ -32,6 +32,10 @@ pub enum SemanticIssue {
     InvalidClass(SymbolId),
     /// Requested symbol rejected as a member of the selected declarations.
     InvalidMember(SymbolId),
+    /// Signature inference was withheld for an unavailable source body. This is
+    /// an availability cause, not a new typer error or duplicate syntax marker.
+    /// The original typed syntax findings belong to source preparation.
+    BodyUnavailable(SymbolId),
 }
 
 /// Owned report that remains inspectable after the typing store and ASTs are
@@ -54,7 +58,7 @@ impl SemanticDiagnostic {
     pub fn member(&self) -> Option<SymbolId> {
         match &self.issue {
             SemanticIssue::Typing(report) => report.member(),
-            SemanticIssue::InvalidMember(id) => Some(*id),
+            SemanticIssue::InvalidMember(id) | SemanticIssue::BodyUnavailable(id) => Some(*id),
             _ => None,
         }
     }
