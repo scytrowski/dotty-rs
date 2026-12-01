@@ -1,6 +1,6 @@
 //! Owned projections of semantic types for clients retaining analysis results.
 use crate::SourceNamedType;
-use crate::core::{SemanticStore, Type, TypeId};
+use crate::core::{SemanticStore, SymbolId, SymbolKind, Type, TypeId, TypeRefTarget, Variance};
 
 /// An owned view of a type from one semantic session.
 /// IDs retain their original meaning only with that session's stores. The
@@ -19,6 +19,22 @@ pub struct SourceType {
 pub enum SourceTypeKind {
     /// A class or trait reference with no prefix or a package prefix.
     Named(SourceNamedType),
+    /// A canonical class-owned type parameter referenced by symbol.
+    TypeParameter {
+        /// Exact declaration in the original symbol table.
+        symbol: SymbolId,
+        /// Copied semantic parameter name.
+        name: Box<str>,
+    },
+    /// A type parameter reference inside a polymorphic method binder.
+    Parameter {
+        /// Exact enclosing `Type::Poly` identity.
+        binder: TypeId,
+        /// Zero-based ordinal in that binder.
+        index: u32,
+        /// Copied name of the referenced parameter.
+        name: Box<str>,
+    },
     /// A type constructor with its semantic arguments in declaration order.
     Applied {
         /// Exact constructor view.
@@ -53,6 +69,80 @@ pub enum SourceTypeError {
     LimitExceeded(TypeId),
     /// A structural child refers to a node already being expanded.
     Cycle(TypeId),
+    /// A parameter reference has an unavailable, unsupported or out-of-range binder.
+    InvalidParameter {
+        /// Reported binder identity.
+        binder: TypeId,
+        /// Reported zero-based ordinal.
+        index: u32,
+    },
+}
+
+/// A type parameter and its bounds from an exact polymorphic method binder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceTypeParameter {
+    /// Original `Type::Poly` binder.
+    pub binder: TypeId,
+    /// Ordinal matching `Type::ParamRef::index`.
+    pub index: u32,
+    /// Copied semantic name.
+    pub name: Box<str>,
+    /// Lower bound from the semantic declaration.
+    pub low: SourceType,
+    /// Upper bound from the semantic declaration.
+    pub high: SourceType,
+    /// Declaration variance preserved from the original parameter.
+    pub declared_variance: Option<Variance>,
+}
+
+impl SourceTypeParameter {
+    /// Captures the ordered parameters of a `Type::Poly` in the same session.
+    /// Bounds use the same supported subset as [`SourceType::capture`]. Parameter
+    /// references keep their binder and ordinal, including in recursive bounds.
+    /// A shared budget of 256 nodes and 64 levels bounds the complete list.
+    /// An error returns no partial list and leaves the store unchanged.
+    pub fn capture_all(
+        store: &SemanticStore,
+        binder: TypeId,
+    ) -> Result<Box<[Self]>, SourceTypeError> {
+        let ty = store
+            .types
+            .try_get(binder)
+            .ok_or(SourceTypeError::Unavailable(binder))?;
+        let Type::Poly(poly) = ty else {
+            return Err(SourceTypeError::Unsupported(binder));
+        };
+        let mut capture = Capture {
+            store,
+            remaining: 256,
+            active: Vec::new(),
+        };
+        let mut result = Vec::new();
+        for (index, param) in poly.params.iter().enumerate() {
+            if capture.remaining == 0 {
+                return Err(SourceTypeError::LimitExceeded(binder));
+            }
+            capture.remaining -= 1;
+            let name = store
+                .names
+                .try_resolve(param.name.as_name().text())
+                .ok_or(SourceTypeError::Unsupported(binder))?;
+            let Some(Type::Bounds { low, high }) = store.types.try_get(param.bounds) else {
+                return Err(SourceTypeError::Unsupported(param.bounds));
+            };
+            result.push(Self {
+                binder,
+                index: index
+                    .try_into()
+                    .map_err(|_| SourceTypeError::LimitExceeded(binder))?,
+                name: name.into(),
+                low: capture.capture(*low)?,
+                high: capture.capture(*high)?,
+                declared_variance: param.declared_variance,
+            });
+        }
+        Ok(result.into_boxed_slice())
+    }
 }
 
 impl std::fmt::Display for SourceTypeError {
@@ -64,7 +154,7 @@ impl std::error::Error for SourceTypeError {}
 
 impl SourceType {
     /// Copies the supported type structure and names from the original session.
-    /// Supports simple class and trait references, type applications, unions and intersections. Traversal is bounded
+    /// Supports simple class and trait references, type applications, unions, intersections and type parameter references. Traversal is bounded
     /// to 64 levels and 256 nodes, counting repeated visits to shared children.
     /// The store is borrowed read-only and an error returns no partial view.
     /// The caller must supply an ID from this store. Same-slot foreign IDs cannot
@@ -112,6 +202,51 @@ impl Capture<'_> {
     }
 
     fn kind(&mut self, ty: TypeId) -> Result<SourceTypeKind, SourceTypeError> {
+        match self.store.types.get(ty) {
+            Type::ParamRef { binder, index } => {
+                let Some(Type::Poly(poly)) = self.store.types.try_get(*binder) else {
+                    return Err(SourceTypeError::InvalidParameter {
+                        binder: *binder,
+                        index: *index,
+                    });
+                };
+                let param =
+                    poly.params
+                        .get(*index as usize)
+                        .ok_or(SourceTypeError::InvalidParameter {
+                            binder: *binder,
+                            index: *index,
+                        })?;
+                let name = self
+                    .store
+                    .names
+                    .try_resolve(param.name.as_name().text())
+                    .ok_or(SourceTypeError::Unsupported(ty))?;
+                return Ok(SourceTypeKind::Parameter {
+                    binder: *binder,
+                    index: *index,
+                    name: name.into(),
+                });
+            }
+            Type::TypeRef {
+                prefix,
+                target: TypeRefTarget::Symbol(symbol),
+            } if matches!(self.store.types.try_get(*prefix), Some(Type::NoPrefix))
+                && self.store.symbols.contains(*symbol)
+                && self.store.symbols.get(*symbol).kind == SymbolKind::TypeParameter =>
+            {
+                let name = self
+                    .store
+                    .names
+                    .try_resolve(self.store.symbols.get(*symbol).name.text())
+                    .ok_or(SourceTypeError::Unsupported(ty))?;
+                return Ok(SourceTypeKind::TypeParameter {
+                    symbol: *symbol,
+                    name: name.into(),
+                });
+            }
+            _ => {}
+        }
         if let Type::Applied { tycon, args } = self.store.types.get(ty) {
             return Ok(SourceTypeKind::Applied {
                 constructor: Box::new(self.capture(*tycon)?),
@@ -147,6 +282,137 @@ impl Capture<'_> {
 mod tests {
     use super::*;
     use crate::core::{Definitions, Type};
+
+    #[test]
+    fn same_named_method_parameters_keep_distinct_binders_after_analysis() {
+        let captured = {
+            use crate::core::{Packages, SourceId, SymbolInfo};
+            let mut store = SemanticStore::new();
+            let defs = Definitions::bootstrap(&mut store);
+            let mut packages = Packages::new();
+            let source = SourceId::from_index(7);
+            let text = "class C { def keep[T](x: T): T = x; def other[T](x: T): T = x }";
+            let file = crate::parse_source(source, text, Default::default())
+                .unwrap()
+                .bind(&mut store.names)
+                .name("C.scala", &mut store, &mut packages)
+                .unwrap()
+                .into_classes(&store)
+                .unwrap();
+            let class = &file.classes()[0];
+            let mut typer = crate::typer::SourceTyper::new(
+                file.ast(),
+                source,
+                file.index(),
+                &mut store,
+                defs,
+                &packages,
+            );
+            for symbol in [class.constructor, class.symbol]
+                .into_iter()
+                .chain(class.methods().map(|m| m.symbol))
+            {
+                typer.complete_symbol(symbol).unwrap();
+            }
+            drop(typer);
+            class
+                .methods()
+                .map(|method| {
+                    let SymbolInfo::Complete(binder) = store.symbols.info(method.symbol) else {
+                        panic!()
+                    };
+                    let Type::Poly(poly) = store.types.get(*binder) else {
+                        panic!()
+                    };
+                    let Type::Method(inner) = store.types.get(poly.result) else {
+                        panic!()
+                    };
+                    let params = SourceTypeParameter::capture_all(&store, *binder).unwrap();
+                    assert_eq!(
+                        (params[0].low.ty, params[0].high.ty),
+                        (defs.nothing_type, defs.any_type)
+                    );
+                    let argument = SourceType::capture(&store, inner.params[0].ty).unwrap();
+                    let result = SourceType::capture(&store, inner.result).unwrap();
+                    (*binder, params, argument, result)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(captured[0].0, captured[1].0);
+        for (binder, params, argument, result) in captured {
+            assert_eq!(
+                (params[0].binder, params[0].index, &*params[0].name),
+                (binder, 0, "T")
+            );
+            for view in [argument, result] {
+                assert!(
+                    matches!(view.kind, SourceTypeKind::Parameter { binder: id, index: 0, ref name }
+                    if id == binder && &**name == "T")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn recursive_bounds_keep_parameter_edges_and_reject_invalid_ordinals() {
+        use crate::core::{PolyType, TypeName, TypeParam};
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let binder = store.types.reserve();
+        let parameter = store.types.alloc(Type::ParamRef {
+            binder: binder.id(),
+            index: 0,
+        });
+        let high = store.types.alloc(Type::Applied {
+            tycon: defs.object_type,
+            args: vec![parameter],
+        });
+        let bounds = store.types.alloc(Type::Bounds {
+            low: defs.nothing_type,
+            high,
+        });
+        let name = TypeName::new(store.names.intern("T"));
+        store.types.fill(
+            binder,
+            Type::Poly(PolyType {
+                params: vec![TypeParam {
+                    name,
+                    bounds,
+                    declared_variance: None,
+                }],
+                result: defs.int,
+            }),
+        );
+        let captured = SourceTypeParameter::capture_all(&store, binder.id()).unwrap();
+        let SourceTypeKind::Applied { arguments, .. } = &captured[0].high.kind else {
+            panic!()
+        };
+        assert!(
+            matches!(arguments[0].kind, SourceTypeKind::Parameter { binder: id, index: 0, .. } if id == binder.id())
+        );
+        let invalid = store.types.alloc(Type::ParamRef {
+            binder: binder.id(),
+            index: 1,
+        });
+        assert_eq!(
+            SourceType::capture(&store, invalid),
+            Err(SourceTypeError::InvalidParameter {
+                binder: binder.id(),
+                index: 1
+            })
+        );
+        let invalid = store.types.alloc(Type::ParamRef {
+            binder: defs.int,
+            index: 0,
+        });
+        assert_eq!(
+            SourceType::capture(&store, invalid),
+            Err(SourceTypeError::InvalidParameter {
+                binder: defs.int,
+                index: 0
+            })
+        );
+    }
 
     #[test]
     fn unions_and_intersections_preserve_shape_without_normalizing() {
