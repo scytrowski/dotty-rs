@@ -110,7 +110,7 @@ fn unfinished_and_checked_signatures_keep_the_same_defaulted_declaration() {
             query
                 .defaulted
                 .iter()
-                .map(|d| (d.formal, d.getter))
+                .map(|d| (d.ordinal, d.getter))
                 .collect::<Vec<_>>(),
             defaults
                 .iter()

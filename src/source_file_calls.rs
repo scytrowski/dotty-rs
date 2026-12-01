@@ -33,9 +33,8 @@ pub struct ResolvedSourceCall {
     pub target: SourceMethodTarget,
 }
 
-pub(crate) struct CheckedFileCall<'a> {
+pub(crate) struct CheckedFileCall {
     pub call: ResolvedSourceCall,
-    pub binding: Option<&'a crate::core::NamedCallBinding>,
     pub tree: TreeId<Untyped>,
 }
 
@@ -216,7 +215,19 @@ impl SourceFileCalls {
             return None;
         }
         let bindings = bindings(self.class_at(name.start())?)?;
-        crate::jvm_class_plan::selected_method(bindings, call, ast, typed_ast, store)
+        crate::jvm_class_plan::selected_method(bindings, call, ast, typed_ast, store).or_else(
+            || {
+                let checked = crate::source_call_bindings::checked_application(
+                    call,
+                    self.call_names().source(),
+                    ast,
+                    typed_ast,
+                    bindings,
+                    store,
+                )?;
+                Some((checked.method, checked.binding))
+            },
+        )
     }
 
     /// Follows a checked source call to the defining file, declaration and name token.
@@ -382,9 +393,9 @@ impl crate::NamedClassSources<'_> {
         bodies: &'a crate::CheckedClassBodies,
         typed_ast: &AstArena<Typed>,
         store: &SemanticStore,
-    ) -> impl Iterator<Item = Result<CheckedFileCall<'a>, DeclarationError>> {
+    ) -> impl Iterator<Item = Result<CheckedFileCall, DeclarationError>> {
         calls.call_names().iter().filter_map(move |entry| {
-            let (method, formals) =
+            let (method, _) =
                 calls.method_for_call(entry, caller.ast(), typed_ast, store, |owner| {
                     bodies.bindings(owner)
                 })?;
@@ -393,7 +404,6 @@ impl crate::NamedClassSources<'_> {
                 .map(|result| {
                     result.map(|call| CheckedFileCall {
                         call,
-                        binding: formals,
                         tree: entry.1,
                     })
                 })

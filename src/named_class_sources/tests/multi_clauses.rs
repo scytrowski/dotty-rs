@@ -164,3 +164,134 @@ fn navigation_keeps_all_clause_reads_and_annotations_when_a_sibling_fails() {
             .is_none()
     );
 }
+
+#[test]
+fn written_lists_retain_the_selected_method_and_clause_parameters() {
+    let text = "class C { def add(a: Int)(b: Int, c: Int)(using d: Int): Int = a + b + c + d; def add(a: Boolean)(b: Int, c: Int)(using d: Int): Int = b + c + d; def run(): Int = add(1)(2, 3)(using 4); def inferred(using d: Int): Int = add(5)(6, 7) }";
+    let (index, source, method) = {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let file = named(7, text, &mut store, &mut packages);
+        let sources = NamedClassSources::new([&file], &store).unwrap();
+        let mut arena = prepare_bodies(&sources, &mut store, defs, &packages);
+        let (body, report) = sources
+            .check_class_body(
+                file.classes()[0].symbol,
+                &mut store,
+                defs,
+                &packages,
+                &mut arena,
+                NoResolver,
+            )
+            .into_parts();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let mut bodies = CheckedClassBodies::default();
+        bodies.record(body).unwrap();
+        (
+            ResolvedMemberIndex::build(&sources, &bodies, &arena, &store),
+            file.source(),
+            file.classes()[0].methods().next().unwrap().symbol,
+        )
+    };
+    for (token, clause, ordinal, name) in [
+        ("1)", 0, 0, "a"),
+        ("2,", 1, 0, "b"),
+        ("3)", 1, 1, "c"),
+        ("4)", 2, 0, "d"),
+        ("5)", 0, 0, "a"),
+        ("6,", 1, 0, "b"),
+        ("7)", 1, 1, "c"),
+    ] {
+        let offset = text.rfind(token).unwrap() as u32;
+        let arguments = index
+            .call_clause_arguments_at(source, offset)
+            .unwrap_or_else(|| panic!("missing {token}"));
+        assert_eq!((arguments.call.method, arguments.clause), (method, clause));
+        let p = arguments.written[ordinal].parameter;
+        assert_eq!((p.method, p.clause, p.ordinal), (method, clause, ordinal));
+        assert_eq!(
+            &text[p.target.name.start() as usize..p.target.name.end() as usize],
+            name
+        );
+    }
+    let call = text.rfind("add(5)").unwrap() as u32;
+    assert_eq!(index.call_arguments_at(source, call).unwrap().clause, 0);
+}
+
+#[test]
+fn application_evidence_rejects_another_methods_typed_application() {
+    use crate::core::{SourceTypedIndex, TreeKind};
+    let text = "class C { def first(a: Int)(b: Int): Int = a + b; def second(a: Int)(b: Int): Int = b; def run(): Int = first(1)(2) + second(3)(4) }";
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = named(7, text, &mut store, &mut packages);
+    let sources = NamedClassSources::new([&file], &store).unwrap();
+    let mut arena = prepare_bodies(&sources, &mut store, defs, &packages);
+    let (body, report) = sources
+        .check_class_body(
+            file.classes()[0].symbol,
+            &mut store,
+            defs,
+            &packages,
+            &mut arena,
+            NoResolver,
+        )
+        .into_parts();
+    assert!(report.errors.is_empty());
+    let mut bodies = CheckedClassBodies::default();
+    bodies.record(body).unwrap();
+    let bindings = bodies.bindings(file.classes()[0].symbol).unwrap();
+    let calls: Vec<_> = file.named().syntax().call_names.iter().collect();
+    let first = calls
+        .iter()
+        .find(|(name, _)| name.start() as usize == text.find("first(1)").unwrap())
+        .unwrap()
+        .1;
+    let second = calls
+        .iter()
+        .find(|(name, _)| name.start() as usize == text.find("second(3)").unwrap())
+        .unwrap()
+        .1;
+    assert!(
+        crate::source_call_bindings::checked_application(
+            first,
+            file.source(),
+            file.ast(),
+            &arena,
+            bindings,
+            &store
+        )
+        .is_some()
+    );
+    let TreeKind::Apply(app) = &file.ast().get(first).kind else {
+        panic!()
+    };
+    let mut forged = SourceTypedIndex::new();
+    forged
+        .insert(
+            file.source(),
+            app.function,
+            bindings.get(file.source(), app.function).unwrap(),
+        )
+        .unwrap();
+    forged
+        .insert(
+            file.source(),
+            first,
+            bindings.get(file.source(), second).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        crate::source_call_bindings::checked_application(
+            first,
+            file.source(),
+            file.ast(),
+            &arena,
+            &forged,
+            &store
+        )
+        .is_none()
+    );
+}

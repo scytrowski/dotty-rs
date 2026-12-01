@@ -1,8 +1,6 @@
 //! Declaration identities and written tokens at a committed ordinary call.
 
-use crate::core::{
-    MethodKind, NamedCallBinding, SemanticStore, SymbolId, SymbolInfo, TextRange, Type,
-};
+use crate::core::{NamedCallBinding, SemanticStore, SymbolId, SymbolInfo, TextRange, Type};
 use crate::parser::CallArgumentList;
 use crate::{ResolvedSourceCall, SourceMethodParameter};
 
@@ -11,7 +9,7 @@ use crate::{ResolvedSourceCall, SourceMethodParameter};
 pub struct ResolvedWrittenArgument<P = SourceMethodParameter> {
     /// Canonical source parameter and its declaration ranges.
     pub parameter: P,
-    /// Zero-based position in the callable's single value parameter clause.
+    /// Zero-based position within the callable's selected value clause.
     pub ordinal: usize,
     /// Entire argument, including the label and equals sign when present.
     /// UTF-8 byte offsets are relative to the file containing the call.
@@ -26,7 +24,7 @@ pub struct ResolvedWrittenArgument<P = SourceMethodParameter> {
 pub struct ResolvedDefaultArgument {
     /// Source parameter belonging to the selected overload.
     pub parameter: SourceMethodParameter,
-    /// Zero-based position in the declaration's single ordinary clause.
+    /// Zero-based position within the selected declaration clause.
     pub ordinal: usize,
     /// Canonical symbol of the getter selected by the typer in this session.
     pub getter: SymbolId,
@@ -39,6 +37,8 @@ pub struct ResolvedDefaultArgument {
 pub struct ResolvedCallArguments {
     /// The selected overload and its written callee token.
     pub call: ResolvedSourceCall,
+    /// Zero-based value clause in the selected method declaration.
+    pub clause: usize,
     /// Explicit arguments in source evaluation order.
     pub written: Box<[ResolvedWrittenArgument]>,
     /// Omitted arguments in declaration order, with the exact getters used.
@@ -48,6 +48,7 @@ pub struct ResolvedCallArguments {
 impl ResolvedCallArguments {
     pub(crate) fn capture(
         call: ResolvedSourceCall,
+        clause_index: usize,
         list: &CallArgumentList,
         formals: &[SourceMethodParameter],
         binding: Option<&NamedCallBinding>,
@@ -56,18 +57,24 @@ impl ResolvedCallArguments {
         let SymbolInfo::Complete(ty) = *store.symbols.info(call.method) else {
             return None;
         };
-        let Type::Method(method) = store.types.try_get(ty)? else {
+        let mut next = ty;
+        for _ in 0..clause_index {
+            let Type::Method(clause) = store.types.try_get(next)? else {
+                return None;
+            };
+            next = clause.result;
+        }
+        let Type::Method(method) = store.types.try_get(next)? else {
             return None;
         };
+        let formals: Vec<_> = formals
+            .iter()
+            .copied()
+            .filter(|p| p.clause == clause_index)
+            .collect();
         let omitted = binding.map_or(&[][..], |b| &*b.defaulted);
-        if !list.regular
-            || list.callee != Some(call.origin.span().range())
-            || method.kind != MethodKind::Plain
+        if (clause_index == 0 && list.callee != Some(call.origin.span().range()))
             || method.params.len() != formals.len()
-            || matches!(
-                store.types.get(method.result),
-                Type::Method(_) | Type::Poly(_)
-            )
             || method.params.iter().any(|p| {
                 p.erased || p.varargs || matches!(store.types.get(p.ty), Type::ByName { .. })
             })
@@ -75,7 +82,7 @@ impl ResolvedCallArguments {
         {
             return None;
         }
-        let written = written_arguments(list, formals, binding)?;
+        let written = written_arguments(list, &formals, binding)?;
         let defaulted = omitted
             .iter()
             .map(|d| {
@@ -88,6 +95,7 @@ impl ResolvedCallArguments {
             .collect::<Option<_>>()?;
         Some(Self {
             call,
+            clause: clause_index,
             written,
             defaulted,
         })
@@ -104,7 +112,7 @@ pub(crate) fn written_arguments<P: Copy>(
     for (slot, &range) in list.arguments.iter().enumerate() {
         let ordinal = match binding {
             Some(b) => *b.written_to_formal.get(slot)?,
-            None if list.positional => slot,
+            None if list.named_arguments.is_empty() => slot,
             None => return None,
         };
         let label = labels.next_if(|l| l.written == slot).map(|l| l.label);
@@ -116,4 +124,117 @@ pub(crate) fn written_arguments<P: Copy>(
         });
     }
     Some(written.into_boxed_slice())
+}
+
+pub(crate) struct CheckedApplication<'a> {
+    pub method: SymbolId,
+    pub clause: usize,
+    pub first: crate::core::TreeId<crate::core::Untyped>,
+    pub binding: Option<&'a NamedCallBinding>,
+}
+
+// Authenticate every written application against its exact typed callee.
+// Only synthesized contextual applications may surround a written application.
+// A value's inserted apply selection therefore cannot become a method clause.
+pub(crate) fn checked_application<'a>(
+    tree: crate::core::TreeId<crate::core::Untyped>,
+    source: crate::core::SourceId,
+    ast: &crate::core::AstArena<crate::core::Untyped>,
+    typed: &crate::core::AstArena<crate::core::Typed>,
+    bindings: &'a crate::core::SourceTypedIndex,
+    store: &SemanticStore,
+) -> Option<CheckedApplication<'a>> {
+    use crate::core::{MethodKind, TermRefTarget, TreeKind};
+    let mut chain = Vec::new();
+    let mut current = tree;
+    loop {
+        if chain.len() == 64 {
+            return None;
+        }
+        let node = ast.try_get(current)?;
+        if node.position?.source() != source {
+            return None;
+        }
+        let TreeKind::Apply(app) = &node.kind else {
+            return None;
+        };
+        chain.push(current);
+        current = app.function;
+        match ast.try_get(current)?.kind {
+            TreeKind::Apply(_) => {}
+            TreeKind::Ident(_) | TreeKind::Select(_) => break,
+            _ => return None,
+        }
+    }
+    let callee = typed.try_get(bindings.get(source, current)?)?;
+    if !matches!(callee.kind, TreeKind::Ident(_) | TreeKind::Select(_)) {
+        return None;
+    }
+    let Type::TermRef {
+        target: TermRefTarget::Symbol(method),
+        ..
+    } = store.types.try_get(callee.ty)?
+    else {
+        return None;
+    };
+    if !store.symbols.contains(*method)
+        || store.symbols.get(*method).kind != crate::core::SymbolKind::Method
+    {
+        return None;
+    }
+    let SymbolInfo::Complete(mut next) = *store.symbols.info(*method) else {
+        return None;
+    };
+    let mut binding = None;
+    for (ordinal, &root) in chain.iter().rev().enumerate() {
+        let TreeKind::Apply(app) = &ast.get(root).kind else {
+            return None;
+        };
+        let Type::Method(clause) = store.types.try_get(next)? else {
+            return None;
+        };
+        let expected = bindings.get(source, app.function)?;
+        if ordinal != 0 && typed.try_get(expected)?.ty != next {
+            return None;
+        }
+        let replacement = bindings.get(source, root)?;
+        binding = bindings.named_call(replacement);
+        if let Some(binding) = binding {
+            if binding.function != expected {
+                return None;
+            }
+        } else {
+            let mut cursor = replacement;
+            let mut matched = false;
+            for _ in 0..64 {
+                let TreeKind::Apply(checked) = &typed.try_get(cursor)?.kind else {
+                    break;
+                };
+                if checked.function == expected
+                    && checked.kind == app.kind
+                    && checked.args.len() == clause.params.len()
+                {
+                    matched = true;
+                    break;
+                }
+                let function_type = typed.try_get(checked.function)?.ty;
+                if !matches!(store.types.try_get(function_type),
+                    Some(Type::Method(method)) if matches!(method.kind, MethodKind::Contextual | MethodKind::Implicit))
+                {
+                    break;
+                }
+                cursor = checked.function;
+            }
+            if !matched {
+                return None;
+            }
+        }
+        next = clause.result;
+    }
+    Some(CheckedApplication {
+        method: *method,
+        clause: chain.len() - 1,
+        first: *chain.last()?,
+        binding,
+    })
 }
