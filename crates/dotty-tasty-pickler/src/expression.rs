@@ -894,6 +894,14 @@ fn lower_expression_inner(
                     let node = ast
                         .try_get(argument)
                         .ok_or(PickleError::InvalidTypedTree { tree: argument })?;
+                    if matches!(node.kind, TreeKind::Apply(_))
+                        && (node.ty == context.definitions().int
+                            || matches!(store.types.try_get(node.ty), Some(Type::Constant(Constant::Int(_)))))
+                    {
+                        // The validated plan restricts these operands to canonical
+                        // Int arithmetic; reuse its existing expression projection.
+                        return Ok(context.definitions().int);
+                    }
                     if let TreeKind::Literal(literal) = &node.kind {
                         if !matches!(store.types.try_get(node.ty),Some(Type::Constant(value)) if value==&literal.value) {
                             return Err(PickleError::BodyType {tree:argument,ty:node.ty});
@@ -954,7 +962,10 @@ fn lower_expression_inner(
                     argument,
                     method,
                     parameters,
-                    ExpressionState { depth, budget },
+                    ExpressionState {
+                        depth: child_expression_depth(ast, argument, depth),
+                        budget,
+                    },
                     context,
                 )?;
                 fields.push(AstField::Tree(label));

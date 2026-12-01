@@ -207,14 +207,16 @@ pub fn emit_paired_jvm_tasty_class(
 /// ```
 ///
 /// Direct sibling calls also support one or two Int/Boolean/Long/Float/Double
-/// arguments, each a literal or direct caller formal, with any of those results
+/// arguments, each a literal, direct caller formal, or canonical Int arithmetic
+/// (+, -, *, /, %) over Int literal/formal leaves, with any of those results
 /// or Unit. Actual argument order and repeated occurrences are preserved. With
 /// one reference receiver formal, unary calls permit zero or one primitive caller
 /// formal; binary calls permit zero through two, in any source order. Field
 /// receivers retain unused primitive formals. The call must be the exact typed
-/// method-body root, including transparent source parentheses. Argument
-/// parentheses/ascriptions, computed/local/converted operands and new nested
-/// sibling calls remain excluded. Literal values, singleton types and encoded
+/// method-body root, including transparent source parentheses. Parentheses
+/// within Int arithmetic arguments are supported. Standalone parenthesized
+/// leaves, argument ascriptions, local/field/converted operands, other computed
+/// expressions and new nested sibling calls remain excluded. Literal values, singleton types and encoded
 /// constant pushes retain exact bits, including the sign of floating zero.
 ///
 /// ```
@@ -240,6 +242,15 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example;class Provider {def pick(left: Int, right: Long): Long = right};\
 ///     class Client {def read(left: Int, target: Provider): Long = target.pick(left,4294967297L)}";
 /// let output = emit_paired_jvm_tasty_batch(source, "Literals.scala", SourceId::from_index(5))?;
+/// assert_eq!(output.classes().len(), 2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// ```
+/// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_batch};
+/// let source = "package example;class Provider {def pick(left: Long, right: Int): Int = right};\
+///     class Client {def read(x: Int, target: Provider): Int = target.pick(4294967297L,(x+3)*(x-2))}";
+/// let output = emit_paired_jvm_tasty_batch(source, "Arithmetic.scala", SourceId::from_index(6))?;
 /// assert_eq!(output.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
