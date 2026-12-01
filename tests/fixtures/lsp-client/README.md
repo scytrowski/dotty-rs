@@ -271,3 +271,12 @@ UTF-16 with emoji. All previous provisional-call/constructor tests remain in the
 protocol suite. Lexer findings, damaged headers, missing enclosing class closers
 and unrelated syntax recovery retain the conservative path; this is a bounded
 source-recovery API, not acceptance of arbitrary malformed input.
+
+For generic class receivers, hover first uses `member_type_at` to obtain the
+receiver-adapted field or method signature. A method's own type application then
+uses `call_instantiation_at`; checked signature help combines both substitutions.
+`symbol_info_at` keeps the declaration's original type parameters. The protocol
+test covers two files with simultaneous `Box[Int]` and `Box[Boolean]` uses,
+field reads/writes, explicit and inferred method type arguments, definition and
+references, and edits through a type error and repair. It runs in UTF-8/UTF-16
+with emoji and CRLF text; message rendering stays in this fixture client.

@@ -3251,3 +3251,150 @@ fn unavailable_inference_keeps_its_syntax_marker_and_an_independent_typer_error(
         client.shutdown();
     }
 }
+
+#[test]
+fn generic_receiver_types_refresh_hover_signatures_and_diagnostics_without_losing_identity() {
+    let methods = [
+        "class Box[T](var value: T) {",
+        "  def keep(x: T): T = x",
+        "  def choose[U](x: T, y: U)(z: Int): T = x",
+        "}",
+    ];
+    let number = "  def number(b: Box[Int]): Int = /* 😀 */ b.keep(7)";
+    let truth = "  def truth(b: Box[Boolean]): Boolean = b.keep(true)";
+    let explicit = "  def explicit(b: Box[Int]): Int = b.choose[Boolean](7,true)(1)";
+    let inferred = "  def inferred(b: Box[Int]): Int = b.choose(7,true)(1)";
+    let read = "  def read(b: Box[Int]): Int = b.value";
+    let write = "  def write(b: Box[Int]): Unit = b.value = 8";
+    let help = |ty: &str| json!({"signatures":[{"label":format!("def keep(x: {ty}): {ty}"),"parameters":[{"label":format!("x: {ty}")}]}],"activeSignature":0,"activeParameter":0});
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, &methods.join("\r\n"));
+        client.open(
+            B,
+            &[
+                "class Use {",
+                number,
+                truth,
+                explicit,
+                inferred,
+                read,
+                write,
+                "}",
+            ]
+            .join("\r\n"),
+        );
+        client.diagnostics(B, 1, json!([]));
+        assert_eq!(
+            client.hover(A, 1, 6)["contents"]["value"],
+            "def keep(x: T): T"
+        );
+        assert_eq!(
+            client.hover(A, 0, methods[0].find("value").unwrap())["contents"]["value"],
+            "value: T"
+        );
+        for (line, text, ty, arg) in [(1, number, "Int", "7)"), (2, truth, "Boolean", "true)")] {
+            let column = token_column(enc, text, "keep");
+            assert_eq!(
+                client.hover(B, line, column),
+                json!({"contents":{"kind":"plaintext","value":format!("def keep(x: {ty}): {ty}")},"range":range(line,column,column+4)})
+            );
+            assert_eq!(
+                client.signature_help(B, line, token_column(enc, text, arg)),
+                help(ty)
+            );
+        }
+        for (line, text) in [(3, explicit), (4, inferred)] {
+            assert_eq!(
+                client.hover(B, line, token_column(enc, text, "choose"))["contents"]["value"],
+                "def choose[Boolean](x: Int, y: Boolean)(z: Int): Int"
+            );
+            assert_eq!(
+                client.signature_help(B, line, token_column(enc, text, "true"))["signatures"][0]["label"],
+                "def choose[Boolean](x: Int, y: Boolean)(z: Int): Int"
+            );
+        }
+        for (line, text) in [(5, read), (6, write)] {
+            assert_eq!(
+                client.hover(B, line, token_column(enc, text, "value"))["contents"]["value"],
+                "value: Int"
+            );
+        }
+        let column = token_column(enc, number, "keep");
+        assert_eq!(
+            client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":B},"position":{"line":1,"character":column}})
+            ),
+            json!([{"originSelectionRange":range(1,column,column+4),"targetUri":A,"targetSelectionRange":range(1,6,10),"targetRange":range(1,2,methods[1].len())}])
+        );
+        let refs = json!([{"uri":A,"range":range(1,6,10)},{"uri":B,"range":range(1,column,column+4)},{"uri":B,"range":range(2,token_column(enc,truth,"keep"),token_column(enc,truth,"keep")+4)}]);
+        assert_eq!(client.references(A, 1, 6, true), refs);
+        let edited = number
+            .replace("Box[Int]", "Box[Boolean]")
+            .replace("): Int", "): Boolean")
+            .replace("keep(7)", "keep(true)");
+        let end = if enc == "utf-8" {
+            number.len()
+        } else {
+            number.encode_utf16().count()
+        };
+        client.edit(B, 2, range(1, 0, end), &edited);
+        client.diagnostics(B, 2, json!([]));
+        assert_eq!(
+            client.hover(B, 1, token_column(enc, &edited, "keep"))["contents"]["value"],
+            "def keep(x: Boolean): Boolean"
+        );
+        assert_eq!(
+            client.signature_help(B, 1, token_column(enc, &edited, "true)")),
+            help("Boolean")
+        );
+        assert_eq!(
+            client.hover(B, 5, token_column(enc, read, "value"))["contents"]["value"],
+            "value: Int"
+        );
+        let changed_column = token_column(enc, &edited, "keep");
+        assert_eq!(
+            client.references(A, 1, 6, true),
+            json!([
+                {"uri":A,"range":range(1,6,10)},
+                {"uri":B,"range":range(1,changed_column,changed_column+4)},
+                {"uri":B,"range":range(2,token_column(enc,truth,"keep"),token_column(enc,truth,"keep")+4)}
+            ])
+        );
+        let bad = number.replace("keep(7)", "keep(false)");
+        let end = if enc == "utf-8" {
+            edited.len()
+        } else {
+            edited.encode_utf16().count()
+        };
+        client.edit(B, 3, range(1, 0, end), &bad);
+        let start = token_column(enc, &bad, "false");
+        client.diagnostics(B,3,json!([{"range":range(1,start,start+5),"severity":1,"source":"dotty","message":"Expected Int, found Boolean","code":"typer.application_argument_type_mismatch"}]));
+        assert_eq!(
+            client.hover(B, 1, token_column(enc, &bad, "keep")),
+            Value::Null
+        );
+        assert_eq!(client.signature_help(B, 1, start), Value::Null);
+        assert_eq!(
+            client.hover(B, 2, token_column(enc, truth, "keep"))["contents"]["value"],
+            "def keep(x: Boolean): Boolean"
+        );
+        let end = if enc == "utf-8" {
+            bad.len()
+        } else {
+            bad.encode_utf16().count()
+        };
+        client.edit(B, 4, range(1, 0, end), &edited);
+        client.diagnostics(B, 4, json!([]));
+        assert_eq!(
+            client.signature_help(B, 1, token_column(enc, &edited, "true)")),
+            help("Boolean")
+        );
+        assert_eq!(
+            client.hover(A, 1, 6)["contents"]["value"],
+            "def keep(x: T): T"
+        );
+        client.shutdown();
+    }
+}

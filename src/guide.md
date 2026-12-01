@@ -1647,3 +1647,77 @@ reuse symbol/tree IDs against the new parse. If an editor also keeps unsupported
 recovery files for the older disposable probe, `IncompleteCallIndex::build`
 combines those files with admitted recovered providers without renaming the
 providers. Its original disjoint-source-ID obligations still apply.
+
+### Read a member type through its concrete receiver
+
+[`ResolvedMemberIndex::symbol_info_at`] describes the original declaration.
+[`ResolvedMemberIndex::member_type_at`] describes a committed use after the
+receiver's class arguments have been substituted. Thus `Box[Int].keep` and
+`Box[Boolean].keep` share a symbol and definition, but have different signatures.
+The latter query returns [`ResolvedMemberType`] with owned names and structural
+types. It reads the typer's retained evidence without repeating lookup,
+substitution or inference. Missing evidence and rejected uses yield no view.
+
+```rust
+use dotty::{parse_source, NamedClassSources, ClassHeaderBindings, ClassHeaderPhase,
+    MemberSignaturePhase, CheckedClassBodies, ResolvedMemberIndex, SourceSymbolSignature};
+use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
+
+let text = "class Box[T] { def keep(x: T): T = x }; class Use { def run(b: Box[Int]): Int = b.keep(7) }";
+let source = SourceId::from_index(0);
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let mut packages = Packages::new();
+let parsed = parse_source(source, text, Default::default())?.bind(&mut store.names);
+assert!(parsed.diagnostics.is_empty());
+let file = parsed.name("Use.scala", &mut store, &mut packages)?.into_classes(&store)?;
+let sources = NamedClassSources::new([&file], &store)?;
+let mut arena = AstArena::new();
+let mut headers = ClassHeaderBindings::default();
+let mut phase = ClassHeaderPhase::prepare(
+    &sources, &mut store, defs, &packages, &mut arena, &mut headers,
+);
+phase.complete_all();
+let report = phase.finish();
+assert!(report.failures.is_empty() && report.blockages.is_empty());
+let selection = sources.member_signatures(report.ready.iter().copied(), &store)?;
+let mut phase = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+phase.complete_all(NoResolver);
+let (signatures, work) = phase.finish_with_body_work();
+assert!(signatures.failures.is_empty() && signatures.blockages.is_empty());
+let mut bodies = CheckedClassBodies::default();
+for class in report.ready {
+    let (body, report) = work.check(class, &mut store, defs, &packages, &mut arena, NoResolver);
+    assert!(report.errors.is_empty());
+    bodies.record(body)?;
+}
+let index = ResolvedMemberIndex::build_with_headers(&sources, &bodies, &headers, &arena, &store);
+let position = text.find("keep(7)").unwrap() as u32;
+let usage = index.member_type_at(source, position).ok_or("missing member use")?;
+let SourceSymbolSignature::Method { clauses, result, .. } = &usage.info.signature else { unreachable!() };
+assert_eq!(clauses[0].parameters[0].ty.as_named().unwrap().name.as_ref(), "Int");
+assert_eq!(result.as_named().unwrap().name.as_ref(), "Int");
+let (_, declaration) = index.symbol_info_at(source, position).unwrap();
+let SourceSymbolSignature::Method { ty, result, .. } = &declaration.signature else { unreachable!() };
+assert_eq!(usage.declaration, *ty);
+assert!(matches!(result.kind, dotty::SourceTypeKind::TypeParameter { .. }));
+assert_eq!(index.call_signature_at(source, position + 5).unwrap().result.as_named().unwrap().name.as_ref(), "Int");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+This applies to the bounded source field/method subset, including inherited
+receiver arguments across files. The source naming session retains ordered
+[`core::ClassTypeParameter`] records; source scopes and name spelling are not
+used to reconstruct parameter order. Headers and member signatures must still
+be completed through their normal phases. It does not extend constructor
+inference, higher-kinded typing or generic JVM emission.
+
+A method's own leading type parameters remain in `member_type_at`. For
+`Box[Int].choose[Boolean]`, [`ResolvedMemberIndex::call_instantiation_at`]
+additionally supplies the method substitution. Its `binder` is the exact
+receiver-adapted `Poly` used by the typer and may differ from the original
+declaration binder. [`ResolvedMemberIndex::call_signature_at`] combines both
+substitutions for checked signature help. Definition and reference queries
+continue to use the original declaration symbol. After an edit, build a new
+revision; retained names and structural types are readable after arena release,
+but numeric IDs must never be compared across sessions.
