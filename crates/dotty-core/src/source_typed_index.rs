@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crate::ast::{AstArena, Tree};
-use crate::{SourceId, SymbolId, TreeId, Typed, Untyped};
+use crate::{SourceId, SymbolId, TreeId, TypeId, Typed, Untyped};
 
 /// A source tree already has a different typed tree recorded in the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,7 @@ impl std::error::Error for ConflictingTypedTree {}
 pub struct SourceTypedIndex {
     trees: HashMap<(SourceId, TreeId<Untyped>), TreeId<Typed>>,
     named_calls: HashMap<TreeId<Typed>, NamedCallBinding>,
+    method_instantiations: HashMap<TreeId<Typed>, MethodInstantiation>,
     synthetic_definitions: HashMap<TreeId<Typed>, SymbolId>,
 }
 
@@ -53,6 +54,33 @@ pub struct NamedCallBinding {
     pub written_to_formal: Box<[usize]>,
     /// Omitted formals and their getters in declaration order.
     pub defaulted: Box<[DefaultedArgument]>,
+}
+
+/// How a completed method application obtained its type arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeArgumentOrigin {
+    /// Type arguments were written in a source type application.
+    Explicit,
+    /// The typer inferred the arguments while checking a value application.
+    Inferred,
+}
+
+/// The exact result of a successful method type instantiation in this session.
+/// The index key is the typed callee used by the value application, which may
+/// be a `TypeApply` or an unchanged method reference. This metadata does not
+/// insert nodes into the typed tree. All IDs share the index's original arenas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MethodInstantiation {
+    /// Original method reference below any generated or written `TypeApply`.
+    pub function: TreeId<Typed>,
+    /// Exact `Type::Poly` binder used by this typing operation.
+    pub binder: TypeId,
+    /// Completed type arguments in binder order.
+    pub arguments: Box<[TypeId]>,
+    /// Exact callable type returned by substitution, before value application.
+    pub callable: TypeId,
+    /// Whether the source supplied the type arguments.
+    pub origin: TypeArgumentOrigin,
 }
 
 impl SourceTypedIndex {
@@ -91,7 +119,11 @@ impl SourceTypedIndex {
     /// Adds mappings into the same session arena. On conflict the index is
     /// unchanged and the first conflict in source and tree index order is returned.
     pub fn merge(&mut self, other: Self) -> Result<(), ConflictingTypedTree> {
-        if self.is_empty() && self.named_calls.is_empty() && self.synthetic_definitions.is_empty() {
+        if self.is_empty()
+            && self.named_calls.is_empty()
+            && self.method_instantiations.is_empty()
+            && self.synthetic_definitions.is_empty()
+        {
             *self = other;
             return Ok(());
         }
@@ -113,6 +145,8 @@ impl SourceTypedIndex {
         }
         self.trees.extend(other.trees);
         self.named_calls.extend(other.named_calls);
+        self.method_instantiations
+            .extend(other.method_instantiations);
         self.synthetic_definitions
             .extend(other.synthetic_definitions);
         Ok(())
@@ -153,6 +187,25 @@ impl SourceTypedIndex {
         self.named_calls.get(&root)
     }
 
+    /// Records a completed instantiation for this exact typed callee. The caller
+    /// must supply the original binder, ordered arguments and substitution result
+    /// from a successful typing operation in this session. Recording again replaces
+    /// that callee's metadata. Transaction owners must restore the index on failure.
+    pub fn record_method_instantiation(
+        &mut self,
+        callee: TreeId<Typed>,
+        instantiation: MethodInstantiation,
+    ) {
+        self.method_instantiations.insert(callee, instantiation);
+    }
+
+    /// Borrows the completed instantiation for this exact typed callee. Returns
+    /// `None` for a callee without retained instantiation evidence. No inference
+    /// or substitution is performed and the original semantic arenas are required.
+    pub fn method_instantiation(&self, callee: TreeId<Typed>) -> Option<&MethodInstantiation> {
+        self.method_instantiations.get(&callee)
+    }
+
     /// Allocates a compiler-generated definition and binds it to its symbol.
     /// The typed arena and index must belong to the same compiler session.
     pub fn alloc_synthetic_definition(
@@ -187,6 +240,37 @@ mod tests {
     use super::*;
     use crate::ast::{AstArena, Ident, Tree, TreeKind};
     use crate::{SemanticStore, Type};
+
+    #[test]
+    fn instantiation_metadata_merges_even_without_source_tree_entries() {
+        let make = |slot| MethodInstantiation {
+            function: TreeId::new(slot),
+            binder: TypeId::new(1),
+            arguments: vec![TypeId::new(2)].into_boxed_slice(),
+            callable: TypeId::new(3),
+            origin: TypeArgumentOrigin::Inferred,
+        };
+        let first = TreeId::new(4);
+        let second = TreeId::new(5);
+        let mut left = SourceTypedIndex::new();
+        left.record_method_instantiation(first, make(4));
+        let mut right = SourceTypedIndex::new();
+        right.record_method_instantiation(second, make(5));
+        left.merge(right).unwrap();
+        assert_eq!(left.method_instantiation(first), Some(&make(4)));
+        assert_eq!(left.method_instantiation(second), Some(&make(5)));
+        let mut copy = left.clone();
+        let source = SourceId::from_index(7);
+        let tree = TreeId::new(8);
+        copy.insert(source, tree, first).unwrap();
+        let mut conflicting = SourceTypedIndex::new();
+        conflicting.insert(source, tree, second).unwrap();
+        assert!(copy.merge(conflicting).is_err());
+        assert_eq!(
+            copy.method_instantiation(first),
+            left.method_instantiation(first)
+        );
+    }
 
     #[test]
     fn synthetic_definitions_with_the_same_name_bind_distinct_symbols() {

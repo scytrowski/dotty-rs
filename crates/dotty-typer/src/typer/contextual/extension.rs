@@ -632,6 +632,7 @@ impl SourceTyper<'_> {
                 callable,
                 member: None,
                 rejection: None,
+                instantiation: None,
             });
         }
         Ok(candidates)

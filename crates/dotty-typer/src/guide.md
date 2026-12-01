@@ -100,3 +100,11 @@ Pattern binders retain the same canonical tuple shape as ordinary locals through
 keeps their exact source roots, typed Bind declarations, symbols and case scopes
 separately from ValDef locals, in typed declaration order. Preserve these tuples
 with the original session arenas when planning code generation.
+
+Completed ordinary source method type applications retain their exact
+[`dotty_core::MethodInstantiation`] in [`SourceTyper::source_typed_index`], keyed
+by the typed callee. Explicit type arguments and inferred arguments preserve
+separate origins. Generic overload selection records only the chosen candidate's
+final substitution. A failed enclosing operation restores this evidence along
+with the source mappings; no extra type application is inserted into an inferred
+positional call merely to retain its arguments.

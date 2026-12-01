@@ -123,6 +123,7 @@ impl SourceTyper<'_> {
                     callable,
                     member: Some(member),
                     rejection: None,
+                    instantiation: None,
                 })
             })
             .collect::<Result<Vec<_>, TyperError>>()?;
@@ -540,6 +541,7 @@ impl SourceTyper<'_> {
                     callable,
                     member: Some(member),
                     rejection: None,
+                    instantiation: None,
                 })
             })
             .collect::<Result<Vec<_>, TyperError>>()?;
@@ -697,6 +699,7 @@ impl SourceTyper<'_> {
                     callable,
                     member: Some(member),
                     rejection: None,
+                    instantiation: None,
                 })
             })
             .collect::<Result<Vec<_>, TyperError>>()?;
@@ -821,6 +824,7 @@ impl SourceTyper<'_> {
                     callable,
                     member: Some(member),
                     rejection: None,
+                    instantiation: None,
                 })
             })
             .collect::<Result<Vec<_>, TyperError>>()?;
@@ -1248,6 +1252,7 @@ impl SourceTyper<'_> {
                     callable,
                     member: Some(member),
                     rejection: None,
+                    instantiation: None,
                 })
             })
             .collect::<Result<Vec<_>, TyperError>>()?;
