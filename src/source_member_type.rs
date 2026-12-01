@@ -27,6 +27,14 @@ pub(crate) fn checked_member_type<'a>(
     bindings: &'a SourceTypedIndex,
     store: &SemanticStore,
 ) -> Option<&'a MemberReferenceType> {
+    validate_member_type(reference, bindings.member_type(reference)?, store)
+}
+
+pub(crate) fn validate_member_type<'a>(
+    reference: TypeId,
+    evidence: &'a MemberReferenceType,
+    store: &SemanticStore,
+) -> Option<&'a MemberReferenceType> {
     let Type::TermRef {
         target: TermRefTarget::Symbol(member),
         ..
@@ -34,7 +42,6 @@ pub(crate) fn checked_member_type<'a>(
     else {
         return None;
     };
-    let evidence = bindings.member_type(reference)?;
     if !store.symbols.contains(*member)
         || evidence.member != *member
         || store.symbols.info(*member) != &SymbolInfo::Complete(evidence.declaration)

@@ -188,3 +188,67 @@ fn inherited_and_named_candidates_use_the_concrete_receiver_and_canonical_formal
         }
     }
 }
+
+#[test]
+fn explicit_method_arguments_keep_the_receiver_binder_and_substituted_bounds() {
+    let provider = "class Box[T] { def choose[U](x: T, y: U)(z: Int): T = x; def bounded[U <: T](x: U, y: T): T = y; def shadow[T](x: T, y: Int): T = x }";
+    for reverse in [false, true] {
+        for (expression, receiver, result, arg, first) in [
+            ("b.choose[Boolean](", "Box[Int]", "Int", "Boolean", "Int"),
+            (
+                "b.choose[Int](",
+                "Box[Boolean]",
+                "Boolean",
+                "Int",
+                "Boolean",
+            ),
+            ("b.bounded[Int](", "Box[Int]", "Int", "Int", "Int"),
+            (
+                "b.shadow[Boolean](",
+                "Box[Int]",
+                "Boolean",
+                "Boolean",
+                "Boolean",
+            ),
+        ] {
+            let (index, text) = probe(provider, expression, receiver, reverse);
+            let cursor = text.find(expression).unwrap() + expression.len();
+            let help = index.at(SourceId::from_index(2), cursor as u32).unwrap();
+            let [candidate] = &*help.candidates else {
+                panic!()
+            };
+            if !expression.contains("shadow") {
+                assert_ne!(candidate.receiver_ty, candidate.declaration_ty);
+            }
+            assert_ne!(candidate.ty, candidate.receiver_ty);
+            assert_eq!(
+                candidate.type_argument_origin,
+                Some(crate::core::TypeArgumentOrigin::Explicit)
+            );
+            assert_eq!(candidate.type_arguments.len(), 1);
+            assert_eq!(&*candidate.type_arguments[0].as_named().unwrap().name, arg);
+            assert_eq!(&*candidate.parameters[0].ty.as_named().unwrap().name, first);
+            assert_eq!(&*candidate.result.as_named().unwrap().name, result);
+            assert_eq!(candidate.target.source, SourceId::from_index(7));
+            if expression.contains("choose") {
+                assert_eq!(&*candidate.parameters[1].ty.as_named().unwrap().name, arg);
+                assert_eq!(candidate.clauses.len(), 2);
+            }
+        }
+        // Missing type arguments cannot be inferred from an unfinished clause,
+        // and receiver adaptation must participate in explicit bound checking.
+        for expression in [
+            "b.choose(",
+            "b.bounded[Boolean](",
+            "b.choose[Int,Boolean](",
+            "b.bounded[Int](false,",
+        ] {
+            let (index, text) = probe(provider, expression, "Box[Int]", reverse);
+            let cursor = text.find(expression).unwrap() + expression.len();
+            assert!(
+                index.at(SourceId::from_index(2), cursor as u32).is_none(),
+                "{expression}"
+            );
+        }
+    }
+}

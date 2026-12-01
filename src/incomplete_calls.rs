@@ -668,16 +668,17 @@ fn explicit_candidates(
         return None;
     };
     let function = typer.type_application_function(tree, context).ok()?;
-    let (method, _, evidence) = crate::source_call_bindings::checked_callee(
+    let (method, callable, evidence) = crate::source_call_bindings::checked_callee_with_bindings(
         app.function,
         function,
         file.source(),
         file.ast(),
         typer.typed_ast(),
-        typer.source_typed_index(),
+        crate::source_call_bindings::CallBindings::live(typer),
         typer.store(),
     )?;
-    let signature = candidate_signature(method, None, evidence, all, typer.store())?;
+    let receiver_ty = evidence.map_or(callable, |e| e.binder);
+    let signature = candidate_signature(method, Some(receiver_ty), evidence, all, typer.store())?;
     let clause = signature.clauses.first()?;
     if !clause_accepts(list, clause.kind) {
         return None;
