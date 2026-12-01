@@ -304,6 +304,7 @@ fn selected_overload_retains_its_own_ordered_signature_in_either_file_order() {
                 ty,
                 parameters: Some(params),
                 result,
+                ..
             } = &info.signature
             else {
                 panic!("{info:?}")
@@ -660,6 +661,8 @@ fn bare_initializer_call_narrows_only_after_its_third_argument() {
     assert_eq!(
         index.at(id, text.len() as u32).unwrap().candidates[0].parameters[3]
             .ty
+            .as_named()
+            .unwrap()
             .name
             .as_ref(),
         "Int"
@@ -682,7 +685,7 @@ fn unfinished_calls_offer_plain_private_overloads_only_inside_the_owner() {
         let names = help.as_ref().map(|h| {
             h.candidates
                 .iter()
-                .map(|c| c.parameters[1].ty.name.as_ref())
+                .map(|c| c.parameters[1].ty.as_named().unwrap().name.as_ref())
                 .collect::<Vec<_>>()
         });
         assert_eq!(
@@ -741,7 +744,12 @@ fn inherited_bare_call_uses_the_direct_source_parent_in_either_file_order() {
                     base.find("pick").unwrap() as u32
                 );
                 assert_eq!(
-                    candidate.parameters[help.active_parameter].ty.name.as_ref(),
+                    candidate.parameters[help.active_parameter]
+                        .ty
+                        .as_named()
+                        .unwrap()
+                        .name
+                        .as_ref(),
                     "Boolean"
                 );
             } else {

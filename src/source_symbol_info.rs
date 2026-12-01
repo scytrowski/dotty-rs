@@ -55,7 +55,7 @@ pub struct SourceSignatureParameter {
     /// Semantic name from the selected method's formal parameter.
     pub name: Box<str>,
     /// Completed type of this formal.
-    pub ty: SourceNamedType,
+    pub ty: crate::SourceType,
 }
 
 /// Declaration information supported by the retained source index.
@@ -64,15 +64,17 @@ pub enum SourceSymbolSignature {
     /// An ordinary source class. Its identity is the symbol at the queried site.
     Class,
     /// Completed declared or inferred type of a field, parameter or method local.
-    Value(SourceNamedType),
-    /// A completed method with a named result and at most one plain value clause.
+    Value(crate::SourceType),
+    /// A completed method with an optional leading type clause and at most one plain value clause.
     Method {
         /// Original declaration type for clients retaining the semantic store.
         ty: TypeId,
+        /// Ordered type parameters of a leading polymorphic clause, or an empty slice.
+        type_parameters: Box<[crate::SourceTypeParameter]>,
         /// Ordered formals. `None` means a parameterless method; an empty slice means `()`.
         parameters: Option<Box<[SourceSignatureParameter]>>,
         /// Completed explicit or inferred result type of this declaration.
-        result: SourceNamedType,
+        result: crate::SourceType,
     },
 }
 
@@ -94,13 +96,20 @@ impl SourceSymbolInfo {
                 let SymbolInfo::Complete(ty) = symbol.info else {
                     return None;
                 };
-                SourceSymbolSignature::Value(SourceNamedType::capture(store, ty)?)
+                SourceSymbolSignature::Value(crate::SourceType::capture(store, ty).ok()?)
             }
             SymbolKind::Method | SymbolKind::Constructor => {
                 let SymbolInfo::Complete(ty) = symbol.info else {
                     return None;
                 };
-                let (parameters, result) = match store.types.try_get(ty)? {
+                let (type_parameters, callable) = match store.types.try_get(ty)? {
+                    Type::Poly(poly) => (
+                        crate::SourceTypeParameter::capture_all(store, ty).ok()?,
+                        poly.result,
+                    ),
+                    _ => (Box::default(), ty),
+                };
+                let (parameters, result) = match store.types.try_get(callable)? {
                     Type::Method(method) if method.kind == MethodKind::Plain => {
                         let parameters = method
                             .params
@@ -113,18 +122,19 @@ impl SourceSymbolInfo {
                                 Some(SourceSignatureParameter {
                                     default_getter: store.default_getter(id, i),
                                     name: store.names.resolve(p.name.as_name().text()).into(),
-                                    ty: SourceNamedType::capture(store, p.ty)?,
+                                    ty: crate::SourceType::capture(store, p.ty).ok()?,
                                 })
                             })
                             .collect::<Option<Box<[_]>>>()?;
                         (Some(parameters), method.result)
                     }
-                    _ => (None, ty),
+                    _ => (None, callable),
                 };
                 SourceSymbolSignature::Method {
                     ty,
+                    type_parameters,
                     parameters,
-                    result: SourceNamedType::capture(store, result)?,
+                    result: crate::SourceType::capture(store, result).ok()?,
                 }
             }
             _ => return None,

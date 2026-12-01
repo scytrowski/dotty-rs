@@ -62,7 +62,7 @@ pub struct ResolvedCallSignature<'a> {
     /// Omitted formals with their canonical getters in declaration order. Empty when all were supplied.
     pub defaulted: &'a [crate::core::DefaultedArgument],
     /// Explicit or inferred result of the selected declaration.
-    pub result: &'a crate::SourceNamedType,
+    pub result: &'a crate::SourceType,
     /// Parentheses and argument expression ranges in the calling file.
     pub arguments: &'a crate::parser::CallArgumentList,
     /// Zero-based formal ordinal for the written operand at the cursor.
@@ -681,12 +681,16 @@ impl ResolvedMemberIndex {
         let info = self.signatures.get(&call.method)?;
         let crate::SourceSymbolSignature::Method {
             ty,
+            type_parameters,
             parameters: Some(parameters),
             result,
         } = &info.signature
         else {
             return None;
         };
+        if !type_parameters.is_empty() {
+            return None;
+        }
         let written = arguments.argument_index(offset);
         let binding = file.argument_bindings.get(&arguments.callee?.start());
         let defaulted = binding.map_or(&[][..], |b| &*b.defaulted);

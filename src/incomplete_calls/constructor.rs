@@ -12,7 +12,7 @@ pub struct ProvisionalConstructorSignature<'a> {
     /// Constructor owned by the class designated by `instance.symbol`.
     pub constructor: SymbolId,
     /// Named result type and canonical source class.
-    pub instance: &'a SourceNamedType,
+    pub instance: &'a SourceType,
     /// Strict formals in declaration order.
     pub parameters: &'a [SourceSignatureParameter],
     /// Canonical class declarations, field roles and runtime formals in the same order.
@@ -26,7 +26,7 @@ pub(super) struct ConstructorCandidate {
     usage: SourceConstructorUse,
     pub(super) prefix: PrefixMatch,
     constructor: SymbolId,
-    instance: SourceNamedType,
+    instance: SourceType,
     pub(super) parameters: Box<[SourceSignatureParameter]>,
     declarations: Box<[SourceConstructorParameter]>,
 }
@@ -94,7 +94,7 @@ impl ConstructorCandidate {
             crate::source_parameters::constructor_declarations(provider, class, store)?;
         if parameters.is_empty()
             || parameters.len() != declarations.len()
-            || instance.symbol != class.symbol
+            || instance.as_named()?.symbol != class.symbol
         {
             return None;
         }

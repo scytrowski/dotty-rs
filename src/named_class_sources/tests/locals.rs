@@ -182,9 +182,9 @@ fn symbol_info_retains_class_and_value_types_at_their_uses() {
         let Value(value) = &info.signature else {
             panic!("{info:?}")
         };
-        assert_eq!(&*value.name, ty);
+        assert_eq!(&*value.as_named().unwrap().name, ty);
         if ty == "A" {
-            assert_eq!(value.symbol, class.symbol);
+            assert_eq!(value.as_named().unwrap().symbol, class.symbol);
         }
         assert!(std::ptr::eq(at(site.target.name.start() as usize).1, info));
         assert!(

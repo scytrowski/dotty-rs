@@ -3430,7 +3430,7 @@ fn mixed_constructor_arguments_expose_source_roles_and_runtime_formals() {
                     .constructor_parameter_at(counter.0, counter.2.find(name).unwrap() as u32)
                     .unwrap();
                 assert_eq!(decl, *p);
-                assert_eq!((p.kind, &*ty.name, &*ty.ty.name), (kind, name, "Int"));
+                assert_eq!((p.kind, &*ty.name, &*ty.ty.as_named().unwrap().name), (kind, name, "Int"));
                 assert_eq!(
                     plan.store.symbols.owner(p.parameter),
                     Some(args.construction.class)
@@ -3649,7 +3649,7 @@ fn unfinished_allocation_uses_the_visible_primary_constructor() {
         .unwrap();
     let base = &units[1].classes()[0];
     assert_eq!(
-        (help.instance.symbol, help.constructor),
+        (help.instance.as_named().unwrap().symbol, help.constructor),
         (base.symbol, base.constructor)
     );
     assert_eq!(help.usage, dotty::SourceConstructorUse::Allocation);
