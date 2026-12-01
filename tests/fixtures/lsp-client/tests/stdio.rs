@@ -3398,3 +3398,269 @@ fn generic_receiver_types_refresh_hover_signatures_and_diagnostics_without_losin
         client.shutdown();
     }
 }
+
+#[test]
+fn unfinished_generic_receivers_keep_concrete_signatures_through_the_full_edit_cycle() {
+    let methods = [
+        "class Box[T] {",
+        "  def keep(x: T, y: Int): T = x",
+        "  def choose[U](x: T, y: U)(z: Int)(using n: Int): T = x",
+        "  def bounded[U <: T](x: U, y: T): T = y",
+        "}",
+        "class Leaf extends Box[Int]",
+    ];
+    let good = "  def good(b: Box[Int]): Int = b.keep(7,1)";
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, &methods.join("\r\n"));
+        let mut previous = String::new();
+        for (i, (receiver, expression, argument, active, closed)) in [
+            ("Box[Int]", "b.keep(7,1)", None, Some(1), true),
+            ("Box[Int]", "b.keep(", None, Some(0), false),
+            ("Box[Int]", "b.keep(7,", None, Some(1), false),
+            ("Box[Boolean]", "b.keep(", None, Some(0), false),
+            ("Box[Boolean]", "b.keep(true,", None, Some(1), false),
+            ("Leaf", "b.keep(", None, Some(0), false),
+            (
+                "Box[Int]",
+                "b.choose[Boolean](",
+                Some("Boolean"),
+                Some(0),
+                false,
+            ),
+            (
+                "Box[Int]",
+                "b.choose[Boolean](7,true)(",
+                Some("Boolean"),
+                Some(2),
+                false,
+            ),
+            (
+                "Box[Int]",
+                "b.choose(7,true)(",
+                Some("Boolean"),
+                Some(2),
+                false,
+            ),
+            (
+                "Box[Boolean]",
+                "b.choose[Int](true,7)(1)(using ",
+                Some("Int"),
+                Some(3),
+                false,
+            ),
+            (
+                "Box[Boolean]",
+                "b.choose(true,7)(1)(using ",
+                Some("Int"),
+                Some(3),
+                false,
+            ),
+            (
+                "Box[Boolean]",
+                "b.choose(true,7)(1)(using 4)",
+                Some("Int"),
+                Some(3),
+                true,
+            ),
+            ("Box[Int]", "b.bounded[Boolean](", None, None, false),
+            ("Box[Int]", "b.choose(", None, None, false),
+            ("Box[Int]", "b.keep(false,", None, None, false),
+            ("Box[Int]", "b.keep(7,1)", None, Some(1), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = format!("  def run(b: {receiver}): Any = /* 😀 */ {expression}");
+            if i == 0 {
+                client.open(B, &format!("class Use {{\r\n{good}\r\n{line}\r\n}}"));
+            } else {
+                let end = if enc == "utf-8" {
+                    previous.len()
+                } else {
+                    previous.encode_utf16().count()
+                };
+                client.edit(B, i as i32 + 1, range(2, 0, end), &line);
+            }
+            if closed {
+                client.diagnostics(B, i as i32 + 1, json!([]));
+            } else {
+                expect_missing_argument(&mut client, i as i32 + 1);
+            }
+            let result = if receiver == "Box[Boolean]" {
+                "Boolean"
+            } else {
+                "Int"
+            };
+            let start = token_column(enc, &line, expression);
+            let cursor = start + expression.len() - usize::from(closed);
+            let expected = if let Some(active) = active {
+                let info = if let Some(argument) = argument {
+                    json!({"label":format!("def choose[{argument}](x: {result}, y: {argument})(z: Int)(using n: Int): {result}"),"parameters":[{"label":format!("x: {result}")},{"label":format!("y: {argument}")},{"label":"z: Int"},{"label":"n: Int"}]})
+                } else {
+                    json!({"label":format!("def keep(x: {result}, y: Int): {result}"),"parameters":[{"label":format!("x: {result}")},{"label":"y: Int"}]})
+                };
+                let mut help = json!({"signatures":[info],"activeParameter":active});
+                if closed {
+                    help["activeSignature"] = json!(0);
+                }
+                help
+            } else {
+                Value::Null
+            };
+            assert_eq!(
+                client.signature_help(B, 2, cursor),
+                expected,
+                "{enc}: {expression}"
+            );
+            if expression.contains(")(") && active.is_some() {
+                let mut earlier = expected.clone();
+                earlier["activeParameter"] = json!(0);
+                assert_eq!(
+                    client.signature_help(B, 2, start + expression.find('(').unwrap() + 1),
+                    earlier
+                );
+            }
+            assert_eq!(client.hover(B, 2, start + 2).is_null(), !closed);
+            assert_eq!(
+                client.hover(B, 1, token_column(enc, good, "keep"))["contents"]["value"],
+                "def keep(x: Int, y: Int): Int"
+            );
+            assert_eq!(
+                client.hover(A, 1, 6)["contents"]["value"],
+                "def keep(x: T, y: Int): T"
+            );
+            let good_column = token_column(enc, good, "keep");
+            let mut references = vec![json!({"uri":B,"range":range(1,good_column,good_column+4)})];
+            if closed && expression.contains("keep") {
+                references.push(json!({"uri":B,"range":range(2,start+2,start+6)}));
+            }
+            assert_eq!(
+                client.references(A, 1, 6, false),
+                json!(references),
+                "provisional candidates are not committed references"
+            );
+            let target = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":B},"position":{"line":2,"character":start+2}}),
+            );
+            assert_eq!(target.is_null(), !closed);
+            previous = line;
+        }
+        client.shutdown();
+    }
+}
+
+#[test]
+fn provisional_generic_receiver_overloads_narrow_at_the_third_of_four_arguments() {
+    let provider = "class Box[T] { def pick(a: T, b: Int, n: Int, tail: Boolean): T = a; def pick(a: T, b: Int, flag: Boolean, tail: Int): T = a }";
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, provider);
+        let mut previous = String::new();
+        for (i, (receiver, expression, slot, selected, closed)) in [
+            ("Int", "b.pick(", 0, None, false),
+            ("Int", "b.pick(7,1,", 2, None, false),
+            ("Int", "b.pick(7,1,true,", 3, Some(true), false),
+            ("Int", "b.pick(7,1,8,", 3, Some(false), false),
+            ("Boolean", "b.pick(true,1,false,", 3, Some(true), false),
+            ("Boolean", "b.pick(true,1,false,9)", 3, Some(true), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = format!("  def run(b: Box[{receiver}]): Any = /* 😀 */ {expression}");
+            if i == 0 {
+                client.open(B, &format!("class Use {{\r\n{line}\r\n}}"));
+            } else {
+                let end = if enc == "utf-8" {
+                    previous.len()
+                } else {
+                    previous.encode_utf16().count()
+                };
+                client.edit(B, i as i32 + 1, range(1, 0, end), &line);
+            }
+            if closed {
+                client.diagnostics(B, i as i32 + 1, json!([]));
+            } else {
+                expect_missing_argument(&mut client, i as i32 + 1);
+            }
+            let info = |boolean| {
+                let (third, tail) = if boolean {
+                    ("flag: Boolean", "tail: Int")
+                } else {
+                    ("n: Int", "tail: Boolean")
+                };
+                json!({"label":format!("def pick(a: {receiver}, b: Int, {third}, {tail}): {receiver}"),"parameters":[{"label":format!("a: {receiver}")},{"label":"b: Int"},{"label":third},{"label":tail}]})
+            };
+            let signatures = selected.map_or_else(
+                || vec![info(false), info(true)],
+                |boolean| vec![info(boolean)],
+            );
+            let mut expected = json!({"signatures":signatures,"activeParameter":slot});
+            if closed {
+                expected["activeSignature"] = json!(0);
+            }
+            let start = token_column(enc, &line, expression);
+            assert_eq!(
+                client.signature_help(B, 1, start + expression.len() - usize::from(closed)),
+                expected
+            );
+            assert_eq!(client.hover(B, 1, start + 2).is_null(), !closed);
+            previous = line;
+        }
+        client.shutdown();
+    }
+}
+
+#[test]
+fn receiver_adapted_argument_and_bound_diagnostics_clear_after_repair() {
+    let provider =
+        "class Box[T] { def keep(x: T, y: Int): T = x; def bounded[U <: T](x: U, y: T): T = y }";
+    for enc in ["utf-8", "utf-16"] {
+        for (expression, repair, token, message, code) in [
+            (
+                "b.keep(false,1)",
+                "b.keep(7,1)",
+                "false",
+                "Expected Int, found Boolean",
+                Some("typer.application_argument_type_mismatch"),
+            ),
+            (
+                "b.bounded[Boolean](false,7)",
+                "b.bounded[Int](7,7)",
+                "Boolean",
+                "Type argument violates its declared bound",
+                None,
+            ),
+        ] {
+            let mut client = Client::start(enc, vec![A]);
+            client.open(A, provider);
+            let line = format!("  def run(b: Box[Int]): Any = /* 😀 */ {expression}");
+            client.open(B, &format!("class Use {{\r\n{line}\r\n}}"));
+            let at = token_column(enc, &line, token);
+            let mut diagnostic = json!({"range":range(1,at,at+token.len()),"severity":1,"source":"dotty","message":message});
+            if let Some(code) = code {
+                diagnostic["code"] = json!(code);
+            }
+            client.diagnostics(B, 1, json!([diagnostic]));
+            let start = token_column(enc, &line, expression);
+            assert_eq!(
+                client.signature_help(B, 1, start + expression.len() - 1),
+                Value::Null
+            );
+            assert_eq!(client.hover(B, 1, start + 2), Value::Null);
+            client.edit(B, 2, range(1, start, start + expression.len()), repair);
+            client.diagnostics(B, 2, json!([]));
+            let help = client.signature_help(B, 1, start + repair.len() - 1);
+            assert_eq!(help["activeSignature"], 0);
+            assert!(
+                help["signatures"][0]["label"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(": Int")
+            );
+            client.shutdown();
+        }
+    }
+}

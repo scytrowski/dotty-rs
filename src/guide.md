@@ -1487,9 +1487,13 @@ assert_eq!(help.candidates[0].parameters[1].ty.as_named().unwrap().name.as_ref()
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Known generic substitutions retain concrete parameter/result types, the original
-declaration binder and the type argument origin. These are copied from the
-typer's evidence. No inference is performed by the retained view. The owned
+Known generic substitutions retain concrete parameter/result types and the type
+argument origin. `declaration_ty` keeps the original signature; `receiver_ty`
+keeps its type after class receiver substitution, before a method's own type
+arguments; `ty` keeps the callable after any known method substitution. These
+IDs can differ even for a monomorphic method of a generic class. The views use
+the typer's exact receiver adaptation and method-instantiation evidence. No
+inference is performed by the retained view. The owned
 signature remains readable after the consumed store is released; IDs keep their
 meaning only in that original session. For an empty clause, omit an active
 formal in the client's presentation instead of selecting a later parameter.
@@ -1721,3 +1725,62 @@ substitutions for checked signature help. Definition and reference queries
 continue to use the original declaration symbol. After an edit, build a new
 revision; retained names and structural types are readable after arena release,
 but numeric IDs must never be compared across sessions.
+
+### Keep concrete receiver types while editing a call
+
+The provisional method API also adapts generic source receivers, including
+inherited source members. A receiver `Box[Int]` keeps `Int` in the candidate's
+parameters and result after opening a value list or typing a complete operand
+before a comma. Overload filtering uses those adapted types in source lookup
+order. The receiver is authenticated by normal typing and member lookup;
+clients do not substitute class parameters themselves.
+
+```rust
+use dotty::{IncompleteCallIndex, NamedClassSources, parse_source};
+use dotty::core::{Definitions, Packages, SemanticStore, SourceId, TypeArgumentOrigin};
+
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let providers = NamedClassSources::new([], &store)?;
+let source = SourceId::from_index(0);
+let expression = "b.choose[Boolean](7,true)(";
+let text = format!("class Box[T] {{ def choose[U](x: T, y: U)(z: Int): T = x }}; class Use {{ def run(b: Box[Int]): Int = {expression}\n}}");
+let parsed = parse_source(source, &text, Default::default())?.bind(&mut store.names);
+assert!(!parsed.diagnostics.is_empty());
+let pending = IncompleteCallIndex::build(
+    &providers, [("Use.scala", parsed)], store, defs, Packages::new(),
+);
+let cursor = text.find(expression).unwrap() + expression.len();
+let help = pending.at(source, cursor as u32).ok_or("missing candidate")?;
+let candidate = &help.candidates[0];
+assert_eq!((candidate.active_clause, candidate.active_parameter), (1, Some(0)));
+assert_eq!(candidate.type_argument_origin, Some(TypeArgumentOrigin::Explicit));
+assert_eq!(candidate.clauses[0].parameters[0].ty.as_named().unwrap().name.as_ref(), "Int");
+assert_eq!(candidate.type_arguments[0].as_named().unwrap().name.as_ref(), "Boolean");
+assert_eq!(candidate.result.as_named().unwrap().name.as_ref(), "Int");
+assert_ne!(candidate.declaration_ty, candidate.receiver_ty);
+assert_ne!(candidate.receiver_ty, candidate.ty);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A completed prefix such as `choose(7,true)(` may infer the method argument
+`U = Boolean` while preserving `T = Int` from the receiver. An unfinished first
+clause cannot infer `U`. Explicit arguments still undergo the typer's ordinary
+arity and substituted-bound checks; invalid or ambiguous completed prefixes
+produce no candidate for a later list. Named later lists retain the ordinary
+typer's existing unsupported boundary. Empty and contextual clauses retain their
+order and binding mode. Completed nested calls keep their own retained signatures.
+
+During disposable inspection the facade reads receiver projections from the
+live type cache and method evidence from the source-to-typed index. Extracted
+checked bodies provide the same projection evidence through their retained
+index. Both paths authenticate the exact source reference and adapted binder;
+capturing a signature does not rerun inference or rewrite the declaration.
+
+Even a sole candidate remains provisional. It supplies neither a committed
+hover/definition target nor a backend body for the unfinished enclosing method.
+Keep the original parser diagnostics and successful sibling bodies. Closing the
+call in a new revision switches to `call_signature_at`; concrete signature types
+agree for the supported completed call. The original declaration remains
+queryable with its class type parameters. Owned names and structural types can
+outlive the disposable store, but IDs must not be compared between revisions.

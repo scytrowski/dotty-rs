@@ -280,3 +280,15 @@ test covers two files with simultaneous `Box[Int]` and `Box[Boolean]` uses,
 field reads/writes, explicit and inferred method type arguments, definition and
 references, and edits through a type error and repair. It runs in UTF-8/UTF-16
 with emoji and CRLF text; message rendering stays in this fixture client.
+
+Provisional method candidates now retain receiver-specific signatures too.
+Editing `Box[Int].keep(7,1)` through `keep(` and `keep(7,` keeps concrete `Int`
+parameters and result. The fixture's existing signature renderer consumes the
+shared typed clauses without implementing receiver substitution. The protocol
+regressions cover changing the receiver to `Box[Boolean]`, inherited methods,
+explicit and inferred method arguments, later/`using` clauses, four-parameter
+overloads differing at the third formal, parser diagnostics, and typed argument
+or bound errors followed by repair. They run in UTF-8/UTF-16 with emoji and CRLF.
+Successful siblings retain hover and navigation; unfinished candidates never
+become committed definition/reference sites. Closing the edited call selects
+the checked view with the same concrete signature.
