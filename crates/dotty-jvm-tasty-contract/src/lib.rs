@@ -11,6 +11,7 @@
 #![doc = include_str!("guide.md")]
 
 mod literal_call_argument;
+mod primitive_call_argument;
 
 use std::error::Error;
 use std::fmt;
@@ -4805,16 +4806,7 @@ fn validate_primitive_sibling_call_code(
                 .map(|next| end.max(next))
         })
         .ok_or_else(|| "primitive local layout overflows".to_owned())?;
-    if code.max_stack
-        != 1 + callee
-            .descriptor()
-            .parameters()
-            .iter()
-            .map(|p| u16::from(p.slot_width()))
-            .sum::<u16>()
-        || code.max_locals != locals
-        || !code.exception_table.is_empty()
-    {
+    if code.max_locals != locals || !code.exception_table.is_empty() {
         return Err(
             "primitive caller has an invalid stack/local layout or exception metadata".into(),
         );
@@ -4880,68 +4872,23 @@ fn validate_primitive_sibling_call_code(
         }
         take_factory_local(code.code, &mut pc, false, receiver_local.slot())?;
     }
+    let mut operands = primitive_call_argument::ArgumentAudit {
+        pool: &class_file.constant_pool,
+        code: code.code,
+        store: tasty.store,
+        definitions: tasty.definitions,
+        ast: tasty.typed_ast,
+        parameters: caller_method.parameters(),
+        remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
+    };
+    let mut stack = 1u16;
+    let mut peak = 1u16;
     for (&argument, expected) in call.args.iter().zip(callee.descriptor().parameters()) {
-        let node = tasty
-            .typed_ast
-            .try_get(argument)
-            .ok_or("stale primitive argument")?;
-        if let TreeKind::Literal(literal) = &node.kind {
-            let category_matches = matches!(
-                (&literal.value, expected),
-                (dotty_core::types::Constant::Int(_), JvmType::Int)
-                    | (dotty_core::types::Constant::Boolean(_), JvmType::Boolean)
-                    | (dotty_core::types::Constant::Long(_), JvmType::Long)
-                    | (dotty_core::types::Constant::FloatBits(_), JvmType::Float)
-                    | (dotty_core::types::Constant::DoubleBits(_), JvmType::Double)
-            );
-            if !category_matches
-                || !matches!(tasty.store.types.try_get(node.ty),Some(Type::Constant(value)) if value==&literal.value)
-            {
-                return Err(
-                    "literal category or singleton type differs from canonical target".into(),
-                );
-            }
-            literal_call_argument::take_literal(
-                &class_file.constant_pool,
-                code.code,
-                &mut pc,
-                &literal.value,
-            )?;
-            continue;
-        }
-        let symbol = formal_reference(argument)?;
-        let argument_local = caller_method
-            .parameters()
-            .iter()
-            .find(|p| p.symbol() == symbol)
-            .ok_or_else(|| "primitive argument is not a caller formal".to_owned())?;
-        let (load, compact) = match argument_local.ty() {
-            JvmType::Int | JvmType::Boolean => (0x15, 0x1a),
-            JvmType::Long => (0x16, 0x1e),
-            JvmType::Float => (0x17, 0x22),
-            JvmType::Double => (0x18, 0x26),
-            JvmType::Reference(_) => return Err("sibling argument is not primitive".into()),
-        };
-        if argument_local.ty() != *expected {
-            return Err(
-                "primitive argument category differs from the exact target parameter".into(),
-            );
-        }
-        let slot = argument_local.slot();
-        if slot <= 3 {
-            take_factory_call_opcode(
-                code.code,
-                &mut pc,
-                compact + slot as u8,
-                "primitive formal load",
-            )?;
-        } else {
-            take_factory_call_opcode(code.code, &mut pc, load, "primitive formal load")?;
-            if code.code.get(pc).copied().map(u16::from) != Some(slot) {
-                return Err("primitive argument loads a different formal slot".into());
-            }
-            pc += 1;
-        }
+        peak = peak.max(stack + operands.take(argument, expected, &mut pc, 0)?);
+        stack += u16::from(expected.slot_width());
+    }
+    if code.max_stack != peak {
+        return Err("primitive caller has an invalid operand stack bound".into());
     }
     let index = take_factory_call_operand(code.code, &mut pc, 0xb6, "invokevirtual")?;
     let Some(ConstantPoolEntry::Methodref {
