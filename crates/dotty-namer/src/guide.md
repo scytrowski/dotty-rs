@@ -53,3 +53,9 @@ complete signatures or accept arbitrary expression semantics.
 Keep the original AST, source ID, returned index, package registry, and semantic
 store together for typing. Do not reconstruct declaration identity from names
 or arena allocation order.
+
+Successful naming also records source class and trait type parameters in the
+shared store, in declaration order with their declared variance. These canonical
+records survive release of the source AST and support other source units;
+bounds and member signatures still require typing. Failed naming rolls back
+these registrations together with its other allocations.

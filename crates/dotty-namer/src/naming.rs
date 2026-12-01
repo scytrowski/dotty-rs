@@ -2894,6 +2894,7 @@ impl Namer<'_> {
         let mut primary_clause = (constructor.type_params.is_empty()
             && constructor.value_param_clauses.len() == 1)
             .then_some(RequiredPrimaryClause::Plain);
+        let mut class_parameters = Vec::with_capacity(constructor.type_params.len());
         for parameter_tree in &constructor.type_params {
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                 return Err(NamerError::MalformedAstShape {
@@ -2914,6 +2915,9 @@ impl Namer<'_> {
             {
                 spec.visibility = Visibility::Private;
             }
+            let variance = parameter
+                .variance
+                .unwrap_or(dotty_core::Variance::Invariant);
             let type_parameter = self.enter_symbol(
                 *parameter_tree,
                 *parameter.name.as_name(),
@@ -2923,6 +2927,21 @@ impl Namer<'_> {
             )?;
             self.index
                 .record_declaration_context(type_parameter, class_source_context)?;
+            class_parameters.push(dotty_core::ClassTypeParameter {
+                symbol: type_parameter,
+                variance: Some(variance),
+            });
+        }
+        if matches!(
+            self.store.symbols.get(symbol).kind,
+            SymbolKind::Class | SymbolKind::Trait
+        ) {
+            self.store
+                .record_source_class_type_parameters(symbol, class_parameters.into_boxed_slice())
+                .map_err(|_| NamerError::MalformedAstShape {
+                    tree_index: template.constructor.index(),
+                    expected: "canonical ordered source class parameters",
+                })?;
         }
         for clause in &constructor.value_param_clauses {
             for parameter_tree in clause {
@@ -6911,6 +6930,54 @@ mod tests {
     }
 
     #[test]
+    fn source_class_parameters_keep_declaration_order_and_variance() {
+        let mut store = SemanticStore::new();
+        let mut arena = AstArena::<Untyped>::new();
+        let first = type_parameter(&mut arena, &mut store, "Z", None);
+        let second = type_parameter(&mut arena, &mut store, "A", None);
+        for (tree, variance) in [
+            (first, dotty_core::Variance::Contravariant),
+            (second, dotty_core::Variance::Covariant),
+        ] {
+            let TreeKind::TypeDef(parameter) = &mut arena.get_mut(tree).kind else {
+                panic!()
+            };
+            parameter.variance = Some(variance);
+        }
+        let (class, _) = class_definition_with_header(
+            &mut arena,
+            &mut store,
+            "Ordered",
+            vec![],
+            vec![],
+            None,
+            vec![first, second],
+            vec![],
+            None,
+        );
+        let root = package_with_stat(&mut arena, &mut store, "params", vec![class]);
+        let mut packages = Packages::new();
+        let index = name_package(&arena, root, 19, &mut store, &mut packages).unwrap();
+        let source = SourceId::from_index(19);
+        let class = index.symbol_at(source, class).unwrap();
+        assert_eq!(
+            store.source_class_type_parameters(class),
+            Some(
+                &[
+                    dotty_core::ClassTypeParameter {
+                        symbol: index.symbol_at(source, first).unwrap(),
+                        variance: Some(dotty_core::Variance::Contravariant)
+                    },
+                    dotty_core::ClassTypeParameter {
+                        symbol: index.symbol_at(source, second).unwrap(),
+                        variance: Some(dotty_core::Variance::Covariant)
+                    },
+                ][..]
+            )
+        );
+    }
+
+    #[test]
     fn class_type_parameters_are_owned_and_entered_in_class_scope() {
         let mut store = SemanticStore::new();
         let mut arena = AstArena::<Untyped>::new();
@@ -6935,6 +7002,15 @@ mod tests {
         let class_scope = index.scope_of(class_symbol).unwrap();
         let parameter_symbol = type_symbol(&mut store, class_scope, "A").unwrap();
 
+        assert_eq!(
+            store.source_class_type_parameters(class_symbol),
+            Some(
+                &[dotty_core::ClassTypeParameter {
+                    symbol: parameter_symbol,
+                    variance: Some(dotty_core::Variance::Invariant),
+                }][..]
+            )
+        );
         assert_eq!(
             store.symbols.get(parameter_symbol).kind,
             SymbolKind::TypeParameter
