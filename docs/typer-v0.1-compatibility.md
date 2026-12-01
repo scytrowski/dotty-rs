@@ -2635,3 +2635,14 @@ plain parameters, public `val` and `var` parameters, or a mixture. The class mus
 uses declaration slots. Strict operands that move are evaluated once in written
 order, before the constructor invocation. The committed typed root retains the
 written-to-formal permutation, including when evaluation requires a block.
+
+### Generic source receivers across files
+
+Naming records ordered class type parameters and declared variance in the
+canonical semantic store. A typer checking another file uses those records
+before consulting binary resolver metadata. Completed source bounds and
+ClassInfo are still required. Receiver arguments substitute into selected
+fields, methods and parent views without rewriting declaration signatures;
+raw source generic receivers remain explicitly unsupported. This applies to
+the existing bounded source generic subset, not arbitrary higher-kinded or
+binary generic instantiation.

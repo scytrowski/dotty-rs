@@ -1278,6 +1278,7 @@ mod tests {
     #[path = "issue_2355_enumeration_known_size.rs"]
     mod issue_2355_enumeration_known_size;
     mod method_instantiation;
+    mod receiver_members;
     use dotty_classloader::classloader::{
         ClassFormat, ClassOrigin, ClassPathEntry, ClassPathError, ClassResource,
     };

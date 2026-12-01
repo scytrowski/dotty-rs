@@ -122,6 +122,17 @@ impl SourceTyper<'_> {
                 Ok(declaration)
             }
         } else {
+            if !view.applied
+                && let Some(parameters) = self
+                    .store
+                    .source_class_type_parameters(candidate.declaring_class)
+                && !parameters.is_empty()
+            {
+                return Err(TyperError::RawGenericSourceReceiverUnsupported {
+                    class: candidate.declaring_class,
+                    expected: parameters.len(),
+                });
+            }
             let mut substitutions = Vec::new();
             if let Some(owner) = self.store.symbols.get(candidate.declaring_class).owner
                 && let Some(prefix) = view.prefix
@@ -188,6 +199,15 @@ impl SourceTyper<'_> {
             });
         }
         if !self.is_current_source_symbol(class) {
+            if !current.applied
+                && let Some(parameters) = self.store.source_class_type_parameters(class)
+                && !parameters.is_empty()
+            {
+                return Err(TyperError::RawGenericSourceReceiverUnsupported {
+                    class,
+                    expected: parameters.len(),
+                });
+            }
             if current.applied && !current.arguments.is_empty() {
                 let Some(parameters) = self.external_class_type_parameters(class) else {
                     return Err(TyperError::ExternalGenericInstantiationDeferred { class });
@@ -382,8 +402,11 @@ impl SourceTyper<'_> {
             return None;
         }
         let resolver = &self.resolver;
-        let parameters = resolver
-            .class_type_parameters(self.store, class)
+        let parameters = self
+            .store
+            .source_class_type_parameters(class)
+            .map(<[_]>::to_vec)
+            .or_else(|| resolver.class_type_parameters(self.store, class))
             .or_else(|| self.context_function_parameters(class, scope))?;
         let mut seen = Vec::with_capacity(parameters.len());
         for parameter in &parameters {
