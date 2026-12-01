@@ -91,3 +91,100 @@ fn first_list_retains_concrete_receiver_types_and_original_declaration_identity(
         }
     }
 }
+
+#[test]
+fn four_parameter_overloads_narrow_on_the_third_argument_without_losing_earlier_slots() {
+    let provider = "class Box[T] { def pick(a: T, b: Int, n: Int, tail: Boolean): T = a; def pick(a: T, b: Int, flag: Boolean, tail: Int): T = a }";
+    for reverse in [false, true] {
+        for (receiver, first, expected) in [
+            ("Box[Int]", "7", "Int"),
+            ("Box[Boolean]", "true", "Boolean"),
+        ] {
+            for (third, selected, last_type) in [("8", 0, "Boolean"), ("false", 1, "Int")] {
+                let expression = format!("b.pick({first},1,{third},");
+                let (index, text) = probe(provider, &expression, receiver, reverse);
+                let method_names: Vec<_> = provider
+                    .match_indices("def pick")
+                    .map(|(i, _)| (i + 4) as u32)
+                    .collect();
+                let start = text.find(&expression).unwrap();
+                for (offset, slot, count) in [
+                    ("b.pick(".len(), 0, 2),
+                    (format!("b.pick({first},").len(), 1, 2),
+                    (format!("b.pick({first},1,").len(), 2, 2),
+                    (expression.len(), 3, 1),
+                ] {
+                    let help = index
+                        .at(SourceId::from_index(2), (start + offset) as u32)
+                        .unwrap();
+                    assert_eq!(help.active_parameter, slot);
+                    assert_eq!(help.candidates.len(), count);
+                    for candidate in &help.candidates {
+                        assert_eq!(
+                            &*candidate.parameters[0].ty.as_named().unwrap().name,
+                            expected
+                        );
+                        assert_eq!(&*candidate.result.as_named().unwrap().name, expected);
+                        assert_eq!(candidate.active_parameter, Some(slot));
+                    }
+                    if count == 2 {
+                        assert_eq!(
+                            help.candidates
+                                .iter()
+                                .map(|c| c.target.name.start())
+                                .collect::<Vec<_>>(),
+                            method_names
+                        );
+                    } else {
+                        assert_eq!(
+                            help.candidates[0].target.name.start(),
+                            method_names[selected]
+                        );
+                        assert_eq!(
+                            &*help.candidates[0].parameters[3].ty.as_named().unwrap().name,
+                            last_type
+                        );
+                    }
+                }
+            }
+        }
+        for expression in ["b.pick(false,", "b.pick(7,false,", "b.pick(7,1,7,9,"] {
+            let (index, text) = probe(provider, expression, "Box[Int]", reverse);
+            let cursor = text.find(expression).unwrap() + expression.len();
+            assert!(
+                index.at(SourceId::from_index(2), cursor as u32).is_none(),
+                "{expression}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inherited_and_named_candidates_use_the_concrete_receiver_and_canonical_formals() {
+    let provider = "class Base[T] { def pair(first: T, second: Int, third: Boolean, tail: Int): T = first }; class Leaf extends Base[Int]";
+    for reverse in [false, true] {
+        let expression = "b.pair(tail = 1, first = 7,";
+        let (index, text) = probe(provider, expression, "Leaf", reverse);
+        let cursor = text.find(expression).unwrap() + expression.len();
+        let help = index.at(SourceId::from_index(2), cursor as u32).unwrap();
+        let [candidate] = &*help.candidates else {
+            panic!()
+        };
+        assert_eq!(
+            candidate.target.name.start(),
+            provider.find("pair").unwrap() as u32
+        );
+        assert_eq!(help.active_parameter, 2);
+        assert_eq!(candidate.active_parameter, Some(1));
+        assert_eq!(&*candidate.parameters[0].ty.as_named().unwrap().name, "Int");
+        assert_eq!(&*candidate.result.as_named().unwrap().name, "Int");
+        for expression in ["b.pair(first = false,", "b.pair(missing = 1,"] {
+            let (index, text) = probe(provider, expression, "Leaf", reverse);
+            let cursor = text.find(expression).unwrap() + expression.len();
+            assert!(
+                index.at(SourceId::from_index(2), cursor as u32).is_none(),
+                "{expression}"
+            );
+        }
+    }
+}
