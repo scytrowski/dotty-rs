@@ -621,9 +621,7 @@ impl ResolvedMemberIndex {
         let list = file.call_arguments.at(offset)?;
         let args = file.construction_arguments.get(&list.range.start())?;
         let crate::SourceSymbolSignature::Method {
-            parameters: Some(parameters),
-            result,
-            ..
+            clauses, result, ..
         } = &self
             .signatures
             .get(&args.construction.constructor)?
@@ -631,6 +629,13 @@ impl ResolvedMemberIndex {
         else {
             return None;
         };
+        let [clause] = &**clauses else {
+            return None;
+        };
+        if clause.kind != crate::core::MethodKind::Plain {
+            return None;
+        }
+        let parameters = &clause.parameters;
         let active_parameter = if args.written.is_empty() {
             None
         } else {
@@ -682,15 +687,19 @@ impl ResolvedMemberIndex {
         let crate::SourceSymbolSignature::Method {
             ty,
             type_parameters,
-            parameters: Some(parameters),
+            clauses,
             result,
         } = &info.signature
         else {
             return None;
         };
-        if !type_parameters.is_empty() {
+        let [clause] = &**clauses else {
+            return None;
+        };
+        if !type_parameters.is_empty() || clause.kind != crate::core::MethodKind::Plain {
             return None;
         }
+        let parameters = &clause.parameters;
         let written = arguments.argument_index(offset);
         let binding = file.argument_bindings.get(&arguments.callee?.start());
         let defaulted = binding.map_or(&[][..], |b| &*b.defaulted);

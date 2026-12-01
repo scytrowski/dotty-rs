@@ -162,7 +162,8 @@ pub use source_type::{SourceType, SourceTypeError, SourceTypeKind, SourceTypePar
 
 mod source_symbol_info;
 pub use source_symbol_info::{
-    SourceNamedType, SourceSignatureParameter, SourceSymbolInfo, SourceSymbolSignature,
+    SourceNamedType, SourceSignatureClause, SourceSignatureParameter, SourceSymbolInfo,
+    SourceSymbolSignature,
 };
 
 mod source_locals;

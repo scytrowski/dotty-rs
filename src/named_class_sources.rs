@@ -534,6 +534,7 @@ mod tests {
     mod locals;
     mod members;
     mod method_types;
+    mod multi_clauses;
     mod ordinary_defaults;
     mod own_fields;
     mod parameters;

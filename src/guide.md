@@ -759,8 +759,9 @@ let (method, _) = index.method_at(id, call.target.name.start()).ok_or("missing d
 assert_eq!(method, call.method);
 let (site, info) = index.symbol_info_at(id, offset).ok_or("missing signature")?;
 assert_eq!(site.symbol, call.method);
-let dotty::SourceSymbolSignature::Method { parameters: Some(params), result, .. } = &info.signature
+let dotty::SourceSymbolSignature::Method { clauses, result, .. } = &info.signature
     else { panic!("ordinary method expected") };
+let params = &clauses[0].parameters;
 assert_eq!((&*params[0].name, &*params[0].ty.as_named().unwrap().name, &*result.as_named().unwrap().name), ("x", "Int", "Int"));
 let cursor = offset + "only(".len() as u32;
 let signature = index.call_signature_at(id, cursor).ok_or("missing positional call")?;

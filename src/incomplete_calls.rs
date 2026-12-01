@@ -443,7 +443,7 @@ fn prefix_candidates(
             signature:
                 SourceSymbolSignature::Method {
                     type_parameters,
-                    parameters: Some(parameters),
+                    clauses,
                     result,
                     ..
                 },
@@ -451,9 +451,13 @@ fn prefix_candidates(
         else {
             continue;
         };
-        if !type_parameters.is_empty() {
+        let Ok([clause]) = <[_; 1]>::try_from(clauses.into_vec()) else {
+            continue;
+        };
+        if !type_parameters.is_empty() || clause.kind != crate::core::MethodKind::Plain {
             continue;
         }
+        let parameters = clause.parameters;
         let prefix = PrefixMatch::new(list, &parameters, &prefix, typer);
         found.push(CandidatePrefix {
             signature: CallSignatureCandidate {

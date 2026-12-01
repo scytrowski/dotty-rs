@@ -58,6 +58,19 @@ pub struct SourceSignatureParameter {
     pub ty: crate::SourceType,
 }
 
+/// One completed value parameter clause in a method declaration.
+/// Names and types are owned. The binder and all referenced IDs belong to the
+/// original session. Empty clauses remain observable in declaration order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceSignatureClause {
+    /// Exact nested `Type::Method` binder in the semantic arena.
+    pub ty: TypeId,
+    /// Ordinary, legacy implicit or contextual binding mode from the typer.
+    pub kind: MethodKind,
+    /// Ordered formals of this clause.
+    pub parameters: Box<[SourceSignatureParameter]>,
+}
+
 /// Declaration information supported by the retained source index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceSymbolSignature {
@@ -65,14 +78,16 @@ pub enum SourceSymbolSignature {
     Class,
     /// Completed declared or inferred type of a field, parameter or method local.
     Value(crate::SourceType),
-    /// A completed method with an optional leading type clause and at most one plain value clause.
+    /// A completed method with an optional leading type clause and ordered value clauses.
     Method {
         /// Original declaration type for clients retaining the semantic store.
         ty: TypeId,
         /// Ordered type parameters of a leading polymorphic clause, or an empty slice.
         type_parameters: Box<[crate::SourceTypeParameter]>,
-        /// Ordered formals. `None` means a parameterless method; an empty slice means `()`.
-        parameters: Option<Box<[SourceSignatureParameter]>>,
+        /// Ordered value clauses, preserving their kinds and empty lists.
+        /// An empty slice means a parameterless method. `()()` has two empty clauses.
+        /// Capture supports at most 64 clauses and 256 total value parameters.
+        clauses: Box<[SourceSignatureClause]>,
         /// Completed explicit or inferred result type of this declaration.
         result: crate::SourceType,
     },
@@ -109,32 +124,44 @@ impl SourceSymbolInfo {
                     ),
                     _ => (Box::default(), ty),
                 };
-                let (parameters, result) = match store.types.try_get(callable)? {
-                    Type::Method(method) if method.kind == MethodKind::Plain => {
-                        let parameters = method
-                            .params
-                            .iter()
-                            .enumerate()
-                            .map(|(i, p)| {
-                                if p.erased || p.varargs {
-                                    return None;
-                                }
-                                Some(SourceSignatureParameter {
-                                    default_getter: store.default_getter(id, i),
-                                    name: store.names.resolve(p.name.as_name().text()).into(),
-                                    ty: crate::SourceType::capture(store, p.ty).ok()?,
-                                })
-                            })
-                            .collect::<Option<Box<[_]>>>()?;
-                        (Some(parameters), method.result)
+                let mut clauses: Vec<SourceSignatureClause> = Vec::new();
+                let mut next = callable;
+                let mut ordinal = 0;
+                while let Some(Type::Method(method)) = store.types.try_get(next) {
+                    if clauses.len() == 64
+                        || clauses.iter().any(|clause| clause.ty == next)
+                        || ordinal + method.params.len() > 256
+                    {
+                        return None;
                     }
-                    _ => (None, callable),
-                };
+                    let parameters = method
+                        .params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            if p.erased || p.varargs {
+                                return None;
+                            }
+                            Some(SourceSignatureParameter {
+                                default_getter: store.default_getter(id, ordinal + i),
+                                name: store.names.resolve(p.name.as_name().text()).into(),
+                                ty: crate::SourceType::capture(store, p.ty).ok()?,
+                            })
+                        })
+                        .collect::<Option<Box<[_]>>>()?;
+                    ordinal += method.params.len();
+                    clauses.push(SourceSignatureClause {
+                        ty: next,
+                        kind: method.kind,
+                        parameters,
+                    });
+                    next = method.result;
+                }
                 SourceSymbolSignature::Method {
                     ty,
                     type_parameters,
-                    parameters,
-                    result: crate::SourceType::capture(store, result).ok()?,
+                    clauses: clauses.into_boxed_slice(),
+                    result: crate::SourceType::capture(store, next).ok()?,
                 }
             }
             _ => return None,

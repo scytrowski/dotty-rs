@@ -82,13 +82,10 @@ fn omissions_and_labels_belong_to_the_selected_overload() {
         assert!(all.written.is_empty());
         assert_eq!(partial.written[0].ordinal, 1);
         let (site, info) = idx.symbol_info_at(PROVIDER, pos(a, "diff")).unwrap();
-        let crate::SourceSymbolSignature::Method {
-            parameters: Some(params),
-            ..
-        } = &info.signature
-        else {
+        let crate::SourceSymbolSignature::Method { clauses, .. } = &info.signature else {
             panic!()
         };
+        let params = &clauses[0].parameters;
         assert_eq!(site.symbol, all.call.method);
         assert_eq!(all.defaulted.len(), 2);
         for (i, d) in all.defaulted.iter().enumerate() {

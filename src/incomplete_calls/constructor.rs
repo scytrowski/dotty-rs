@@ -83,13 +83,20 @@ impl ConstructorCandidate {
         }
         store.symbols.required_primary_clause(candidate.symbol)?;
         let SourceSymbolSignature::Method {
-            parameters: Some(parameters),
+            clauses,
             result: instance,
             ..
         } = SourceSymbolInfo::capture(store, candidate.symbol)?.signature
         else {
             return None;
         };
+        let Ok([clause]) = <[_; 1]>::try_from(clauses.into_vec()) else {
+            return None;
+        };
+        if clause.kind != crate::core::MethodKind::Plain {
+            return None;
+        }
+        let parameters = clause.parameters;
         let declarations =
             crate::source_parameters::constructor_declarations(provider, class, store)?;
         if parameters.is_empty()

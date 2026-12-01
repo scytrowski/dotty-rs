@@ -118,7 +118,7 @@ fn hover_label(info: &SourceSymbolInfo) -> String {
         SourceSymbolSignature::Value(ty) => format!("{name}: {}", type_label(ty)),
         SourceSymbolSignature::Method {
             type_parameters,
-            parameters,
+            clauses,
             result,
             ..
         } => {
@@ -143,8 +143,21 @@ fn hover_label(info: &SourceSymbolInfo) -> String {
                     .collect();
                 format!("{name}[{}]", parameters.join(", "))
             };
-            let labels = parameters.as_deref().map(parameter_labels);
-            method_label(&name, labels.as_deref(), &type_label(result))
+            let clauses = clauses
+                .iter()
+                .map(|clause| {
+                    let mode = match clause.kind {
+                        dotty::core::MethodKind::Plain => "",
+                        dotty::core::MethodKind::Implicit => "implicit ",
+                        dotty::core::MethodKind::Contextual => "using ",
+                    };
+                    format!(
+                        "({mode}{})",
+                        parameter_labels(&clause.parameters).join(", ")
+                    )
+                })
+                .collect::<String>();
+            format!("def {name}{clauses}: {}", type_label(result))
         }
     }
 }

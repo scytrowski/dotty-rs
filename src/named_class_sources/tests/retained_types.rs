@@ -49,7 +49,7 @@ fn retained_types_follow_the_exact_overload_in_both_file_orders() {
         let (site, info) = index.symbol_info_at(caller_id, position).unwrap();
         assert_eq!(site.symbol, keep);
         let SourceSymbolSignature::Method {
-            parameters: Some(params),
+            clauses,
             result,
             type_parameters,
             ..
@@ -57,6 +57,7 @@ fn retained_types_follow_the_exact_overload_in_both_file_orders() {
         else {
             panic!()
         };
+        let params = &clauses[0].parameters;
         assert!(type_parameters.is_empty());
         assert_eq!(&*params[0].ty.as_named().unwrap().name, "Int");
         let SourceTypeKind::Applied {
@@ -78,13 +79,10 @@ fn retained_types_follow_the_exact_overload_in_both_file_orders() {
         let (_, echo) = index
             .symbol_info_at(caller_id, caller_text.find("echo(local)").unwrap() as u32)
             .unwrap();
-        let SourceSymbolSignature::Method {
-            parameters: Some(parameters),
-            ..
-        } = &echo.signature
-        else {
+        let SourceSymbolSignature::Method { clauses, .. } = &echo.signature else {
             panic!()
         };
+        let parameters = &clauses[0].parameters;
         assert!(matches!(
             parameters[0].ty.kind,
             SourceTypeKind::Applied { .. }
@@ -95,12 +93,13 @@ fn retained_types_follow_the_exact_overload_in_both_file_orders() {
         let SourceSymbolSignature::Method {
             ty,
             type_parameters,
-            parameters: Some(params),
+            clauses,
             result,
         } = &poly.signature
         else {
             panic!()
         };
+        let params = &clauses[0].parameters;
         assert_eq!(type_parameters.len(), 1);
         assert_eq!(
             (type_parameters[0].binder, type_parameters[0].index),
@@ -124,13 +123,12 @@ fn retained_types_follow_the_exact_overload_in_both_file_orders() {
                 .symbol_info_at(provider_id, provider_text.find(name).unwrap() as u32)
                 .unwrap();
             let SourceSymbolSignature::Method {
-                result,
-                parameters: Some(parameters),
-                ..
+                result, clauses, ..
             } = &info.signature
             else {
                 panic!()
             };
+            let parameters = &clauses[0].parameters;
             let kind = if union {
                 &result.kind
             } else {
