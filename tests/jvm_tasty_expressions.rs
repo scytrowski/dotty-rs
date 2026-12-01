@@ -437,3 +437,6 @@ mod binary_sibling_calls;
 
 #[path = "support/literal_sibling_arguments.rs"]
 mod literal_sibling_arguments;
+
+#[path = "support/int_call_arguments.rs"]
+mod int_call_arguments;

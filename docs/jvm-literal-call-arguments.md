@@ -1,5 +1,9 @@
 # Primitive literal arguments in sibling calls
 
+The later [Int argument contract](jvm-int-call-arguments.md) also permits trees of
+canonical Int arithmetic over these leaves; the literal-only subset retains its
+existing bytes and source-shape restrictions.
+
 Direct same-source sibling calls may take one or two Int, Boolean, Long, Float
 or Double operands. This increment adds primitive literal leaves to the existing
 direct caller-formal operands. Binary calls may mix literals and formals in either
