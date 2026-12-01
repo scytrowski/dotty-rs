@@ -117,6 +117,14 @@ impl SourceCallArguments {
             .filter(|list| list.unfinished.is_some())
     }
 
+    /// Visits all captured lists in opening-token order, including completed
+    /// lists and recovered lists with an intact argument prefix. Their application
+    /// IDs refer to the original parse; use the core application-chain view to
+    /// follow consecutive lists without counting nested operand/receiver calls.
+    pub fn iter(&self) -> impl Iterator<Item = &CallArgumentList> {
+        self.0.iter()
+    }
+
     /// Visits unfinished lists with an intact argument prefix in opening-token
     /// order. Inspect `positional` to exclude named or contextual arguments.
     pub fn unfinished_lists(&self) -> impl Iterator<Item = &CallArgumentList> {

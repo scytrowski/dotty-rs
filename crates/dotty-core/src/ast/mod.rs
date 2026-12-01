@@ -1,5 +1,6 @@
 //! Phase-indexed syntax and typed trees.
 
+mod application_chain;
 mod arena;
 mod common;
 mod context_bounds;
@@ -10,6 +11,7 @@ mod tree;
 mod typed;
 mod untyped;
 
+pub use application_chain::SourceApplicationChain;
 pub use arena::{AstArena, AstArenaCheckpoint};
 pub use common::{
     Alternative, Annotated, AppliedTypeTree, Apply, ApplyKind, Assign, Bind, Block, ByNameTypeTree,

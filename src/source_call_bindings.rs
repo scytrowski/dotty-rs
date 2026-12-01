@@ -145,28 +145,9 @@ pub(crate) fn checked_application<'a>(
     store: &SemanticStore,
 ) -> Option<CheckedApplication<'a>> {
     use crate::core::{MethodKind, TreeKind};
-    let mut chain = Vec::new();
-    let mut current = tree;
-    loop {
-        if chain.len() == 64 {
-            return None;
-        }
-        let node = ast.try_get(current)?;
-        if node.position?.source() != source {
-            return None;
-        }
-        let TreeKind::Apply(app) = &node.kind else {
-            return None;
-        };
-        chain.push(current);
-        current = app.function;
-        match ast.try_get(current)?.kind {
-            TreeKind::Apply(_) => {}
-            TreeKind::Ident(_) | TreeKind::Select(_) | TreeKind::TypeApply(_) => break,
-            _ => return None,
-        }
-    }
-    let first = *chain.last()?;
+    let chain = crate::core::ast::SourceApplicationChain::capture(ast, source, tree)?;
+    let current = chain.function();
+    let first = chain.applications()[0];
     let source_callee = bindings.get(source, current)?;
     let callee = bindings
         .named_call(bindings.get(source, first)?)
@@ -175,7 +156,7 @@ pub(crate) fn checked_application<'a>(
         checked_callee(current, callee, source, ast, typed, bindings, store)?;
     let mut next = callable;
     let mut binding = None;
-    for (ordinal, &root) in chain.iter().rev().enumerate() {
+    for (ordinal, &root) in chain.applications().iter().enumerate() {
         let TreeKind::Apply(app) = &ast.get(root).kind else {
             return None;
         };
@@ -226,9 +207,9 @@ pub(crate) fn checked_application<'a>(
     }
     Some(CheckedApplication {
         method,
-        clause: chain.len() - 1,
+        clause: chain.applications().len() - 1,
         callable,
-        first: *chain.last()?,
+        first,
         binding,
         instantiation,
     })
