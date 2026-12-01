@@ -226,3 +226,99 @@ fn ordered_projection_reports_keep_the_original_trees_and_ranges_after_analysis(
         assert_eq!(d.render().location, Some(span));
     }
 }
+
+#[test]
+fn recovered_calls_keep_canonical_siblings_and_the_original_parser_payloads() {
+    use crate::core::{SourceDefinition, TreeKind};
+    let source = SourceId::from_index(7);
+    let text = "class A {\n def before(): Int = 7\n def editing(): Int = add(1)(\n def after(): Int = 8\n}";
+    let mut store = SemanticStore::new();
+    let mut packages = Packages::new();
+    let parsed = bound(text, source, &mut store);
+    let original = parsed.diagnostics.clone();
+    assert!(parsed.supports_call_recovery());
+    let ClassPreparation::Prepared { file, diagnostics } =
+        parsed.prepare_classes_recovering_calls("A.scala", &mut store, &mut packages)
+    else {
+        panic!()
+    };
+    assert_eq!(diagnostics.len(), original.len());
+    for (got, want) in diagnostics.iter().zip(&original) {
+        assert!(matches!(got,PreparationDiagnostic::Syntax(d) if d==want));
+    }
+    let [recovery] = file.recovered_bodies() else {
+        panic!()
+    };
+    assert_eq!(&*recovery.diagnostics, &original);
+    assert_eq!(
+        file.index().definition_of(recovery.declaration.symbol),
+        Some(SourceDefinition::Canonical {
+            source,
+            tree: recovery.declaration.tree
+        })
+    );
+    let TreeKind::DefDef(def) = &file.ast().get(recovery.declaration.tree).kind else {
+        panic!()
+    };
+    assert_eq!(store.names.resolve(def.name.as_name().text()), "editing");
+    let methods: Vec<_> = file.classes()[0]
+        .methods()
+        .map(|d| store.names.resolve(store.symbols.get(d.symbol).name.text()))
+        .collect();
+    assert_eq!(methods, ["before", "editing", "after"]);
+    assert!(
+        recovery
+            .applications
+            .iter()
+            .all(|&id| matches!(file.ast().get(id).kind, TreeKind::Apply(_)))
+    );
+    assert_eq!(
+        &text[diagnostics[0].location().unwrap().span().range().start() as usize..][..3],
+        "def"
+    );
+}
+
+#[test]
+fn recovery_is_explicit_and_unattributed_syntax_still_skips_naming() {
+    for text in [
+        "class A { def editing(x: ): Int = add( }",
+        "class A { val n: Int 1; def editing(): Int = add( }",
+        "class A { def editing(): Int = add(",
+        "class A { def editing(): Int = add( } /*",
+    ] {
+        let mut store = SemanticStore::new();
+        let parsed = bound(text, SourceId::from_index(3), &mut store);
+        assert!(!parsed.supports_call_recovery(), "{text}");
+        let before = store.checkpoint();
+        assert!(matches!(
+            parsed.prepare_classes_recovering_calls("A.scala", &mut store, &mut Packages::new()),
+            ClassPreparation::Rejected { .. }
+        ));
+        assert_eq!(store.checkpoint(), before);
+    }
+    let mut store = SemanticStore::new();
+    let parsed = bound(
+        "class A { def editing(): Int = add( }",
+        SourceId::from_index(3),
+        &mut store,
+    );
+    assert!(parsed.supports_call_recovery());
+    let before = store.checkpoint();
+    assert!(matches!(
+        parsed.prepare_classes("A.scala", &mut store, &mut Packages::new()),
+        ClassPreparation::Rejected { .. }
+    ));
+    assert_eq!(store.checkpoint(), before);
+}
+
+#[test]
+fn altered_diagnostic_provenance_is_not_admitted() {
+    let mut store = SemanticStore::new();
+    let mut parsed = bound(
+        "class A { def editing(): Int = add( }",
+        SourceId::from_index(3),
+        &mut store,
+    );
+    parsed.syntax.diagnostics.clear();
+    assert!(!parsed.supports_call_recovery());
+}

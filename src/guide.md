@@ -1543,3 +1543,31 @@ assert_eq!((sig.active_parameter, sig.parameters[0].name.as_ref()), (0, "id"));
 assert_eq!(sig.declarations[1].kind, dotty::ConstructorParameterKind::Var);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+### Admit bounded call recovery explicitly
+
+`prepare_classes` requires clean syntax. An editor or diagnostic compiler can
+opt into [`ParsedSource::prepare_classes_recovering_calls`] for unfinished calls
+inside intact ordinary class methods. Original syntax findings remain typed and
+precede naming/projection findings. Recovery is attributed by canonical tree
+identity, even when its diagnostic points at the following declaration. Each
+[`RecoveredMethodBody`] identifies the unavailable body; admission is not a
+successful body check. Missing enclosing class closers, lexer findings, damaged
+headers and unattributed recovery retain the strict syntax rejection.
+
+```rust
+use dotty::{ClassPreparation, parse_source};
+use dotty::core::{Packages, SemanticStore, SourceId};
+let mut store = SemanticStore::new();
+let mut packages = Packages::new();
+let text = "class A { def good(): Int = 7; def editing(): Int = add( }";
+let parsed = parse_source(SourceId::from_index(0), text, Default::default())?.bind(&mut store.names);
+assert!(parsed.supports_call_recovery());
+let ClassPreparation::Prepared { file, diagnostics } =
+    parsed.prepare_classes_recovering_calls("A.scala", &mut store, &mut packages)
+else { return Err("recovery rejected".into()) };
+assert_eq!(file.classes()[0].methods().count(), 2);
+assert_eq!(file.recovered_bodies().len(), 1);
+assert!(diagnostics.iter().all(|d| matches!(d, dotty::PreparationDiagnostic::Syntax(_))));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```

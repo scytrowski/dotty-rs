@@ -108,6 +108,94 @@ pub enum ClassPreparation {
 }
 
 impl ParsedSource<SyntaxDiagnostic> {
+    /// Prepares clean input normally, or explicitly admits bounded unfinished
+    /// calls in intact method bodies. All original syntax reports are returned
+    /// before naming/projection reports. Recovered bodies are identified by
+    /// canonical declarations in `NamedClassSource::recovered_bodies`.
+    /// Unattributed findings retain the strict syntax rejection, before naming.
+    /// Naming failures roll back; successful projection retains naming state.
+    /// This does not certify bodies or permit emitting an incomplete class.
+    pub fn prepare_classes_recovering_calls(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+    ) -> ClassPreparation {
+        if self.diagnostics.is_empty() {
+            return self.prepare_classes(filename, store, packages);
+        }
+        let Some(recovery) = self.call_body_recovery() else {
+            return self.prepare_classes(filename, store, packages);
+        };
+        let source = self.syntax.call_names.source();
+        let mut findings: Vec<_> = self
+            .diagnostics
+            .iter()
+            .cloned()
+            .map(PreparationDiagnostic::Syntax)
+            .collect();
+        let syntax = self.syntax.diagnostics.clone();
+        match self.name_with_status(
+            filename,
+            store,
+            packages,
+            crate::namer::SourceParseStatus::Recovered,
+        ) {
+            Ok(named) => {
+                let mut prepared = ClassPreparation::from_named(named, store);
+                match &mut prepared {
+                    ClassPreparation::Prepared { file, diagnostics } => {
+                        for body in recovery {
+                            let declaration = file
+                                .classes()
+                                .iter()
+                                .flat_map(|c| c.methods())
+                                .find(|d| d.tree == body.method);
+                            if let Some(declaration) = declaration {
+                                file.recovered_bodies.push(crate::RecoveredMethodBody {
+                                    declaration,
+                                    applications: body.applications.into_boxed_slice(),
+                                    diagnostics: body
+                                        .diagnostics
+                                        .into_iter()
+                                        .map(|i| SyntaxDiagnostic::Parser(syntax[i].clone()))
+                                        .collect(),
+                                });
+                            }
+                        }
+                        findings.append(diagnostics);
+                        *diagnostics = findings;
+                    }
+                    ClassPreparation::Rejected { diagnostics, .. } => {
+                        findings.append(diagnostics);
+                        *diagnostics = findings;
+                    }
+                }
+                prepared
+            }
+            Err(error) => {
+                match error {
+                    NameSourceError::Rejected(issues) => {
+                        findings.extend(issues.into_iter().map(PreparationDiagnostic::Naming))
+                    }
+                    NameSourceError::Namer { source, error } => {
+                        findings.push(PreparationDiagnostic::NamerFailure { source, error })
+                    }
+                    NameSourceError::Syntax(parsed) => findings.extend(
+                        parsed
+                            .diagnostics
+                            .into_iter()
+                            .map(PreparationDiagnostic::Syntax),
+                    ),
+                }
+                ClassPreparation::Rejected {
+                    source,
+                    diagnostics: findings,
+                }
+            }
+        }
+    }
+
     /// Names this already bound parse and projects ordinary classes in the same
     /// store. Supply the original filename and naming session's packages.
     /// Syntax issues skip naming; a rejected naming transaction rolls back.

@@ -117,9 +117,18 @@ pub struct NamedClassSource {
     named: NamedSource,
     classes: Vec<SourceClass>,
     navigation: OnceLock<Result<SourceFileCalls, DeclarationError>>,
+    pub(crate) recovered_bodies: Vec<crate::RecoveredMethodBody>,
 }
 
 impl NamedClassSource {
+    /// Method bodies admitted through bounded call recovery, in declaration order.
+    /// Their headers remain available for signature work; these bodies must be
+    /// skipped during ordinary checking. The parser findings remain authoritative.
+    /// Empty for a source prepared through the strict clean-input API.
+    pub fn recovered_bodies(&self) -> &[crate::RecoveredMethodBody] {
+        &self.recovered_bodies
+    }
+
     /// Prepares direct-call navigation on first use and reuses the same index on
     /// subsequent queries. Shares the original parsed tokens and AST. Signature
     /// completion and class planning can skip this operation entirely.
@@ -250,6 +259,7 @@ impl NamedSource {
                 named: self,
                 classes,
                 navigation: OnceLock::new(),
+                recovered_bodies: Vec::new(),
             }),
             Err(error) => Err(ClassProjectionError {
                 error,
