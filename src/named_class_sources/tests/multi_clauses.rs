@@ -110,3 +110,57 @@ fn parameter_declarations_keep_owners_and_positions_across_all_clauses() {
         );
     }
 }
+
+#[test]
+fn navigation_keeps_all_clause_reads_and_annotations_when_a_sibling_fails() {
+    let text = "class Base; class C { def keep(x: Base)(using y: Base): Base = y; def broken(x: Int)(y: Int): Int = false }";
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = named(7, text, &mut store, &mut packages);
+    let sources = NamedClassSources::new([&file], &store).unwrap();
+    let mut arena = prepare_bodies(&sources, &mut store, defs, &packages);
+    let class = &file.classes()[1];
+    let (body, report) = sources
+        .check_class_body(
+            class.symbol,
+            &mut store,
+            defs,
+            &packages,
+            &mut arena,
+            NoResolver,
+        )
+        .into_parts();
+    assert_eq!(report.errors.len(), 1);
+    let mut bodies = CheckedClassBodies::default();
+    bodies.record(body).unwrap();
+    let index = ResolvedMemberIndex::build(&sources, &bodies, &arena, &store);
+    let y = index
+        .parameter_at(file.source(), text.find("y: Base").unwrap() as u32)
+        .unwrap();
+    assert_eq!((y.clause, y.ordinal), (1, 0));
+    let use_y = text.find("= y").unwrap() as u32 + 2;
+    let site = index.symbol_at(file.source(), use_y).unwrap();
+    assert_eq!(site.symbol, y.parameter);
+    assert_eq!(site.target, y.target);
+    assert_eq!(
+        index.references_to(y.parameter),
+        [crate::core::SourceSpan::new(
+            file.source(),
+            crate::core::Span::without_point(
+                crate::core::TextRange::new(use_y, use_y + 1).unwrap()
+            )
+        )]
+    );
+    let base = file.classes()[0].symbol;
+    for (offset, _) in text.match_indices("Base").skip(1) {
+        let site = index.symbol_at(file.source(), offset as u32).unwrap();
+        assert_eq!(site.symbol, base);
+    }
+    assert_eq!(index.references_to(base).len(), 3);
+    assert!(
+        index
+            .symbol_at(file.source(), text.find("= false").unwrap() as u32 + 2)
+            .is_none()
+    );
+}

@@ -51,10 +51,15 @@ pub struct ResolvedConstructorType {
     pub target: SourceMemberTarget,
 }
 
-struct WrittenSignature<'a> {
+struct WrittenClause<'a> {
     parameters: &'a [TreeId<Untyped>],
-    result: TreeId<Untyped>,
     ty: &'a MethodType,
+}
+
+struct WrittenSignature<'a> {
+    clauses: Vec<WrittenClause<'a>>,
+    result: TreeId<Untyped>,
+    result_type: TypeId,
 }
 
 fn written_signature<'a>(
@@ -69,22 +74,32 @@ fn written_signature<'a>(
     let SymbolInfo::Complete(info) = store.symbols.info(symbol) else {
         return None;
     };
-    let Type::Method(ty) = store.types.try_get(*info)? else {
-        return None;
-    };
     let TreeKind::DefDef(def) = &file.ast().try_get(tree)?.kind else {
         return None;
     };
-    let [parameters] = def.value_param_clauses.as_slice() else {
+    if def.value_param_clauses.len() > 64 {
         return None;
+    }
+    let mut next = match store.types.try_get(*info)? {
+        Type::Poly(poly) if poly.params.len() == def.type_params.len() => poly.result,
+        _ if def.type_params.is_empty() => *info,
+        _ => return None,
     };
-    (ty.kind == MethodKind::Plain
-        && def.type_params.is_empty()
-        && parameters.len() == ty.params.len())
-    .then_some(WrittenSignature {
-        parameters,
+    let mut clauses = Vec::new();
+    for parameters in &def.value_param_clauses {
+        let Type::Method(ty) = store.types.try_get(next)? else {
+            return None;
+        };
+        if parameters.len() != ty.params.len() {
+            return None;
+        }
+        clauses.push(WrittenClause { parameters, ty });
+        next = ty.result;
+    }
+    Some(WrittenSignature {
+        clauses,
         result: def.tpt,
-        ty,
+        result_type: next,
     })
 }
 
@@ -135,23 +150,26 @@ pub(crate) fn method_types(
                 });
             }
         };
-        for (&tree, formal) in signature.parameters.iter().zip(&signature.ty.params) {
-            let TreeKind::ValDef(param) = &file.ast().get(tree).kind else {
-                continue;
-            };
-            let Some(symbol) =
-                canonical_symbol(store, file.index(), file.source(), tree, method.symbol)
-            else {
-                continue;
-            };
-            if param.name == formal.name && store.symbols.get(symbol).kind == SymbolKind::Parameter
-            {
-                record(param.tpt, formal.ty, MethodTypeRole::Parameter(symbol));
+        for clause in &signature.clauses {
+            for (&tree, formal) in clause.parameters.iter().zip(&clause.ty.params) {
+                let TreeKind::ValDef(param) = &file.ast().get(tree).kind else {
+                    continue;
+                };
+                let Some(symbol) =
+                    canonical_symbol(store, file.index(), file.source(), tree, method.symbol)
+                else {
+                    continue;
+                };
+                if param.name == formal.name
+                    && store.symbols.get(symbol).kind == SymbolKind::Parameter
+                {
+                    record(param.tpt, formal.ty, MethodTypeRole::Parameter(symbol));
+                }
             }
         }
         record(
             signature.result,
-            signature.ty.result,
+            signature.result_type,
             MethodTypeRole::Result,
         );
     }
@@ -178,7 +196,13 @@ pub(crate) fn constructor_types(
         let Some(signature) = written_signature(file, store, constructor, tree) else {
             continue;
         };
-        for (&tree, slot) in signature.parameters.iter().zip(&signature.ty.params) {
+        let [clause] = signature.clauses.as_slice() else {
+            continue;
+        };
+        if clause.ty.kind != MethodKind::Plain {
+            continue;
+        }
+        for (&tree, slot) in clause.parameters.iter().zip(&clause.ty.params) {
             let TreeKind::ValDef(param) = &file.ast().get(tree).kind else {
                 continue;
             };

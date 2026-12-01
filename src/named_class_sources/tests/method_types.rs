@@ -66,7 +66,7 @@ fn method_type_positions_follow_canonical_formals_and_results() {
 }
 
 #[test]
-fn qualified_names_and_multiple_lists_have_no_simple_method_type_sites() {
+fn qualified_names_stay_unindexed_while_curried_simple_annotations_resolve() {
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
@@ -77,8 +77,13 @@ fn qualified_names_and_multiple_lists_have_no_simple_method_type_sites() {
     let arena = prepare_bodies(&sources, &mut store, defs, &packages);
     let index =
         ResolvedMemberIndex::build(&sources, &CheckedClassBodies::default(), &arena, &store);
-    for (pos, _) in text.match_indices("Base") {
-        assert!(index.method_type_at(caller.source(), pos as u32).is_none());
+    for (i, (pos, _)) in text.match_indices("Base").enumerate() {
+        let site = index.method_type_at(caller.source(), pos as u32);
+        if i < 2 {
+            assert!(site.is_none());
+        } else {
+            assert_eq!(site.unwrap().class, model.classes()[0].symbol);
+        }
     }
 }
 
