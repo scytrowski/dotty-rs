@@ -10,6 +10,9 @@ pub(super) struct ArgumentAudit<'a> {
     pub store: &'a SemanticStore,
     pub definitions: &'a Definitions,
     pub ast: &'a AstArena<Typed>,
+    pub fields: &'a [dotty_jvm::JvmFieldMetadata],
+    pub class: SymbolId,
+    pub internal_name: &'a str,
     pub parameters: &'a [JvmParameterLocal],
     pub remaining: usize,
 }
@@ -102,8 +105,8 @@ impl ArgumentAudit<'_> {
             return Ok(u16::from(expected.slot_width()));
         }
         let Type::TermRef {
+            prefix,
             target: TermRefTarget::Symbol(symbol),
-            ..
         } = self
             .store
             .types
@@ -112,6 +115,56 @@ impl ArgumentAudit<'_> {
         else {
             return Err("primitive argument has no canonical formal".into());
         };
+        if let Some(field) = self.fields.iter().find(|f| f.symbol() == *symbol) {
+            let class = self.class;
+            if field.owner() != class
+                || field.value_type() != *expected
+                || !matches!(self.store.types.try_get(*prefix), Some(Type::ThisType { class: owner }) if *owner == class)
+            {
+                return Err(
+                    "primitive argument field differs from its canonical owner or type".into(),
+                );
+            }
+            match &node.kind {
+                TreeKind::Ident(_) => {}
+                TreeKind::Select(select) => {
+                    let qualifier = self
+                        .ast
+                        .try_get(select.qualifier)
+                        .ok_or("stale field qualifier")?;
+                    if !matches!(qualifier.kind, TreeKind::This(this) if this.qual.is_none())
+                        || qualifier.ty != *prefix
+                    {
+                        return Err("primitive argument field is not read from current this".into());
+                    }
+                }
+                _ => return Err("unsupported primitive field operand".into()),
+            }
+            take_factory_local(self.code, pc, false, 0)?;
+            let index =
+                take_factory_call_operand(self.code, pc, 0xb4, "primitive argument getfield")?;
+            let Some(dotty_classfile::constant_pool::ConstantPoolEntry::Fieldref {
+                class_index,
+                name_and_type_index,
+            }) = self.pool.get(index)
+            else {
+                return Err("primitive argument operand is not a Fieldref".into());
+            };
+            if self
+                .pool
+                .class_name(*class_index)
+                .map_err(|e| format!("{e:?}"))?
+                != self.internal_name
+                || self
+                    .pool
+                    .name_and_type(*name_and_type_index)
+                    .map_err(|e| format!("{e:?}"))?
+                    != (field.name(), field.descriptor())
+            {
+                return Err("primitive argument Fieldref differs from canonical field".into());
+            }
+            return Ok(u16::from(expected.slot_width()));
+        }
         if !matches!(node.kind, TreeKind::Ident(_)) {
             return Err("unsupported primitive argument expression".into());
         }
@@ -154,6 +207,14 @@ mod tests {
     fn int_call_arguments_limits_reject_before_tree_lookup_or_mutation() {
         let mut store = SemanticStore::new();
         let definitions = Definitions::bootstrap(&mut store);
+        let Type::TypeRef {
+            target: dotty_core::TypeRefTarget::Symbol(class),
+            ..
+        } = store.types.get(definitions.int)
+        else {
+            panic!()
+        };
+        let class = *class;
         let before = store.checkpoint();
         let pool = ConstantPool::from_entries(vec![]);
         let mut arena = AstArena::<Typed>::new();
@@ -172,6 +233,9 @@ mod tests {
                 store: &store,
                 definitions: &definitions,
                 ast: &ast,
+                fields: &[],
+                class,
+                internal_name: "unused",
                 parameters: &[],
                 remaining,
             };
