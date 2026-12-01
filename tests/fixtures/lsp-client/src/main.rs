@@ -85,6 +85,11 @@ fn clause_labels(clauses: &[dotty::SourceSignatureClause]) -> String {
         .collect()
 }
 
+fn instantiated_name(name: &str, view: &dotty::ResolvedCallInstantiation) -> String {
+    let arguments: Vec<_> = view.type_arguments.iter().map(type_label).collect();
+    format!("{name}[{}]", arguments.join(", "))
+}
+
 fn checked_signature_information(call: &dotty::ResolvedCallSignature<'_>) -> Value {
     // LSP 3.17 defaults an absent activeParameter to zero when parameters exist.
     // Keep the full label, but avoid highlighting a later clause inside `()`.
@@ -98,7 +103,10 @@ fn checked_signature_information(call: &dotty::ResolvedCallSignature<'_>) -> Val
     };
     let label = format!(
         "def {}{}: {}",
-        call.name,
+        call.instantiation.map_or_else(
+            || call.name.to_owned(),
+            |view| instantiated_name(call.name, view)
+        ),
         clause_labels(call.clauses),
         type_label(call.result)
     );
@@ -366,10 +374,22 @@ impl Workspace {
             let token = site
                 .usage
                 .map_or(site.target.name, |usage| usage.span().range());
-            return Some(
-                json!({"contents":{"kind":"plaintext","value":hover_label(info)},
-                "range":wire_range(text, token, enc)?}),
-            );
+            let label = analysis
+                .members
+                .call_instantiation_at(source, pos)
+                .map_or_else(
+                    || hover_label(info),
+                    |view| {
+                        format!(
+                            "def {}{}: {}",
+                            instantiated_name(&info.name, view),
+                            clause_labels(&view.clauses),
+                            type_label(&view.result)
+                        )
+                    },
+                );
+            return Some(json!({"contents":{"kind":"plaintext","value":label},
+                "range":wire_range(text, token, enc)?}));
         }
         let site = analysis.members.symbol_at(source, pos)?;
         let target = site.target;

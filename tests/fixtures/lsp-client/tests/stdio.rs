@@ -2706,3 +2706,112 @@ fn multi_clause_signatures_navigation_and_edits_use_the_selected_overload_in_bot
         client.shutdown();
     }
 }
+
+#[test]
+fn generic_call_hover_and_signature_help_keep_each_use_concrete_across_edits() {
+    let methods = [
+        "class Ops {",
+        "  def id[T](x: T): T = x",
+        "  def keep[T](a: T)(b: Int, c: Int)(using d: Int): T = a",
+        "  def choose[T <: Int](x: T): T = x",
+        "  def choose(x: Boolean): Int = 0",
+        "}",
+    ];
+    let run = "  def run(o: Ops): Int = /* 😀 */ o.id(42)";
+    let explicit = "  def explicit(o: Ops): Int = o.id[Int](7)";
+    let curried = "  def curried(o: Ops): Int = o.keep(8)(2, 3)(using 4)";
+    let chosen = "  def chosen(o: Ops): Int = o.choose(9)";
+    let other = "  def other(o: Ops): Int = o.choose(true)";
+    let id_help = |ty: &str| {
+        json!({"signatures":[{
+        "label":format!("def id[{ty}](x: {ty}): {ty}"),"parameters":[{"label":format!("x: {ty}")}]
+    }],"activeSignature":0,"activeParameter":0})
+    };
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, &methods.join("\n"));
+        client.open(
+            B,
+            &format!("class Use {{\n{run}\n{explicit}\n{curried}\n{chosen}\n{other}\n}}"),
+        );
+        client.diagnostics(B, 1, json!([]));
+        assert_eq!(
+            client.hover(A, 1, 6)["contents"]["value"],
+            "def id[T >: Nothing <: Any](x: T): T"
+        );
+        let column = token_column(enc, run, "id(42)");
+        assert_eq!(
+            client.hover(B, 1, column),
+            json!({"range":range(1,column,column+2),"contents":{"kind":"plaintext","value":"def id[Int](x: Int): Int"}})
+        );
+        assert_eq!(
+            client.signature_help(B, 1, token_column(enc, run, "42")),
+            id_help("Int")
+        );
+        assert_eq!(
+            client.signature_help(B, 2, token_column(enc, explicit, "7)")),
+            id_help("Int")
+        );
+        let written = token_column(enc, explicit, "id[Int]");
+        assert_eq!(
+            client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":B},"position":{"line":2,"character":written}})
+            ),
+            json!([{
+                "originSelectionRange":range(2,written,written+2),"targetUri":A,"targetSelectionRange":range(1,6,8),"targetRange":range(1,2,methods[1].len())
+            }])
+        );
+        assert_eq!(
+            client.references(A, 1, 6, true),
+            json!([
+                {"uri":A,"range":range(1,6,8)},
+                {"uri":B,"range":range(1,column,column+2)},
+                {"uri":B,"range":range(2,written,written+2)}
+            ])
+        );
+        for (token, active) in [("8)", 0), ("2,", 1), ("3)", 2), ("4)", 3)] {
+            assert_eq!(
+                client.signature_help(B, 3, token_column(enc, curried, token)),
+                json!({
+                    "signatures":[{"label":"def keep[Int](a: Int)(b: Int, c: Int)(using d: Int): Int", "parameters":[{"label":"a: Int"},{"label":"b: Int"},{"label":"c: Int"},{"label":"d: Int"}]}],"activeSignature":0,"activeParameter":active
+                })
+            );
+        }
+        assert_eq!(
+            client.hover(B, 4, token_column(enc, chosen, "choose"))["contents"]["value"],
+            "def choose[Int](x: Int): Int"
+        );
+        assert_eq!(
+            client.hover(B, 5, token_column(enc, other, "choose"))["contents"]["value"],
+            "def choose(x: Boolean): Int"
+        );
+        let start = token_column(enc, run, "Int =");
+        let end = if enc == "utf-8" {
+            run.len()
+        } else {
+            run.encode_utf16().count()
+        };
+        client.edit(B, 2, range(1, start, end), "Boolean = /* 😀 */ o.id(true)");
+        client.diagnostics(B, 2, json!([]));
+        let edited = run.replace("Int =", "Boolean =").replace("42)", "true)");
+        let column = token_column(enc, &edited, "id(true)");
+        assert_eq!(
+            client.hover(B, 1, column)["contents"]["value"],
+            "def id[Boolean](x: Boolean): Boolean"
+        );
+        assert_eq!(
+            client.signature_help(B, 1, token_column(enc, &edited, "true)")),
+            id_help("Boolean")
+        );
+        assert_eq!(
+            client.signature_help(B, 2, token_column(enc, explicit, "7)")),
+            id_help("Int")
+        );
+        assert_eq!(
+            client.hover(A, 1, 6)["contents"]["value"],
+            "def id[T >: Nothing <: Any](x: T): T"
+        );
+        client.shutdown();
+    }
+}
