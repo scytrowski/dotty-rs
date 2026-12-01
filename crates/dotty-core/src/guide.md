@@ -78,3 +78,10 @@ variance remain available to other source units without borrowing the original
 AST. An empty registered list differs from unavailable metadata. Registration
 validates endpoints and never completes bounds; callers must preserve the
 original source order and single-session identity.
+
+[`SourceTypedIndex::member_type`] retains a [`MemberReferenceType`] keyed by
+an exact typed term-reference type. It separates the canonical declaration
+signature from the type adapted to that receiver, before a method's own type
+arguments are applied. Consumers authenticate the source-to-typed reference
+and its target before using this evidence; a symbol alone cannot distinguish
+`Box[Int]` and `Box[Boolean]` uses.

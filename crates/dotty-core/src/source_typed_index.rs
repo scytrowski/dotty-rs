@@ -34,6 +34,21 @@ pub struct SourceTypedIndex {
     named_calls: HashMap<TreeId<Typed>, NamedCallBinding>,
     method_instantiations: HashMap<TreeId<Typed>, MethodInstantiation>,
     synthetic_definitions: HashMap<TreeId<Typed>, SymbolId>,
+    member_types: HashMap<TypeId, MemberReferenceType>,
+}
+
+/// A checked member reference's type as seen through its exact receiver.
+/// The index key is the typed reference's own `Type::TermRef` identity, not
+/// the declaration symbol: two receivers can select that symbol at different types.
+/// This evidence precedes substitution of a method's own type parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemberReferenceType {
+    /// Canonical field or method selected by the reference.
+    pub member: SymbolId,
+    /// Original completed declaration signature, which remains unchanged.
+    pub declaration: TypeId,
+    /// Receiver-adapted value type or callable, including a method's own `Poly` binder.
+    pub ty: TypeId,
 }
 
 /// One omitted ordinary argument supplied by a registered getter.
@@ -123,6 +138,7 @@ impl SourceTypedIndex {
             && self.named_calls.is_empty()
             && self.method_instantiations.is_empty()
             && self.synthetic_definitions.is_empty()
+            && self.member_types.is_empty()
         {
             *self = other;
             return Ok(());
@@ -149,6 +165,7 @@ impl SourceTypedIndex {
             .extend(other.method_instantiations);
         self.synthetic_definitions
             .extend(other.synthetic_definitions);
+        self.member_types.extend(other.member_types);
         Ok(())
     }
 
@@ -206,6 +223,21 @@ impl SourceTypedIndex {
         self.method_instantiations.get(&callee)
     }
 
+    /// Records a successful receiver adaptation for an exact typed `TermRef`.
+    /// The caller must authenticate the reference, declaration and adaptation
+    /// in this session. This performs no lookup, inference or substitution.
+    /// Repeating a key replaces its evidence; transaction owners restore the
+    /// index on failure. All referenced arenas must be the index's original ones.
+    pub fn record_member_type(&mut self, reference: TypeId, evidence: MemberReferenceType) {
+        self.member_types.insert(reference, evidence);
+    }
+
+    /// Borrows retained receiver adaptation for this exact reference type.
+    /// Missing evidence does not authorize reconstruction from declaration spelling.
+    pub fn member_type(&self, reference: TypeId) -> Option<&MemberReferenceType> {
+        self.member_types.get(&reference)
+    }
+
     /// Allocates a compiler-generated definition and binds it to its symbol.
     /// The typed arena and index must belong to the same compiler session.
     pub fn alloc_synthetic_definition(
@@ -240,6 +272,32 @@ mod tests {
     use super::*;
     use crate::ast::{AstArena, Ident, Tree, TreeKind};
     use crate::{SemanticStore, Type};
+
+    #[test]
+    fn receiver_evidence_merges_and_conflicts_do_not_publish_it() {
+        let reference = TypeId::new(4);
+        let evidence = MemberReferenceType {
+            member: SymbolId::new(1),
+            declaration: TypeId::new(2),
+            ty: TypeId::new(3),
+        };
+        let mut left = SourceTypedIndex::new();
+        left.record_member_type(reference, evidence);
+        let mut right = SourceTypedIndex::new();
+        right.record_member_type(TypeId::new(5), evidence);
+        left.merge(right).unwrap();
+        assert_eq!(left.member_type(reference), Some(&evidence));
+        assert_eq!(left.member_type(TypeId::new(5)), Some(&evidence));
+        let source = SourceId::from_index(7);
+        left.insert(source, TreeId::new(1), TreeId::new(2)).unwrap();
+        let mut rejected = SourceTypedIndex::new();
+        rejected
+            .insert(source, TreeId::new(1), TreeId::new(3))
+            .unwrap();
+        rejected.record_member_type(TypeId::new(6), evidence);
+        assert!(left.merge(rejected).is_err());
+        assert_eq!(left.member_type(TypeId::new(6)), None);
+    }
 
     #[test]
     fn instantiation_metadata_merges_even_without_source_tree_entries() {

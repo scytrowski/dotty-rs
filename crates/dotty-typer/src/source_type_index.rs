@@ -2,18 +2,27 @@
 
 use std::collections::HashMap;
 
-use dotty_core::{SourceId, TreeId, TypeId, Untyped};
+use dotty_core::{MemberReferenceType, SourceId, TreeId, TypeId, Untyped};
 
-/// Cache of semantic type-tree projections, kept separate from naming data.
+/// Cache of semantic type-tree projections and checked reference adaptations,
+/// kept separate from naming data. Both participate in typer checkpoints.
 #[derive(Debug, Default, Clone)]
 pub struct SourceTypeIndex {
     types_by_tree: HashMap<(SourceId, TreeId<Untyped>), TypeId>,
+    pub(crate) member_types: HashMap<TypeId, MemberReferenceType>,
 }
 
 impl SourceTypeIndex {
     /// Returns the semantic type already projected for this source tree.
     pub fn type_at(&self, source: SourceId, tree: TreeId<Untyped>) -> Option<TypeId> {
         self.types_by_tree.get(&(source, tree)).copied()
+    }
+
+    /// Borrows the adaptation actually computed for this session's exact
+    /// typed `TermRef`. These projections follow type-cache rollback, including
+    /// overload probes, and transfer into `SourceTypedIndex` on output extraction.
+    pub fn member_type(&self, reference: TypeId) -> Option<&MemberReferenceType> {
+        self.member_types.get(&reference)
     }
 
     pub(crate) fn insert(

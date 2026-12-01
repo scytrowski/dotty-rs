@@ -127,3 +127,14 @@ the same source. The facade classifies the unavailable provider as a terminal
 availability cause rather than a recursive cycle. Failed attempts retain the
 ordinary rollback guarantees. This contract does not parse recovery metadata or
 introduce a parser dependency into the typer.
+
+Receiver-adapted member types are retained when reference widening or overload
+selection actually computes them. During typing, `source_type_index().member_type`
+provides this evidence. It shares the type projection cache's checkpoints, so
+failed overload probes and failed enclosing operations restore it. Extracting
+`into_typed_ast_and_index` or `into_typed_output` transfers the committed records
+to the shared `SourceTypedIndex`; no lookup or substitution is repeated during
+extraction. Original declaration signatures are not rewritten.
+Repeated widening of an exact reference reuses its projection while the
+canonical declaration signature is unchanged. This preserves the identity of
+receiver-adapted polymorphic binders already used by method instantiation.
