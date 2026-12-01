@@ -57,7 +57,11 @@ pub struct ResolvedCallSignature<'a> {
     pub name: &'a str,
     /// Completed method type in the original semantic arena.
     pub ty: crate::core::TypeId,
-    /// Formal names and types in declaration order.
+    /// All value clauses of the selected declaration, in declaration order.
+    pub clauses: &'a [crate::SourceSignatureClause],
+    /// Zero-based declaration clause selected by the written argument list.
+    pub active_clause: usize,
+    /// Formal names and types of the active clause in declaration order.
     pub parameters: &'a [crate::SourceSignatureParameter],
     /// Omitted formals with their canonical getters in declaration order. Empty when all were supplied.
     pub defaulted: &'a [crate::ResolvedDefaultArgument],
@@ -698,13 +702,14 @@ impl ResolvedMemberIndex {
             .filter(|p| p.origin.span().range().contains(offset))
     }
 
-    /// Looks up the innermost parenthesized application at a UTF-8 insertion
-    /// position. Requires a committed direct call to a source method with one
-    /// plain clause, no type parameters, and a retained signature. Omitted arguments require a checked default binding. A position immediately after a comma selects the next written operand.
-    /// Named arguments use the correspondence committed by the typer.
-    /// An empty `()` returns a signature without an active parameter. A trailing
-    /// comma without another argument, an unsupported or rejected inner call,
-    /// and positions outside the list yield `None`. Performs no further typing.
+    /// Looks up the innermost complete method argument list at this UTF-8
+    /// insertion offset using committed clause bindings. Covers monomorphic
+    /// source methods with ordinary, implicit and explicit contextual clauses.
+    /// The active parameter is local to `active_clause`; all declaration clauses
+    /// are retained for presentation. Empty written lists have no active parameter.
+    /// Named argument ordinals and omitted getters come from the typer's bindings.
+    /// Missing, rejected, unfinished or unsupported calls yield `None`.
+    /// Performs no further typing and borrows only the retained revision index.
     pub fn call_signature_at(
         &self,
         source: SourceId,
@@ -712,10 +717,8 @@ impl ResolvedMemberIndex {
     ) -> Option<ResolvedCallSignature<'_>> {
         let file = self.files.get(&source)?;
         let arguments = file.call_arguments.at(offset)?;
-        if !arguments.regular {
-            return None;
-        }
-        let call = *self.call_at(source, arguments.callee?.start())?;
+        let resolved = file.resolved_arguments.get(&arguments.range.start())?;
+        let call = resolved.call;
         let info = self.signatures.get(&call.method)?;
         let crate::SourceSymbolSignature::Method {
             ty,
@@ -726,14 +729,11 @@ impl ResolvedMemberIndex {
         else {
             return None;
         };
-        let [clause] = &**clauses else {
-            return None;
-        };
-        if !type_parameters.is_empty() || clause.kind != crate::core::MethodKind::Plain {
+        if !type_parameters.is_empty() {
             return None;
         }
+        let clause = clauses.get(resolved.clause)?;
         let parameters = &clause.parameters;
-        let resolved = file.resolved_arguments.get(&arguments.range.start())?;
         let active_parameter = if arguments.arguments.is_empty() {
             None
         } else {
@@ -749,6 +749,8 @@ impl ResolvedMemberIndex {
             call,
             name: &info.name,
             ty: *ty,
+            clauses,
+            active_clause: resolved.clause,
             parameters,
             result,
             arguments,

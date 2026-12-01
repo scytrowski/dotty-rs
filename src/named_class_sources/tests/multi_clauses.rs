@@ -295,3 +295,57 @@ fn application_evidence_rejects_another_methods_typed_application() {
         .is_none()
     );
 }
+
+#[test]
+fn signature_help_tracks_each_clause_through_nested_calls_and_empty_lists() {
+    let text = "class C { def add(a: Int)(b: Int, c: Int)(using d: Int): Int = a + b + c + d; def value()()(x: Int): Int = x; def run(): Int = add(1)(value()()(2), 3)(using 4) }";
+    let (index, source) = {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let file = named(7, text, &mut store, &mut packages);
+        let sources = NamedClassSources::new([&file], &store).unwrap();
+        let mut arena = prepare_bodies(&sources, &mut store, defs, &packages);
+        let (body, report) = sources
+            .check_class_body(
+                file.classes()[0].symbol,
+                &mut store,
+                defs,
+                &packages,
+                &mut arena,
+                NoResolver,
+            )
+            .into_parts();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let mut bodies = CheckedClassBodies::default();
+        bodies.record(body).unwrap();
+        (
+            ResolvedMemberIndex::build(&sources, &bodies, &arena, &store),
+            file.source(),
+        )
+    };
+    let add = text.rfind("add(1)").unwrap();
+    let value = text.rfind("value()()(2)").unwrap();
+    for (offset, method, clause, parameter) in [
+        (add + 4, "add", 0, Some(0)),
+        (value, "add", 1, Some(0)),
+        (value + 6, "value", 0, None),
+        (value + 8, "value", 1, None),
+        (value + 10, "value", 2, Some(0)),
+        (text.rfind("3)").unwrap(), "add", 1, Some(1)),
+        (text.rfind("4)").unwrap(), "add", 2, Some(0)),
+    ] {
+        let help = index
+            .call_signature_at(source, offset as u32)
+            .unwrap_or_else(|| panic!("missing {offset}"));
+        assert_eq!(
+            (help.name, help.active_clause, help.active_parameter),
+            (method, clause, parameter)
+        );
+        assert_eq!(help.clauses.len(), 3);
+        assert!(std::ptr::eq(
+            help.parameters,
+            &*help.clauses[clause].parameters
+        ));
+    }
+}
