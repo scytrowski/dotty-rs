@@ -5,6 +5,7 @@ enum ErrorSite {
     Tree,
     Argument(usize),
     TypeApplication { argument: Option<usize> },
+    ConstructorTypeArgument(usize),
     IfCondition,
     WhileCondition,
     ReturnValue,
@@ -23,6 +24,8 @@ enum ErrorSite {
 ///   types a bound violation identifies the call, and a conflicting named contextual
 ///   argument identifies its value. Failed or ambiguous overload
 ///   selection identifies the whole call.
+/// - Constructor bound violations identify the written type argument, or the
+///   whole call when the constructor arguments were inferred.
 /// - Expected expression type mismatches identify the checked expression.
 ///   Local value type mismatches identify the initializer.
 /// - [`TyperError::UnsupportedExpression`] identifies the whole expression
@@ -113,6 +116,19 @@ pub fn typer_error_span_with<'a>(
                 argument: Some(parameter_index),
             },
         ),
+        TyperError::ConstructorTypeArgumentBoundViolation {
+            source,
+            tree_index,
+            parameter_index,
+            ..
+        } => (
+            source,
+            tree_index,
+            ErrorSite::ConstructorTypeArgument(parameter_index),
+        ),
+        TyperError::ConstructorTypeArgumentArityMismatch {
+            source, tree_index, ..
+        } => (source, tree_index, ErrorSite::Tree),
         TyperError::TermNameNotFound {
             source,
             tree_index,
@@ -203,6 +219,19 @@ pub fn typer_error_span_with<'a>(
             Some(index) => *call.args.get(index)?,
             None => return Some(position),
         },
+        (ErrorSite::ConstructorTypeArgument(index), TreeKind::Apply(call)) => {
+            let TreeKind::Select(select) = &ast.try_get(call.function)?.kind else {
+                return None;
+            };
+            let TreeKind::New(new) = &ast.try_get(select.qualifier)?.kind else {
+                return None;
+            };
+            match &ast.try_get(new.tpt)?.kind {
+                TreeKind::AppliedTypeTree(application) => *application.args.get(index)?,
+                // No explicit argument token exists for inference failures.
+                _ => return Some(position),
+            }
+        }
         (ErrorSite::Argument(index), TreeKind::Apply(call)) => {
             let arg = *call.args.get(index)?;
             match &ast.try_get(arg)?.kind {

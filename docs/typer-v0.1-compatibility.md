@@ -2636,6 +2636,17 @@ uses declaration slots. Strict operands that move are evaluated once in written
 order, before the constructor invocation. The committed typed root retains the
 written-to-formal permutation, including when evaluation requires a block.
 
+### Generic primary construction across files
+
+Naming publishes the exact source primary constructor and its ordered,
+constructor-owned type parameters in the canonical semantic store. Constructor
+lookup can use this evidence without consulting another file's AST. Explicit
+allocations such as `new Box[Int](7)` use the original constructor Poly binder,
+retain bound and value-argument checks, and work independently of input order.
+Constructor bound diagnostics locate a written type argument when that exact
+source application is available; inferred-bound failures locate the call.
+Missing or inconsistent source trees never manufacture a location.
+
 ### Generic source receivers across files
 
 Naming records ordered class type parameters and declared variance in the

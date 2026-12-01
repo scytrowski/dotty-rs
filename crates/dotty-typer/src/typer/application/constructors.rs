@@ -686,9 +686,15 @@ impl SourceTyper<'_> {
         let Some(Type::Poly(poly)) = self.store.types.try_get(candidate.callable).cloned() else {
             return self.member_type_on_journaled(&adapt_owner(), info_journal);
         };
-        let is_primary = self
-            .owner_primary_constructor_tree(candidate.symbol, candidate.owner)?
-            .is_some_and(|tree| self.index.symbol_at(self.source, tree) == Some(candidate.symbol));
+        let is_primary =
+            if let Some(primary) = self.store.source_primary_constructor(candidate.owner) {
+                primary.constructor == candidate.symbol
+            } else {
+                self.owner_primary_constructor_tree(candidate.symbol, candidate.owner)?
+                    .is_some_and(|tree| {
+                        self.index.symbol_at(self.source, tree) == Some(candidate.symbol)
+                    })
+            };
         if !is_primary {
             return self.member_type_on_journaled(&adapt_owner(), info_journal);
         }
@@ -1705,6 +1711,12 @@ impl SourceTyper<'_> {
         &self,
         class: SymbolId,
     ) -> Result<Option<usize>, TyperError> {
+        // Naming proves this relationship once for the whole semantic session.
+        // A consumer of another source file must not inspect its own AST using
+        // the provider's tree IDs.
+        if let Some(primary) = self.store.source_primary_constructor(class) {
+            return Ok(Some(primary.type_parameters.len()));
+        }
         let Some(definition) = self.index.definition_of(class) else {
             return Ok(None);
         };
