@@ -616,6 +616,79 @@ impl Validator<'_, '_> {
         })
     }
 
+    // Restrict call operands before reusing the ordinary Int expression
+    // validator. That validator also supports fields, locals, calls and CFGs,
+    // which do not belong to this straight-line argument contract.
+    fn int_call_argument_shape(
+        &self,
+        source: TreeId<Untyped>,
+        typed: TreeId<Typed>,
+        method: &MethodPicklePlan,
+        depth: usize,
+        seen: &mut HashSet<TreeId<Typed>>,
+    ) -> Result<(), PickleError> {
+        let limit = self.limits.expression_depth_limit();
+        if depth > limit {
+            return Err(PickleError::LimitExceeded {
+                kind: LimitKind::ExpressionDepth,
+                limit,
+            });
+        }
+        let source_node = self.source_tree(source)?;
+        let typed_node = self
+            .plan
+            .typed_ast
+            .try_get(typed)
+            .ok_or(PickleError::InvalidTypedTree { tree: typed })?;
+        if let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) = &source_node.kind {
+            return self.int_call_argument_shape(parens.inner, typed, method, depth + 1, seen);
+        }
+        if !seen.insert(typed) {
+            return Err(PickleError::RepeatedExpression { tree: typed });
+        }
+        match (&source_node.kind, &typed_node.kind) {
+            (TreeKind::PhaseSpecific(UntypedNode::InfixOp(infix)), TreeKind::Apply(call))
+                if ["+", "-", "*", "/", "%"].contains(&self.name_text(infix.op.text())?)
+                    && call.kind == ApplyKind::Regular
+                    && call.args.len() == 1 =>
+            {
+                let function = self.plan.typed_ast.try_get(call.function).ok_or(
+                    PickleError::InvalidTypedTree {
+                        tree: call.function,
+                    },
+                )?;
+                let TreeKind::Select(select) = &function.kind else {
+                    return Err(
+                        self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
+                    );
+                };
+                self.int_call_argument_shape(
+                    infix.left,
+                    select.qualifier,
+                    method,
+                    depth + 1,
+                    seen,
+                )?;
+                self.int_call_argument_shape(infix.right, call.args[0], method, depth + 1, seen)
+            }
+            (
+                TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_)),
+                TreeKind::Literal(_),
+            ) => Ok(()),
+            (TreeKind::Ident(_), TreeKind::Ident(_)) => {
+                if matches!(self.ty(typed_node.ty)?, Type::TermRef { target: TermRefTarget::Symbol(formal), .. }
+                    if method.parameter_clauses.iter().flatten().any(|p| p == formal)
+                        && self.complete(*formal)? == self.plan.definitions.int)
+                {
+                    Ok(())
+                } else {
+                    Err(self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)))
+                }
+            }
+            _ => Err(self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))),
+        }
+    }
+
     fn validate_cross_class_primitive_call(
         &mut self,
         source_id: TreeId<Untyped>,
@@ -900,11 +973,42 @@ impl Validator<'_, '_> {
                     .ok_or(PickleError::InvalidTypedTree {
                         tree: typed_argument,
                     })?;
-            let ty = if matches!(typed.kind, TreeKind::Literal(_))
+            let ty = if matches!(typed.kind, TreeKind::Apply(_)) {
+                let expected = signature
+                    .params
+                    .get(index)
+                    .ok_or(PickleError::MalformedType {
+                        ty: signature_type,
+                        role: TypeRole::Parameter,
+                    })?
+                    .ty;
+                if expected != p.definitions.int {
+                    return Err(PickleError::BodyType {
+                        tree: typed_argument,
+                        ty: typed.ty,
+                    });
+                }
+                self.int_call_argument_shape(
+                    source_argument,
+                    typed_argument,
+                    method,
+                    depth + 1,
+                    &mut HashSet::new(),
+                )?;
+                self.validate_int_expression(
+                    source_argument,
+                    typed_argument,
+                    method,
+                    depth + 1,
+                    visited,
+                )?;
+                expected
+            } else if matches!(typed.kind, TreeKind::Literal(_))
                 && matches!(
                     source.kind,
                     TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_))
-                ) {
+                )
+            {
                 if visited.contains(&typed_argument) {
                     return Err(PickleError::RepeatedExpression {
                         tree: typed_argument,

@@ -1,5 +1,4 @@
 use dotty::core::SourceId;
-use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 
 const SOURCE_ID: SourceId = SourceId::from_index(2504);
 
@@ -36,17 +35,21 @@ fn source(expression: &str, style: usize) -> String {
 }
 
 #[test]
-fn int_argument_research_gap_is_explicit_on_main() {
+fn int_argument_research_forms_have_validated_tasty_plans() {
     for op in ["+", "-", "*", "/", "%"] {
         for expression in [format!("x {op} 3"), format!("(x {op} 3) {op} (x {op} 2)")] {
             for style in 0..6 {
-                let error = emit_paired_jvm_tasty_batch(
+                dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan(
                     &source(&expression, style),
                     "IntArguments.scala",
                     SOURCE_ID,
+                    |batch| {
+                        for class in batch.classes {
+                            class.tasty_plan.pickle().unwrap();
+                        }
+                    },
                 )
-                .unwrap_err();
-                assert!(format!("{error:?}").contains("Unsupported { feature: BodyExpression"));
+                .unwrap();
             }
         }
     }
