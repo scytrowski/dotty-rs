@@ -94,6 +94,75 @@ pub(in crate::typer) enum ZeroArgumentSelectionError {
 }
 
 impl SourceTyper<'_> {
+    /// Types only the function of a positioned source value application. Earlier
+    /// applications on its function spine are checked normally; this application's
+    /// operands are not inspected, so recovered missing operands are permitted.
+    /// Unlike typing that prefix as a value, this preserves a trailing contextual
+    /// method clause for the following written `using` list.
+    ///
+    /// Use the canonical application and lexical context of this driver's source,
+    /// normally inside [`Self::inspect_method_expression`]. The function spine must
+    /// fit [`dotty_core::ast::SourceApplicationChain`]'s 64-application subset.
+    /// Existing mappings are reused; a fresh inspection driver avoids prior value
+    /// adaptation of the same source node. The returned tree and source mappings
+    /// require this driver's arena. Widen its type to inspect the remaining callable.
+    /// Generic arguments must be explicit or inferable from completed applications;
+    /// this does not perform inference from the unfinished operands.
+    ///
+    /// Failed prefix typing returns the original [`TyperError`] and restores typed
+    /// and semantic state. Successful allocations remain in this session, following
+    /// the ordinary expression-transaction contract. Unsupported syntax returns
+    /// [`TyperError::UnsupportedExpression`]; absent roots return
+    /// [`TyperError::TreeOutsideArena`]. No checked mapping is recorded for the
+    /// target application itself.
+    pub fn type_application_function(
+        &mut self,
+        application: TreeId<Untyped>,
+        context: ExpressionContext,
+    ) -> Result<TreeId<Typed>, TyperError> {
+        let node = self
+            .arena
+            .try_get(application)
+            .ok_or(TyperError::TreeOutsideArena {
+                source: self.source,
+                tree_index: application.index(),
+            })?;
+        let unsupported = || TyperError::UnsupportedExpression {
+            source: self.source,
+            tree_index: application.index(),
+            expression_kind: "application function outside the bounded source spine",
+        };
+        let TreeKind::Apply(call) = &node.kind else {
+            return Err(unsupported());
+        };
+        if dotty_core::ast::SourceApplicationChain::capture(self.arena, self.source, application)
+            .is_none()
+        {
+            return Err(unsupported());
+        }
+        let function = call.function;
+        let using = call.kind == ApplyKind::Using;
+        let method_scope = self.enclosing_method_type_scope(context)?;
+        if let Some(scope) = method_scope {
+            self.active_local_type_scopes.push(scope);
+        }
+        let result = self.run_expression_transaction(|typer, journal, mappings| {
+            let typed = typer.type_expression_with_following_using(
+                function,
+                context,
+                using.then_some(&[][..]),
+                journal,
+                mappings,
+            )?;
+            typer.validate_value_expression(function, typed)?;
+            Ok(typed)
+        });
+        if method_scope.is_some() {
+            self.active_local_type_scopes.pop();
+        }
+        result
+    }
+
     fn rebind_active_type_parameter_symbols(
         &mut self,
         ty: TypeId,

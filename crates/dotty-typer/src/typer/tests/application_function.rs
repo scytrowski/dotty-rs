@@ -1,0 +1,110 @@
+use super::*;
+
+fn recovered(text: &str) -> NamedTestUnit {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let source = SourceId::from_index(11);
+    let parsed = dotty_parser::parse_compilation_unit(
+        SourceText::new(text).unwrap(),
+        source,
+        ContextualScanner::new(text).unwrap(),
+        &mut store.names,
+    );
+    assert!(!parsed.diagnostics.is_empty());
+    let mut packages = Packages::new();
+    let outcome = dotty_namer::name_compilation_unit_with_diagnostics(
+        &parsed.ast,
+        parsed.root,
+        source,
+        "Prefix.scala",
+        dotty_namer::SourceParseStatus::Recovered,
+        &mut store,
+        &mut packages,
+    )
+    .unwrap();
+    let dotty_namer::NamingOutcome::Named { index, .. } = outcome else {
+        panic!("recovered declarations")
+    };
+    (parsed, store, packages, defs, *index, source)
+}
+
+#[test]
+fn a_function_probe_preserves_contextual_clauses_and_does_not_type_missing_operands() {
+    let text = "def add(a: Int)(using n: Int): Int = a + n; def run(): Int = add(7)(using ";
+    let (parsed, mut store, packages, defs, index, source) = recovered(text);
+    let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let TreeKind::Apply(call) = &parsed.ast.get(rhs).kind else {
+        panic!()
+    };
+    let missing = call.args[0];
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let ctx = typer.expression_context_for(run).unwrap();
+    let function = typer.type_application_function(rhs, ctx).unwrap();
+    let callable = typer
+        .widen_expression_type(typer.typed_ast().get(function).ty)
+        .unwrap();
+    let Type::Method(method) = typer.store().types.get(callable) else {
+        panic!()
+    };
+    assert_eq!(
+        (method.kind, method.params.len(), method.params[0].ty),
+        (MethodKind::Contextual, 1, defs.int)
+    );
+    assert!(typer.source_typed_index().get(source, missing).is_none());
+    assert!(typer.source_typed_index().get(source, rhs).is_none());
+    assert_eq!(
+        typer.source_typed_index().get(source, call.function),
+        Some(function)
+    );
+}
+
+#[test]
+fn a_bad_completed_clause_returns_its_typed_error_and_rolls_back() {
+    let (parsed, mut store, packages, defs, index, source) =
+        recovered("def add(a: Int)(using n: Int): Int = a; def run(): Int = add(false)(using ");
+    let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let ctx = typer.expression_context_for(run).unwrap();
+    let before = typer.store().checkpoint();
+    let mappings = format!("{:?}", typer.source_typed_index());
+    assert!(
+        matches!(typer.type_application_function(rhs,ctx),Err(TyperError::ApplicationArgumentTypeMismatch {argument_index:0,expected,actual,..}) if expected==defs.int && actual==defs.boolean)
+    );
+    assert_eq!(typer.store().checkpoint(), before);
+    assert_eq!(format!("{:?}", typer.source_typed_index()), mappings);
+}
+
+#[test]
+fn the_probe_retains_explicit_and_prior_inferred_substitutions() {
+    for (call, origin) in [
+        ("keep[Int](", dotty_core::TypeArgumentOrigin::Explicit),
+        ("keep(7)(", dotty_core::TypeArgumentOrigin::Inferred),
+    ] {
+        let text = format!("def keep[T](a: T)(b: T): T = a; def run(): Int = {call}");
+        let (parsed, mut store, packages, defs, index, source) = recovered(&text);
+        let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+        let chain =
+            dotty_core::ast::SourceApplicationChain::capture(&parsed.ast, source, rhs).unwrap();
+        let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+        let ctx = typer.expression_context_for(run).unwrap();
+        let function = typer.type_application_function(rhs, ctx).unwrap();
+        let remaining = typer
+            .widen_expression_type(typer.typed_ast().get(function).ty)
+            .unwrap();
+        let Type::Method(method) = typer.store().types.get(remaining) else {
+            panic!()
+        };
+        assert_eq!(method.params[0].ty, defs.int);
+        let callee = typer
+            .source_typed_index()
+            .get(source, chain.function())
+            .unwrap();
+        let substitution = typer
+            .source_typed_index()
+            .method_instantiation(callee)
+            .unwrap();
+        assert_eq!(substitution.origin, origin);
+        assert_eq!(&*substitution.arguments, &[defs.int]);
+        assert!(typer.source_typed_index().get(source, rhs).is_none());
+    }
+}

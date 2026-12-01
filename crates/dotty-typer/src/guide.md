@@ -108,3 +108,12 @@ separate origins. Generic overload selection records only the chosen candidate's
 final substitution. A failed enclosing operation restores this evidence along
 with the source mappings; no extra type application is inserted into an inferred
 positional call merely to retain its arguments.
+
+For a recovered application, [`SourceTyper::type_application_function`] checks
+its completed function prefix without typing the unfinished operands or applying
+trailing contextual arguments as though the prefix were a standalone value.
+Use it in a fresh [`SourceTyper::inspect_method_expression`] driver and capture
+semantic data before that driver's typed arena is dropped. The outer application
+gets no checked mapping. Errors retain their original ADT and expression
+transactions restore failed attempts; successful semantic allocations remain in
+the disposable inspection session.
