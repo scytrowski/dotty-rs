@@ -1,5 +1,8 @@
 # Int arithmetic call arguments
 
+The later [field argument contract](jvm-field-call-arguments.md) also admits
+private current-this Int field leaves and direct primitive field operands.
+
 Research on main 5a47c1407c found 60 source programs accepted by the standalone
 JVM pipeline and rejected by paired JVM/TASTy validation. They cover the five
 canonical Int arithmetic operators (+, -, *, /, %), nested expressions, injected

@@ -207,17 +207,20 @@ pub fn emit_paired_jvm_tasty_class(
 /// ```
 ///
 /// Direct sibling calls also support one or two Int/Boolean/Long/Float/Double
-/// arguments, each a literal, direct caller formal, or canonical Int arithmetic
-/// (+, -, *, /, %) over Int literal/formal leaves, with any of those results
+/// arguments, each a literal, direct caller formal, private current-this primitive
+/// field read, or canonical Int arithmetic (+, -, *, /, %) over Int
+/// literal/formal/field leaves, with any of those results
 /// or Unit. Actual argument order and repeated occurrences are preserved. With
 /// one reference receiver formal, unary calls permit zero or one primitive caller
 /// formal; binary calls permit zero through two, in any source order. Field
 /// receivers retain unused primitive formals. The call must be the exact typed
 /// method-body root, including transparent source parentheses. Parentheses
 /// within Int arithmetic arguments are supported. Standalone parenthesized
-/// leaves, argument ascriptions, local/field/converted operands, other computed
+/// leaves, argument ascriptions, local/converted operands, other computed
 /// expressions and new nested sibling calls remain excluded. Literal values, singleton types and encoded
 /// constant pushes retain exact bits, including the sign of floating zero.
+/// Injected receivers can coexist with literal-initialized primitive fields;
+/// other companion initializer shapes remain unsupported for that receiver.
 ///
 /// ```
 /// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_batch};
@@ -251,6 +254,16 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example;class Provider {def pick(left: Long, right: Int): Int = right};\
 ///     class Client {def read(x: Int, target: Provider): Int = target.pick(4294967297L,(x+3)*(x-2))}";
 /// let output = emit_paired_jvm_tasty_batch(source, "Arithmetic.scala", SourceId::from_index(6))?;
+/// assert_eq!(output.classes().len(), 2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// ```
+/// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_batch};
+/// let source = "package example;class Provider {def pick(left: Long, right: Int): Int = right};\
+///     class Client {private val wide: Long = 4294967297L;private var seed: Int = 7;\
+///     def read(x: Int, target: Provider): Int = target.pick(this.wide,seed+x)}";
+/// let output = emit_paired_jvm_tasty_batch(source, "Fields.scala", SourceId::from_index(7))?;
 /// assert_eq!(output.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

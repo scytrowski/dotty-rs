@@ -1,5 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
+Primitive field arguments in direct same-source sibling calls follow
+[the field argument contract](jvm-field-call-arguments.md).
+
 Canonical Int arithmetic arguments in direct same-source sibling calls follow
 [the Int argument contract](jvm-int-call-arguments.md).
 

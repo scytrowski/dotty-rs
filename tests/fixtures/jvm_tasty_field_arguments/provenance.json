@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "reference": "Source and clients are checked with pinned Scala separately. The gate consumes actual Rust paired output and reconstructs classes from isolated TASTy sidecars.",
+  "files": {
+    "FieldArguments.scala": "e37aedf967bf3cbeb493964dfbf007ac82ff12c87850741dc891d97a1edcc696",
+    "JavaConsumer.java": "af9743b5df284b430ecaa481c34b4e5749d3d88285186f94b697424c46664add",
+    "ScalaConsumer.scala": "7d49e222e30776d7b42570b8fdf50ebd521a2444d37f6aef89e36d58ffe9fcd5"
+  }
+}

@@ -288,8 +288,8 @@ typed return, result stack width, and caller parameter local layout. The separat
 Int-specific dual-reference and constructor receipts are unchanged.
 
 Direct sibling calls may take one or two exact Int/Boolean/Long/Float/Double
-arguments, each a primitive literal, a direct caller formal, or canonical Int
-arithmetic over Int literal/formal leaves. The five binary operators +, -, *, /
+arguments, each a primitive literal, a direct caller formal, a private current-this
+primitive field read, or canonical Int arithmetic over Int literal/formal/field leaves. The five binary operators +, -, *, /
 and % may nest, with transparent parentheses inside an arithmetic argument.
 The unique public source callee has one plain clause of the same primitive types and a primitive
 or Unit result. The receiver is an existing immutable injected field or one
@@ -298,12 +298,18 @@ a binary caller may have zero through two, with the reference in any position.
 Field callers retain unused primitive formals. Ordered operands retain distinct
 source/typed leaves, including repeated symbols or literal values. Whole-call
 parentheses are transparent; standalone parenthesized leaves, argument
-ascriptions, local/field operands, other computed expressions, conversions and
+ascriptions, local operands, other computed expressions, conversions and
 new nested calls remain excluded.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators
 and constant projection are reused. The encoded audit checks each actual local
-load, exact constant push or Int arithmetic opcode, recursive stack peaks, pool
+load, exact current-this field owner/name/descriptor, constant push or Int arithmetic
+opcode, recursive stack peaks, pool
 tag/value/index width, receiver, Methodref/Fieldref, typed return and exact stack/local bounds. Legacy constructor and local
 receiver receipts retain their separate scopes; failures remain read-only.
+
+Injected reference receivers may coexist with private primitive fields initialized
+by exact literals. Their constructor audit preserves source field order, the
+original template/derived alias identity, literal bits and category-two stack
+widths. Other companion initializer shapes remain unsupported for that receiver.

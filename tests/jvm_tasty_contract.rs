@@ -999,7 +999,7 @@ fn constructor_reference_alias_proves_exact_parameter_abi_and_rejects_forged_loa
                     phase: "reference-field initializer",
                     reason,
                     ..
-                }) if reason.contains("bounded super/aload_0/aload_1/putfield/return alias shape")
+                }) if reason == "expected aload_1 in bounded call bytecode, found opcode 0x2a"
             ));
         },
     )

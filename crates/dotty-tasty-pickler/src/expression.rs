@@ -926,6 +926,20 @@ fn lower_expression_inner(
                             ty: node.ty,
                         });
                     };
+                    if store.symbols.contains(*formal)
+                        && store.symbols.get(*formal).kind == dotty_core::SymbolKind::Field
+                        && matches!(node.kind, TreeKind::Ident(_) | TreeKind::Select(_))
+                        && store.symbols.get(*formal).owner == store.symbols.get(method).owner
+                        && matches!(store.types.try_get(*prefix), Some(Type::ThisType { class })
+                            if Some(*class) == store.symbols.get(method).owner)
+                    {
+                        let SymbolInfo::Complete(ty) = store.symbols.get(*formal).info else {
+                            return Err(PickleError::IncompleteSymbol {
+                                symbol: *formal, info: store.symbols.get(*formal).info,
+                            });
+                        };
+                        return Ok(ty);
+                    }
                     if *prefix != context.definitions().no_prefix
                         || !parameters.contains(formal)
                         || !matches!(node.kind, TreeKind::Ident(_))

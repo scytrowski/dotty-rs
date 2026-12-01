@@ -1571,81 +1571,89 @@ fn validate_reference_field_alias_constructor_code(
     else {
         return Err("reference alias constructor has no unique Code attribute".into());
     };
-    // One reference formal occupies local 1 after `this`. This exact sequence
-    // proves the already-initialized incoming object is copied into the field
-    // once, after the superclass constructor, without allocating a target.
-    if code.code.len() != 10
-        || code.code[0] != 0x2a
-        || code.code[1] != 0xb7
-        || code.code[4] != 0x2a
-        || code.code[5] != 0x2b
-        || code.code[6] != 0xb5
-        || code.code[9] != 0xb1
-        || code.max_locals != 2
-        || code.max_stack != 2
-    {
-        return Err(format!(
-            "constructor does not contain the bounded super/aload_0/aload_1/putfield/return alias shape: {:02x?}",
-            code.code
-        ));
-    }
-    let cp_index = |offset: usize| {
-        dotty_classfile::constant_pool::ConstantPoolIndex(u16::from_be_bytes([
-            code.code[offset],
-            code.code[offset + 1],
-        ]))
-    };
+    // Preserve source member order while composing the existing reference alias
+    // with literal primitive initializers. The alias retains its authenticated
+    // template/derived formal; no additional constructor argument is admitted.
+    let mut pc = 0;
+    take_factory_local(code.code, &mut pc, false, 0)?;
+    let super_index = take_factory_call_operand(code.code, &mut pc, 0xb7, "super constructor")?;
+    let pool = &class_file.constant_pool;
     let Some(dotty_classfile::constant_pool::ConstantPoolEntry::Methodref {
         class_index,
         name_and_type_index,
-    }) = class_file.constant_pool.get(cp_index(2))
+    }) = pool.get(super_index)
     else {
         return Err("reference alias super invocation is not CONSTANT_Methodref".into());
     };
     let parent = proof
         .metadata
         .superclass()
-        .ok_or_else(|| "checked owner ABI has no direct parent".to_owned())?
+        .ok_or("checked owner ABI has no direct parent")?
         .parent_internal_name();
-    if class_file
-        .constant_pool
+    if pool
         .class_name(*class_index)
-        .map_err(|error| format!("invalid alias superclass reference: {error:?}"))?
+        .map_err(|e| format!("{e:?}"))?
         != parent
-        || class_file
-            .constant_pool
+        || pool
             .name_and_type(*name_and_type_index)
-            .map_err(|error| format!("invalid alias super constructor reference: {error:?}"))?
+            .map_err(|e| format!("{e:?}"))?
             != ("<init>", "()V")
     {
         return Err(
             "reference alias constructor does not call its checked direct superclass".into(),
         );
     }
-    let Some(dotty_classfile::constant_pool::ConstantPoolEntry::Fieldref {
-        class_index,
-        name_and_type_index,
-    }) = class_file.constant_pool.get(cp_index(7))
-    else {
-        return Err("reference alias putfield is not CONSTANT_Fieldref".into());
-    };
-    let owner = class_file
-        .constant_pool
-        .class_name(*class_index)
-        .map_err(|error| format!("invalid reference alias field owner: {error:?}"))?;
-    let initialized_field = class_file
-        .constant_pool
-        .name_and_type(*name_and_type_index)
-        .map_err(|error| format!("invalid reference alias field name/descriptor: {error:?}"))?;
-    if owner != proof.internal_name() || initialized_field != (field.name(), field.descriptor()) {
-        return Err(format!(
-            "constructor initializes {owner}.{}:{}, expected {}.{}:{}",
-            initialized_field.0,
-            initialized_field.1,
-            proof.internal_name(),
-            field.name(),
-            field.descriptor()
-        ));
+    let mut peak = 2;
+    for initialized in proof.metadata.fields() {
+        take_factory_local(code.code, &mut pc, false, 0)?;
+        if initialized.symbol() == field.symbol() {
+            take_factory_local(code.code, &mut pc, false, 1)?;
+        } else {
+            let TreeKind::Literal(literal) = &tasty.typed_ast.get(initialized.initializer()).kind
+            else {
+                return Err(
+                    "reference alias companion field requires a primitive literal initializer"
+                        .into(),
+                );
+            };
+            if matches!(initialized.value_type(), dotty_jvm::JvmType::Reference(_)) {
+                return Err("additional reference alias field is unsupported".into());
+            }
+            literal_call_argument::take_literal(pool, code.code, &mut pc, &literal.value)?;
+            peak = peak.max(1 + u16::from(initialized.value_type().slot_width()));
+        }
+        let index = take_factory_call_operand(code.code, &mut pc, 0xb5, "initializer putfield")?;
+        let Some(dotty_classfile::constant_pool::ConstantPoolEntry::Fieldref {
+            class_index,
+            name_and_type_index,
+        }) = pool.get(index)
+        else {
+            return Err("reference alias initializer is not CONSTANT_Fieldref".into());
+        };
+        if pool
+            .class_name(*class_index)
+            .map_err(|e| format!("{e:?}"))?
+            != proof.internal_name()
+            || pool
+                .name_and_type(*name_and_type_index)
+                .map_err(|e| format!("{e:?}"))?
+                != (initialized.name(), initialized.descriptor())
+        {
+            return Err(
+                "reference alias initializer differs from its ordered canonical field".into(),
+            );
+        }
+    }
+    take_factory_call_opcode(code.code, &mut pc, 0xb1, "constructor return")?;
+    if pc != code.code.len()
+        || code.max_locals != 2
+        || code.max_stack != peak
+        || !code.exception_table.is_empty()
+    {
+        return Err(
+            "reference alias constructor has invalid trailing code, bounds or exception metadata"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -4879,6 +4887,9 @@ fn validate_primitive_sibling_call_code(
         definitions: tasty.definitions,
         ast: tasty.typed_ast,
         parameters: caller_method.parameters(),
+        fields: proof.metadata.fields(),
+        class: proof.metadata.identity().symbol(),
+        internal_name: proof.internal_name(),
         remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
     };
     let mut stack = 1u16;

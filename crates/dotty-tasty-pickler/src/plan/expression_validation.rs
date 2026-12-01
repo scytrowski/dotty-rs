@@ -617,7 +617,7 @@ impl Validator<'_, '_> {
     }
 
     // Restrict call operands before reusing the ordinary Int expression
-    // validator. That validator also supports fields, locals, calls and CFGs,
+    // validator. That validator also supports locals, calls and CFGs,
     // which do not belong to this straight-line argument contract.
     fn int_call_argument_shape(
         &mut self,
@@ -678,10 +678,12 @@ impl Validator<'_, '_> {
                 TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_)),
                 TreeKind::Literal(_),
             ) => Ok(()),
-            (TreeKind::Ident(_), TreeKind::Ident(_)) => {
-                if matches!(self.ty(typed_node.ty)?, Type::TermRef { target: TermRefTarget::Symbol(formal), .. }
-                    if method.parameter_clauses.iter().flatten().any(|p| p == formal)
-                        && self.complete(*formal)? == self.plan.definitions.int)
+            (TreeKind::Ident(_), TreeKind::Ident(_))
+            | (TreeKind::Select(_), TreeKind::Select(_)) => {
+                if matches!(self.ty(typed_node.ty)?, Type::TermRef { target: TermRefTarget::Symbol(symbol), .. }
+                    if (method.parameter_clauses.iter().flatten().any(|p| p == symbol)
+                        || self.symbol(*symbol)?.kind == SymbolKind::Field)
+                        && self.complete(*symbol)? == self.plan.definitions.int)
                 {
                     Ok(())
                 } else {
@@ -1004,6 +1006,43 @@ impl Validator<'_, '_> {
                     method,
                     depth + 1,
                     visited,
+                )?;
+                expected
+            } else if matches!(
+                (&source.kind, &typed.kind),
+                (TreeKind::Ident(_), TreeKind::Ident(_))
+                    | (TreeKind::Select(_), TreeKind::Select(_))
+            ) && matches!(self.ty(typed.ty)?, Type::TermRef { target: TermRefTarget::Symbol(symbol), .. }
+                if self.symbol(*symbol)?.kind == SymbolKind::Field)
+            {
+                let expected = signature
+                    .params
+                    .get(index)
+                    .ok_or(PickleError::MalformedType {
+                        ty: signature_type,
+                        role: TypeRole::Parameter,
+                    })?
+                    .ty;
+                if ![
+                    p.definitions.int,
+                    p.definitions.boolean,
+                    p.definitions.long,
+                    p.definitions.float,
+                    p.definitions.double,
+                ]
+                .contains(&expected)
+                {
+                    return Err(PickleError::UnsupportedTypeReference { ty: expected });
+                }
+                // Reuse field ownership, source binding, spelling, shadowing,
+                // exact type and current-this checks from ordinary field reads.
+                self.validate_method_expression_inner(
+                    Some(source_argument),
+                    Some(typed_argument),
+                    method,
+                    expected,
+                    depth + 1,
+                    (Some(visited), false),
                 )?;
                 expected
             } else if matches!(typed.kind, TreeKind::Literal(_))
