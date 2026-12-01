@@ -124,6 +124,43 @@ pub(crate) fn written_arguments<P: Copy>(
     Some(written.into_boxed_slice())
 }
 
+// A live inspection keeps receiver projections in its rollback-aware type
+// cache. Extracted bodies keep the same evidence in SourceTypedIndex instead.
+// This borrowed view lets both paths use identical callee authentication.
+#[derive(Clone, Copy)]
+pub(crate) struct CallBindings<'a> {
+    index: &'a crate::core::SourceTypedIndex,
+    projections: Option<&'a crate::typer::SourceTypeIndex>,
+}
+
+impl<'a> CallBindings<'a> {
+    fn retained(index: &'a crate::core::SourceTypedIndex) -> Self {
+        Self {
+            index,
+            projections: None,
+        }
+    }
+
+    pub(crate) fn live(typer: &'a crate::typer::SourceTyper<'_>) -> Self {
+        Self {
+            index: typer.source_typed_index(),
+            projections: Some(typer.source_type_index()),
+        }
+    }
+
+    fn member_type(
+        self,
+        reference: crate::core::TypeId,
+        store: &SemanticStore,
+    ) -> Option<&'a crate::core::MemberReferenceType> {
+        let evidence = self
+            .projections
+            .and_then(|types| types.member_type(reference))
+            .or_else(|| self.index.member_type(reference))?;
+        crate::source_member_type::validate_member_type(reference, evidence, store)
+    }
+}
+
 pub(crate) struct CheckedApplication<'a> {
     pub method: SymbolId,
     pub clause: usize,
@@ -144,6 +181,25 @@ pub(crate) fn checked_application<'a>(
     bindings: &'a crate::core::SourceTypedIndex,
     store: &SemanticStore,
 ) -> Option<CheckedApplication<'a>> {
+    checked_application_with_bindings(
+        tree,
+        source,
+        ast,
+        typed,
+        CallBindings::retained(bindings),
+        store,
+    )
+}
+
+pub(crate) fn checked_application_with_bindings<'a>(
+    tree: crate::core::TreeId<crate::core::Untyped>,
+    source: crate::core::SourceId,
+    ast: &crate::core::AstArena<crate::core::Untyped>,
+    typed: &crate::core::AstArena<crate::core::Typed>,
+    view: CallBindings<'a>,
+    store: &SemanticStore,
+) -> Option<CheckedApplication<'a>> {
+    let bindings = view.index;
     use crate::core::{MethodKind, TreeKind};
     let chain = crate::core::ast::SourceApplicationChain::capture(ast, source, tree)?;
     let current = chain.function();
@@ -153,7 +209,7 @@ pub(crate) fn checked_application<'a>(
         .named_call(bindings.get(source, first)?)
         .map_or(source_callee, |binding| binding.function);
     let (method, callable, instantiation) =
-        checked_callee(current, callee, source, ast, typed, bindings, store)?;
+        checked_callee_with_bindings(current, callee, source, ast, typed, view, store)?;
     let mut next = callable;
     let mut binding = None;
     for (ordinal, &root) in chain.applications().iter().enumerate() {
@@ -217,19 +273,20 @@ pub(crate) fn checked_application<'a>(
 
 // Resolve the exact method reference and substitution that produced this callee.
 // A source TypeApply is not interchangeable with another call's typed function.
-pub(crate) fn checked_callee<'a>(
+pub(crate) fn checked_callee_with_bindings<'a>(
     source_function: crate::core::TreeId<crate::core::Untyped>,
     function: crate::core::TreeId<crate::core::Typed>,
     source: crate::core::SourceId,
     ast: &crate::core::AstArena<crate::core::Untyped>,
     typed: &crate::core::AstArena<crate::core::Typed>,
-    bindings: &'a crate::core::SourceTypedIndex,
+    view: CallBindings<'a>,
     store: &SemanticStore,
 ) -> Option<(
     SymbolId,
     crate::core::TypeId,
     Option<&'a crate::core::MethodInstantiation>,
 )> {
+    let bindings = view.index;
     use crate::core::{TermRefTarget, TreeKind, TypeArgumentOrigin};
     let source_reference = match &ast.try_get(source_function)?.kind {
         TreeKind::TypeApply(app) => app.function,
@@ -268,9 +325,7 @@ pub(crate) fn checked_callee<'a>(
     let SymbolInfo::Complete(declaration) = *store.symbols.info(*method) else {
         return None;
     };
-    let receiver_type = if let Some(view) =
-        crate::source_member_type::checked_member_type(reference_node.ty, bindings, store)
-    {
+    let receiver_type = if let Some(view) = view.member_type(reference_node.ty, store) {
         view.ty
     } else {
         // Legacy unadapted evidence is sufficient only when a source owner
