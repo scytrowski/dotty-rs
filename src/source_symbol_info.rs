@@ -17,7 +17,7 @@ pub struct SourceNamedType {
 }
 
 impl SourceNamedType {
-    fn capture(store: &SemanticStore, ty: TypeId) -> Option<Self> {
+    pub(crate) fn capture(store: &SemanticStore, ty: TypeId) -> Option<Self> {
         let Type::TypeRef {
             prefix,
             target: TypeRefTarget::Symbol(symbol),
