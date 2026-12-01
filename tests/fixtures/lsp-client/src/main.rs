@@ -357,15 +357,15 @@ impl Workspace {
                 .map(|c| {
                     let mut signature =
                         signature_information(&c.name, &c.parameters, &type_label(&c.result));
-                    if !shared {
-                        signature["activeParameter"] = json!(c.active_parameter);
+                    if !shared && let Some(parameter) = c.active_parameter {
+                        signature["activeParameter"] = json!(parameter);
                     }
                     signature
                 })
                 .collect();
             let mut help = json!({"signatures":signatures});
-            if shared {
-                help["activeParameter"] = json!(first);
+            if shared && let Some(parameter) = first {
+                help["activeParameter"] = json!(parameter);
             }
             return Some(help);
         }

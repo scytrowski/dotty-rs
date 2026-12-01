@@ -12,8 +12,9 @@ use crate::parser::{CallArgumentList, SourceCallArguments};
 use crate::typer::{ExpressionContext, SourceTyper};
 use crate::{
     ClassHeaderBindings, ClassHeaderPhase, MemberSignaturePhase, NamedClassSource,
-    NamedClassSources, ParsedSource, SourceMemberTarget, SourceSignatureParameter,
-    SourceSymbolInfo, SourceSymbolSignature, SourceType, SyntaxDiagnostic,
+    NamedClassSources, ParsedSource, SourceMemberTarget, SourceSignatureClause,
+    SourceSignatureParameter, SourceSymbolInfo, SourceSymbolSignature, SourceType,
+    SyntaxDiagnostic,
 };
 
 /// A source overload compatible with the written prefix. This is a declaration
@@ -26,8 +27,10 @@ pub struct CallSignatureCandidate {
     pub target: SourceMemberTarget,
     /// Unquoted semantic method name.
     pub name: Box<str>,
-    /// Ordered formals of the ordinary value clause.
-    pub parameters: Box<[SourceSignatureParameter]>,
+    /// Exact initial callable type in the disposable semantic session.
+    pub ty: TypeId,
+    /// All value clauses in declaration order, retaining kinds and empty lists.
+    pub clauses: Box<[SourceSignatureClause]>,
     /// Declared or inferred result of the candidate.
     pub result: SourceType,
 }
@@ -48,8 +51,12 @@ pub struct CallSignatureCandidates<'a> {
 pub struct ActiveCallSignature<'a> {
     /// Borrowed method declaration from this revision.
     pub signature: &'a CallSignatureCandidate,
-    /// Zero-based ordinal in this candidate's declaration.
-    pub active_parameter: usize,
+    /// Zero-based clause selected by the written argument list.
+    pub active_clause: usize,
+    /// Ordered formal types and names of the active clause.
+    pub parameters: &'a [SourceSignatureParameter],
+    /// Clause-local formal ordinal, or `None` inside an empty clause.
+    pub active_parameter: Option<usize>,
 }
 
 impl std::ops::Deref for ActiveCallSignature<'_> {
@@ -61,7 +68,8 @@ impl std::ops::Deref for ActiveCallSignature<'_> {
 
 #[derive(Debug)]
 struct CandidatePrefix {
-    signature: CallSignatureCandidate,
+    signature: Arc<CallSignatureCandidate>,
+    clause: usize,
     prefix: PrefixMatch,
 }
 
@@ -104,13 +112,13 @@ impl IncompleteCallIndex {
     /// packages. Only owned candidate data escapes. Unavailable declarations,
     /// rejected contexts and unsupported calls contribute no candidates.
     /// Clean provider signatures must already be complete. Accessible monomorphic source methods
-    /// with one plain argument list and named parameter and result types are
+    /// with known value clauses and supported owned parameter/result types are
     /// supported for unqualified calls and explicit receivers. The written
     /// arguments and any receiver are typed in their lexical
     /// context, including inside the initializer of an ordinary local `val` or
     /// `var`. Earlier statements in each enclosing block are typed in order.
     /// Unsupported scopes or ill-typed preceding statements suppress candidates.
-    /// Filtering uses value-type conformance and requires a formal at the active
+    /// Filtering uses value-type conformance and permits empty clauses without a formal at the active
     /// slot. The probe uses source declarations and types available in this
     /// session and performs no external classpath loading.
     pub fn build<'a>(
@@ -199,7 +207,10 @@ impl IncompleteCallIndex {
                 .collect();
             let mut constructors = HashMap::new();
             let mut matches = HashMap::new();
-            for list in syntax.unfinished_lists().filter(|list| list.regular) {
+            for list in syntax.unfinished_lists() {
+                if list.constructor.is_some() && !list.regular {
+                    continue;
+                }
                 let Some(tree) = list.unfinished else {
                     continue;
                 };
@@ -310,9 +321,12 @@ impl IncompleteCallIndex {
             .get(&list.unfinished?)?
             .iter()
             .filter_map(|c| {
-                let formal = cursor.formal(&c.prefix, c.signature.parameters.len())?;
+                let parameters = &c.signature.clauses.get(c.clause)?.parameters;
+                let formal = cursor.parameter(&c.prefix, parameters.len())?;
                 Some(ActiveCallSignature {
                     signature: &c.signature,
+                    active_clause: c.clause,
+                    parameters,
                     active_parameter: formal,
                 })
             })
@@ -328,6 +342,7 @@ struct PrefixCursor {
     slot: usize,
     written: usize,
     before_operand: bool,
+    empty: bool,
 }
 
 impl PrefixCursor {
@@ -352,7 +367,20 @@ impl PrefixCursor {
             slot: active_parameter,
             written,
             before_operand,
+            empty: list.arguments.is_empty() && list.named_arguments.is_empty(),
         })
+    }
+
+    fn parameter(&self, prefix: &PrefixMatch, parameter_count: usize) -> Option<Option<usize>> {
+        if parameter_count == 0
+            && self.empty
+            && self.slot == 0
+            && self.written == 0
+            && prefix.named_slots.is_empty()
+        {
+            return Some(None);
+        }
+        self.formal(prefix, parameter_count).map(Some)
     }
 
     fn formal(&self, prefix: &PrefixMatch, parameter_count: usize) -> Option<usize> {
@@ -442,31 +470,32 @@ fn prefix_candidates(
             name,
             signature:
                 SourceSymbolSignature::Method {
+                    ty,
                     type_parameters,
                     clauses,
                     result,
-                    ..
                 },
         }) = SourceSymbolInfo::capture(typer.store(), method)
         else {
             continue;
         };
-        let Ok([clause]) = <[_; 1]>::try_from(clauses.into_vec()) else {
+        let Some(clause) = clauses.first() else {
             continue;
         };
-        if !type_parameters.is_empty() || clause.kind != crate::core::MethodKind::Plain {
+        if !type_parameters.is_empty() || !clause_accepts(list, clause.kind) {
             continue;
         }
-        let parameters = clause.parameters;
-        let prefix = PrefixMatch::new(list, &parameters, &prefix, typer);
+        let prefix = PrefixMatch::new(list, &clause.parameters, &prefix, typer);
         found.push(CandidatePrefix {
-            signature: CallSignatureCandidate {
+            signature: Arc::new(CallSignatureCandidate {
                 method,
                 target,
                 name,
-                parameters,
+                ty,
+                clauses,
                 result,
-            },
+            }),
+            clause: 0,
             prefix,
         });
     }
@@ -499,7 +528,7 @@ impl PrefixMatch {
         prefix: &[TypeId],
         typer: &mut SourceTyper<'_>,
     ) -> Self {
-        let named_slots = if list.positional {
+        let named_slots = if list.named_arguments.is_empty() {
             Vec::new()
         } else {
             candidate_slots(list, parameters)
@@ -508,7 +537,7 @@ impl PrefixMatch {
             .iter()
             .enumerate()
             .take_while(|(written, arg)| {
-                let formal = if list.positional {
+                let formal = if list.named_arguments.is_empty() {
                     Some(*written)
                 } else {
                     named_slots.get(*written).and_then(|hint| hint.bound)
@@ -554,4 +583,13 @@ fn candidate_slots(
         }
     }
     hints
+}
+
+fn clause_accepts(list: &CallArgumentList, kind: crate::core::MethodKind) -> bool {
+    use crate::core::MethodKind;
+    if list.regular {
+        matches!(kind, MethodKind::Plain | MethodKind::Implicit)
+    } else {
+        matches!(kind, MethodKind::Contextual | MethodKind::Implicit)
+    }
 }

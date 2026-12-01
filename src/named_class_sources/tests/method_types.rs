@@ -1084,7 +1084,7 @@ fn unfinished_named_labels_select_each_candidates_formal_before_the_rhs() {
                 .at(id, offset)
                 .into_iter()
                 .flat_map(|q| q.candidates)
-                .map(|c| (c.method, c.active_parameter))
+                .map(|c| (c.method, c.active_parameter.unwrap()))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
