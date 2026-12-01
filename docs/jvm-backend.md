@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Boolean !, &, | and ^ arguments in direct same-source sibling calls follow
+[the Boolean argument contract](jvm-boolean-call-arguments.md).
+
 Primitive field arguments in direct same-source sibling calls follow
 [the field argument contract](jvm-field-call-arguments.md).
 

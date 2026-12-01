@@ -89,6 +89,9 @@ Direct sibling calls may take one or two exact Int/Boolean/Long/Float/Double
 arguments, each a primitive literal, a direct caller formal, a private current-this
 primitive field read, or canonical Int arithmetic over Int literal/formal/field leaves. The five binary operators +, -, *, /
 and % may nest, with transparent parentheses inside an arithmetic argument.
+Boolean prefix ! and infix &, | and ^ trees over Boolean literal/formal/field
+leaves are supported too. Parentheses around computed trees and within them
+are transparent; standalone parenthesized leaves keep their restriction.
 The unique public source callee has one plain clause of the same primitive types and a primitive
 or Unit result. The receiver is an existing immutable injected field or one
 reference caller formal. A unary caller may have zero or one primitive formal;
@@ -103,7 +106,7 @@ Literal values and singleton types are authenticated against the original source
 including raw numeric spellings and floating bits. Existing numeric validators
 and constant projection are reused. The encoded audit checks each actual local
 load, exact current-this field owner/name/descriptor, constant push or Int arithmetic
-opcode, recursive stack peaks, pool
+or Boolean opcode, recursive stack peaks, pool
 tag/value/index width, receiver, Methodref/Fieldref, typed return and exact stack/local bounds. Legacy constructor and local
 receiver receipts retain their separate scopes; failures remain read-only.
 
@@ -111,3 +114,10 @@ Injected reference receivers may coexist with private primitive fields initializ
 by exact literals. Their constructor audit preserves source field order, the
 original template/derived alias identity, literal bits and category-two stack
 widths. Other companion initializer shapes remain unsupported for that receiver.
+
+Boolean call operands reuse canonical operator IDs and existing expression
+validation/projection. Their audit requires iand/ior/ixor and, for !, the exact
+iconst_1/ixor suffix. Negation needs a relative stack peak of at least two;
+previous arguments, including Long/Double values, remain on the stack. Equality,
+comparisons, short-circuit logic and other operand control flow remain excluded
+from this direct-call slice.

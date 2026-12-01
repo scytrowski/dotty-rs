@@ -1,5 +1,8 @@
 # Primitive field call arguments
 
+The later [Boolean argument contract](jvm-boolean-call-arguments.md) also admits
+private Boolean field leaves inside !, &, | and ^ call operands.
+
 Research on main `05e73ffe41` found 56 source programs accepted by the standalone
 JVM pipeline and rejected by paired JVM/TASTy validation. They cover literal-initialized
 private val/var fields of exact Int, Boolean, Long, Float and Double types, implicit
