@@ -14,6 +14,29 @@ fn wire_range(text: &DocumentText, r: TextRange, enc: PositionEncoding) -> Optio
     let (el, ec) = text.position(r.end(), enc)?;
     Some(json!({"start":{"line":sl,"character":sc},"end":{"line":el,"character":ec}}))
 }
+fn type_label(ty: &dotty::SourceType) -> String {
+    use dotty::SourceTypeKind;
+    match &ty.kind {
+        SourceTypeKind::Named(named) => named.name.to_string(),
+        SourceTypeKind::Parameter { name, .. } | SourceTypeKind::TypeParameter { name, .. } => {
+            name.to_string()
+        }
+        SourceTypeKind::Applied {
+            constructor,
+            arguments,
+        } => {
+            let arguments: Vec<_> = arguments.iter().map(type_label).collect();
+            format!("{}[{}]", type_label(constructor), arguments.join(", "))
+        }
+        SourceTypeKind::Union { left, right } => {
+            format!("({} | {})", type_label(left), type_label(right))
+        }
+        SourceTypeKind::Intersection { left, right } => {
+            format!("({} & {})", type_label(left), type_label(right))
+        }
+    }
+}
+
 fn parameter_labels(parameters: &[SourceSignatureParameter]) -> Vec<String> {
     parameters
         .iter()
@@ -23,7 +46,7 @@ fn parameter_labels(parameters: &[SourceSignatureParameter]) -> Vec<String> {
             } else {
                 ""
             };
-            format!("{}: {}{default}", p.name, p.ty.name)
+            format!("{}: {}{default}", p.name, type_label(&p.ty))
         })
         .collect()
 }
@@ -47,7 +70,7 @@ fn signature_information(
 
 fn constructor_information(
     usage: dotty::SourceConstructorUse,
-    instance: &dotty::SourceNamedType,
+    instance: &dotty::SourceType,
     parameters: &[SourceSignatureParameter],
     declarations: &[dotty::SourceConstructorParameter],
 ) -> Value {
@@ -61,14 +84,14 @@ fn constructor_information(
                 Val => "val ",
                 Var => "var ",
             };
-            format!("{prefix}{}: {}", p.name, p.ty.name)
+            format!("{prefix}{}: {}", p.name, type_label(&p.ty))
         })
         .collect();
     let prefix = match usage {
         dotty::SourceConstructorUse::Allocation => "new",
         dotty::SourceConstructorUse::DirectParent { .. } => "extends",
     };
-    let label = format!("{prefix} {}({})", instance.name, labels.join(", "));
+    let label = format!("{prefix} {}({})", type_label(instance), labels.join(", "));
     labelled_signature(label, labels)
 }
 
@@ -92,12 +115,36 @@ fn hover_label(info: &SourceSymbolInfo) -> String {
     let name = &info.name;
     match &info.signature {
         SourceSymbolSignature::Class => format!("class {name}"),
-        SourceSymbolSignature::Value(ty) => format!("{name}: {}", ty.name),
+        SourceSymbolSignature::Value(ty) => format!("{name}: {}", type_label(ty)),
         SourceSymbolSignature::Method {
-            parameters, result, ..
+            type_parameters,
+            parameters,
+            result,
+            ..
         } => {
+            let name = if type_parameters.is_empty() {
+                name.to_string()
+            } else {
+                let parameters: Vec<_> = type_parameters
+                    .iter()
+                    .map(|p| {
+                        let variance = match p.declared_variance {
+                            Some(dotty::core::Variance::Covariant) => "+",
+                            Some(dotty::core::Variance::Contravariant) => "-",
+                            _ => "",
+                        };
+                        format!(
+                            "{variance}{} >: {} <: {}",
+                            p.name,
+                            type_label(&p.low),
+                            type_label(&p.high)
+                        )
+                    })
+                    .collect();
+                format!("{name}[{}]", parameters.join(", "))
+            };
             let labels = parameters.as_deref().map(parameter_labels);
-            method_label(name, labels.as_deref(), &result.name)
+            method_label(&name, labels.as_deref(), &type_label(result))
         }
     }
 }
@@ -217,7 +264,7 @@ impl Workspace {
         if method == "textDocument/signatureHelp" {
             if let Some(call) = analysis.members.call_signature_at(source, pos) {
                 return Some(signature_help(
-                    signature_information(call.name, call.parameters, &call.result.name),
+                    signature_information(call.name, call.parameters, &type_label(call.result)),
                     call.active_parameter,
                 ));
             }
@@ -255,7 +302,7 @@ impl Workspace {
                 .iter()
                 .map(|c| {
                     let mut signature =
-                        signature_information(&c.name, &c.parameters, &c.result.name);
+                        signature_information(&c.name, &c.parameters, &type_label(&c.result));
                     if !shared {
                         signature["activeParameter"] = json!(c.active_parameter);
                     }

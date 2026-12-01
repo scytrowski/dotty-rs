@@ -1131,6 +1131,35 @@ for (text, param_class) in [(original, 0), (edit.as_str(), 1), (original, 0)] {
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Retain structured types and polymorphic declarations
+
+The type fields of [`SourceSignatureParameter`], [`SourceSymbolSignature::Value`]
+and method results use [`SourceType`]. Match [`SourceType::kind`] to read
+simple named references, ordered type applications such as `Box[Box[Int]]`,
+unions, intersections, canonical class-owned type parameters, or polymorphic
+method parameter references. [`SourceType::as_named`] exposes the
+[`SourceNamedType`] leaf for clients using the simple named subset.
+Each view retains its original `TypeId`. Copied names and structure outlive
+the arenas, while IDs remain meaningful only within the original revision.
+
+A method signature's `type_parameters` preserves the leading `Poly` binder,
+parameter order, variance metadata, and lower and upper bounds. A reference
+to `T` keeps the exact binder and ordinal. Two methods declaring `T` therefore
+keep separate identities. Declaration queries can expose `def keep[T](x: T): T`.
+Checked and unfinished call signature queries cover ordinary monomorphic
+methods with one plain clause. Generic call instantiation and multi-clause
+signature help remain separate contracts.
+
+[`SourceType::capture`] projects an exact semantic type read-only and returns
+[`SourceTypeError`] for unsupported, unavailable, cyclic or over-budget data.
+Expansion allows at most 64 levels and 256 visited nodes per view, counting
+repeated structural children. [`SourceTypeParameter::capture_all`] shares
+that node budget across all parameters and their bounds. Binder references
+retain identity without recursively expanding the binder, so recursive bounds
+can be represented. Index queries retain their existing optional behavior for
+types outside this projection's subset. Clients choose how to render all
+these typed values, including parentheses and parameter bounds.
+
 ## Follow signature dependencies between source files
 
 A compiler following one provider can query [`SignatureDependencies::blockage`]

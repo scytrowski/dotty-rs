@@ -9,7 +9,7 @@ use crate::{SourceConstructorParameter, SourceConstructorUse};
 pub struct ProvisionalConstructorSignature<'a> {
     /// Whether the source allocates a class or initializes its direct parent.
     pub usage: SourceConstructorUse,
-    /// Constructor owned by the class designated by `instance.symbol`.
+    /// Constructor owned by the class designated by the named leaf of `instance`.
     pub constructor: SymbolId,
     /// Named result type and canonical source class.
     pub instance: &'a SourceType,

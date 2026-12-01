@@ -201,3 +201,12 @@ primary signature from `IncompleteCallIndex`. The active parameter follows the
 written label while parser diagnostics remain visible. The stdio test renames a
 provider parameter, repairs the label and closes the list. The final definition
 link comes from the newly checked revision.
+
+
+Structural types in retained signatures come from `SourceTypeKind`. The client
+formats named types, nested applications, unions, intersections and type
+parameter references locally. Generic declaration hovers render the ordered
+parameters and both semantic bounds. The structural-type stdio regression checks
+`Box[Int]`, `Int | Boolean`, an intersection parameter and `identity[T]`, then
+edits the same file to `Box[Boolean]`. Hover and ordinary call signature help
+refresh in both position encodings with an emoji before the call.

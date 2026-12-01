@@ -127,7 +127,11 @@ impl SourceTypeParameter {
                 .names
                 .try_resolve(param.name.as_name().text())
                 .ok_or(SourceTypeError::Unsupported(binder))?;
-            let Some(Type::Bounds { low, high }) = store.types.try_get(param.bounds) else {
+            let bounds = store
+                .types
+                .try_get(param.bounds)
+                .ok_or(SourceTypeError::Unavailable(param.bounds))?;
+            let Type::Bounds { low, high } = bounds else {
                 return Err(SourceTypeError::Unsupported(param.bounds));
             };
             result.push(Self {
@@ -159,6 +163,20 @@ impl SourceType {
     /// The store is borrowed read-only and an error returns no partial view.
     /// The caller must supply an ID from this store. Same-slot foreign IDs cannot
     /// be distinguished. The result remains readable after the store is dropped.
+    ///
+    /// ```
+    /// use dotty::{SourceType, SourceTypeKind};
+    /// use dotty::core::{Definitions, SemanticStore, Type};
+    /// let mut store = SemanticStore::new();
+    /// let defs = Definitions::bootstrap(&mut store);
+    /// let union = store.types.alloc(Type::Or { left: defs.int, right: defs.boolean });
+    /// let view = SourceType::capture(&store, union)?;
+    /// drop(store);
+    /// let SourceTypeKind::Union { left, right } = &view.kind else { panic!() };
+    /// assert_eq!(left.as_named().unwrap().name.as_ref(), "Int");
+    /// assert_eq!(right.as_named().unwrap().name.as_ref(), "Boolean");
+    /// # Ok::<(), dotty::SourceTypeError>(())
+    /// ```
     pub fn capture(store: &SemanticStore, ty: TypeId) -> Result<Self, SourceTypeError> {
         Capture {
             store,
@@ -222,11 +240,11 @@ impl Capture<'_> {
                     .names
                     .try_resolve(param.name.as_name().text())
                     .ok_or(SourceTypeError::Unsupported(ty))?;
-                return Ok(SourceTypeKind::Parameter {
+                Ok(SourceTypeKind::Parameter {
                     binder: *binder,
                     index: *index,
                     name: name.into(),
-                });
+                })
             }
             Type::TypeRef {
                 prefix,
@@ -240,41 +258,31 @@ impl Capture<'_> {
                     .names
                     .try_resolve(self.store.symbols.get(*symbol).name.text())
                     .ok_or(SourceTypeError::Unsupported(ty))?;
-                return Ok(SourceTypeKind::TypeParameter {
+                Ok(SourceTypeKind::TypeParameter {
                     symbol: *symbol,
                     name: name.into(),
-                });
+                })
             }
-            _ => {}
-        }
-        if let Type::Applied { tycon, args } = self.store.types.get(ty) {
-            return Ok(SourceTypeKind::Applied {
+            Type::Applied { tycon, args } => Ok(SourceTypeKind::Applied {
                 constructor: Box::new(self.capture(*tycon)?),
                 arguments: args
                     .iter()
                     .map(|arg| self.capture(*arg))
                     .collect::<Result<Vec<_>, _>>()?
                     .into_boxed_slice(),
-            });
+            }),
+            Type::Or { left, right } => Ok(SourceTypeKind::Union {
+                left: Box::new(self.capture(*left)?),
+                right: Box::new(self.capture(*right)?),
+            }),
+            Type::And { left, right } => Ok(SourceTypeKind::Intersection {
+                left: Box::new(self.capture(*left)?),
+                right: Box::new(self.capture(*right)?),
+            }),
+            _ => SourceNamedType::capture(self.store, ty)
+                .map(SourceTypeKind::Named)
+                .ok_or(SourceTypeError::Unsupported(ty)),
         }
-        match self.store.types.get(ty) {
-            Type::Or { left, right } => {
-                return Ok(SourceTypeKind::Union {
-                    left: Box::new(self.capture(*left)?),
-                    right: Box::new(self.capture(*right)?),
-                });
-            }
-            Type::And { left, right } => {
-                return Ok(SourceTypeKind::Intersection {
-                    left: Box::new(self.capture(*left)?),
-                    right: Box::new(self.capture(*right)?),
-                });
-            }
-            _ => {}
-        }
-        SourceNamedType::capture(self.store, ty)
-            .map(SourceTypeKind::Named)
-            .ok_or(SourceTypeError::Unsupported(ty))
     }
 }
 

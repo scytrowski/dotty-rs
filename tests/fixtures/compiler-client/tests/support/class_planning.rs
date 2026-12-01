@@ -3430,7 +3430,10 @@ fn mixed_constructor_arguments_expose_source_roles_and_runtime_formals() {
                     .constructor_parameter_at(counter.0, counter.2.find(name).unwrap() as u32)
                     .unwrap();
                 assert_eq!(decl, *p);
-                assert_eq!((p.kind, &*ty.name, &*ty.ty.as_named().unwrap().name), (kind, name, "Int"));
+                assert_eq!(
+                    (p.kind, &*ty.name, &*ty.ty.as_named().unwrap().name),
+                    (kind, name, "Int")
+                );
                 assert_eq!(
                     plan.store.symbols.owner(p.parameter),
                     Some(args.construction.class)

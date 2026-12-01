@@ -147,3 +147,50 @@ fn retained_types_follow_the_exact_overload_in_both_file_orders() {
         );
     }
 }
+
+#[test]
+fn provisional_signatures_share_structural_views_without_instantiating_generic_methods() {
+    for call in ["o.pick(", "o.identity(", "new Holder("] {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let provider = named(
+            2,
+            "class Box[T]; class Holder(x: Box[Int]); class Ops(seed: Box[Int]) { def pick(x: Int): Box[Int] = seed; def identity[T](x: T): T = x }",
+            &mut store,
+            &mut packages,
+        );
+        let sources = NamedClassSources::new([&provider], &store).unwrap();
+        prepare_bodies(&sources, &mut store, defs, &packages);
+        let source = SourceId::from_index(7);
+        let text = format!("class Use {{ def run(o: Ops): Any = {call}");
+        let parsed = crate::parse_source(source, &text, Default::default())
+            .unwrap()
+            .bind(&mut store.names);
+        let index = crate::IncompleteCallIndex::build(
+            &sources,
+            [("Use.scala", parsed)],
+            store,
+            defs,
+            packages,
+        );
+        let cursor = text.len() as u32;
+        match call {
+            "o.pick(" => {
+                let help = index.at(source, cursor).unwrap();
+                assert!(matches!(
+                    help.candidates[0].result.kind,
+                    SourceTypeKind::Applied { .. }
+                ));
+            }
+            "o.identity(" => assert!(index.at(source, cursor).is_none()),
+            _ => {
+                let help = index.primary_constructor_at(source, cursor).unwrap();
+                assert!(matches!(
+                    help.parameters[0].ty.kind,
+                    SourceTypeKind::Applied { .. }
+                ));
+            }
+        }
+    }
+}

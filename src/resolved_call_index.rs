@@ -662,7 +662,7 @@ impl ResolvedMemberIndex {
 
     /// Looks up the innermost parenthesized application at a UTF-8 insertion
     /// position. Requires a committed direct call to a source method with one
-    /// plain clause and a retained signature. Omitted arguments require a checked default binding. A position immediately after a comma selects the next written operand.
+    /// plain clause, no type parameters, and a retained signature. Omitted arguments require a checked default binding. A position immediately after a comma selects the next written operand.
     /// Named arguments use the correspondence committed by the typer.
     /// An empty `()` returns a signature without an active parameter. A trailing
     /// comma without another argument, an unsupported or rejected inner call,
