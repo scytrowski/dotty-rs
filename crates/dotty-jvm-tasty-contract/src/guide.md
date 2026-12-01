@@ -85,15 +85,20 @@ and target owner. The paired artifact audit checks the exact Methodref, Fieldref
 typed return, result stack width, and caller parameter local layout. The separate
 Int-specific dual-reference and constructor receipts are unchanged.
 
-Direct sibling calls may forward one or two exact Int/Boolean/Long/Float/Double
-caller formals to a unique public source method with one plain clause of the
-same primitive types and a primitive or Unit result. The receiver is an existing
-immutable injected field or one reference caller formal. Unary calls require one
-primitive caller formal; binary calls permit one or two, with the reference in
-any position. Repeated actual symbols and swapped operands preserve their source
-order and distinct typed leaves. Field callers may retain unused primitive
-formals. Whole-call parentheses are transparent; argument expressions, conversions and new nested calls are excluded.
-The producer authenticates both formal owners and every source/typed edge.
-The encoded audit checks actual receiver/argument slots, typed loads and return,
-Methodref/Fieldref and exact stack/local bounds. Legacy constructor and local
+Direct sibling calls may take one or two exact Int/Boolean/Long/Float/Double
+arguments, each a primitive literal or a direct caller formal. The unique public
+source callee has one plain clause of the same primitive types and a primitive
+or Unit result. The receiver is an existing immutable injected field or one
+reference caller formal. A unary caller may have zero or one primitive formal;
+a binary caller may have zero through two, with the reference in any position.
+Field callers retain unused primitive formals. Ordered operands retain distinct
+source/typed leaves, including repeated symbols or literal values. Whole-call
+parentheses are transparent; argument parentheses/ascriptions, computed/local
+operands, conversions and new nested calls remain excluded.
+
+Literal values and singleton types are authenticated against the original source,
+including raw numeric spellings and floating bits. Existing numeric validators
+and constant projection are reused. The encoded audit checks each actual local
+load or exact constant push, pool tag/value/index width, receiver, Methodref/
+Fieldref, typed return and exact stack/local bounds. Legacy constructor and local
 receiver receipts retain their separate scopes; failures remain read-only.

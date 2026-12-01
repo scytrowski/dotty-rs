@@ -34,3 +34,26 @@ first/second/both binary literal positions. Values include immediate boundaries,
 Int/Long extrema, equal low Long bits, signed zeros and subnormal/maximum floats.
 Release evidence must consume actual Rust paired output using JDK 21 and pinned
 Scala 3.9.0, including reconstruction from isolated TASTy sidecars.
+
+Validation covers the original 145 boundary cases and another 2,880 generated
+input/result/receiver combinations, including both binary mixed positions and
+two literals. The 145 encoded callers each reject eight independent corruptions
+(1,160 total): wrong values, pool tags/indices, pushes, targets, returns or bounds.
+Private constant-audit tests cover index 255/256, truncated inputs, noncanonical
+push forms, integer widths, signed floating zero and raw NaN payload differences.
+NaN/infinity values are not new source-literal syntax; raw-bit unit tests exercise
+the audit, while clients can also pass them through existing primitive formals.
+Source/typed value or singleton forgeries, missing bindings and a reused typed
+leaf fail read-only. Deterministic output, class renaming/reordering and validation/
+projection limits retain their existing contracts.
+
+The runtime fixture has three classes, 174 ordinary methods, and 130 generated
+Reader padding methods that force wide constant-pool indices without a checked-in
+expanded source fixture. Identical minimum Int arguments use ldc in Holder and
+ldc_w in Reader. Java and Scala each execute 7,976 checks against original public
+Rust paired output and isolated from-TASTy output (31,904 checks total). They
+check ordered stored operands, exactly-once effects, aliases, independent state,
+null receivers, literal/formal mixtures, two literal operands and Unit calls.
+All six original artifact hashes remain unchanged. The source and clients are
+also checked against the pinned Scala-produced reference independently. The
+existing expression target carries this gate; no CI target or shard is added.

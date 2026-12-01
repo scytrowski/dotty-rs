@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Primitive literal arguments in direct same-source sibling calls follow
+[the literal argument contract](jvm-literal-call-arguments.md).
+
 Direct two-primitive-argument sibling calls in both outputs follow
 [the binary call contract](jvm-binary-primitive-calls.md).
 
