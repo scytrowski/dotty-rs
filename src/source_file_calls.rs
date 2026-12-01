@@ -386,11 +386,11 @@ impl crate::NamedClassSources<'_> {
             .collect()
     }
 
-    pub(crate) fn calls_in_file<'a>(
+    pub(crate) fn calls_in_file(
         &self,
         caller: &crate::NamedClassSource,
         calls: &SourceFileCalls,
-        bodies: &'a crate::CheckedClassBodies,
+        bodies: &crate::CheckedClassBodies,
         typed_ast: &AstArena<Typed>,
         store: &SemanticStore,
     ) -> impl Iterator<Item = Result<CheckedFileCall, DeclarationError>> {

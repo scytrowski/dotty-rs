@@ -783,13 +783,16 @@ usage as navigation. At a call it returns the selected overload's declaration
 signature, including parameter order and inferred results. Clients can render
 the retained names after releasing the arenas, or inspect the type and symbol
 IDs in the original session. The projection covers named class and trait types,
-including builtins, and methods with zero or one ordinary value clause. An
-unfinished signature or a type outside this subset yields `None`; the separate
+including builtins, and methods with ordered ordinary, implicit and contextual
+value clauses. An unfinished signature or a type outside the retained projection
+yields `None`; the separate
 navigation query can still resolve its declaration.
 
 Use [`ResolvedMemberIndex::call_arguments_at`] on the callee name to inspect
-written arguments in evaluation order and omitted parameters with their selected
-getters. Each argument identifies the canonical source parameter on the selected
+the first written clause's arguments in evaluation order and omitted parameters
+with their selected getters. Use [`ResolvedMemberIndex::call_clause_arguments_at`]
+inside any complete written clause to inspect its declaration ordinal. Each
+argument identifies the canonical source parameter on the selected
 overload. Argument and label ranges belong to the caller; parameter declaration
 ranges belong to its defining file. In `o.diff(right = right)`, [`ResolvedMemberIndex::symbol_at`]
 on the label resolves the formal, and the operand resolves its own lexical symbol.
@@ -838,11 +841,12 @@ ranges from the previous version cannot identify declarations in the new one.
 
 [`ResolvedMemberIndex::symbol_at`] returns the symbol kind, canonical ID,
 declaration and optional usage token for methods, fields, ordinary named
-method parameters in a single value list, and simple method-local `val` and `var`
+method parameters across value clauses, and simple method-local `val` and `var`
 declarations. [`ResolvedMemberIndex::value_access_at`] distinguishes reads
 from direct assignment targets. A local enters the index when its method
 commits, even if a sibling method fails. [`ResolvedMemberIndex::parameter_at`]
-also gives the owning method. Both work after the semantic arenas are released.
+also gives the owning method, clause index and clause-local parameter ordinal.
+Both work after the semantic arenas are released.
 The compiler can compare the parameter IDs with its method plan in the same
 session. An editor rebuilds the index for each revision.
 
@@ -1150,9 +1154,71 @@ A method signature's `type_parameters` preserves the leading `Poly` binder,
 parameter order, variance metadata, and lower and upper bounds. A reference
 to `T` keeps the exact binder and ordinal. Two methods declaring `T` therefore
 keep separate identities. Declaration queries can expose `def keep[T](x: T): T`.
-Checked and unfinished call signature queries cover ordinary monomorphic
-methods with one plain clause. Generic call instantiation and multi-clause
-signature help remain separate contracts.
+The ordered `clauses` array preserves each `MethodKind` and its exact `TypeId`
+binder, including empty lists. An empty array denotes a parameterless method;
+`()` has one empty clause and `()()` has two. Matching `Method` now uses `clauses`
+in place of the former optional `parameters` field. Capturing a declaration
+allows at most 64 value clauses and 256 total value parameters.
+
+For complete monomorphic calls, [`ResolvedMemberIndex::call_signature_at`] exposes
+all declaration clauses, the active clause and its clause-local active parameter.
+Its `parameters` alias borrows the active clause's formals. `defaulted` contains
+[`ResolvedDefaultArgument`] values, including canonical parameter identities,
+local ordinals and getter symbols. Argument bindings authenticate each written
+application against its exact typed callee; implicitly inserted contextual
+applications do not create written argument lists. Queries retain only committed
+members, so a failed sibling does not erase a successful member's navigation.
+
+The following example distinguishes a later empty list from the next parameter
+clause without retaining the analysis arenas:
+
+```rust
+use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
+use dotty::{CheckedClassBodies, ClassHeaderBindings, ClassHeaderPhase,
+    MemberSignaturePhase, NamedClassSources, ResolvedMemberIndex, parse_source};
+let source = SourceId::from_index(1);
+let text = "class C { def keep()()(x: Int): Int = x; def run(): Int = keep()()(7) }";
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let mut packages = Packages::new();
+let unit = parse_source(source, text, Default::default())?.bind(&mut store.names)
+    .name("C.scala", &mut store, &mut packages)?.into_classes(&store)?;
+let sources = NamedClassSources::new([&unit], &store)?;
+let mut arena = AstArena::new();
+let mut headers = ClassHeaderBindings::default();
+let mut phase = ClassHeaderPhase::prepare(&sources, &mut store, defs, &packages,
+    &mut arena, &mut headers);
+phase.complete_all();
+let report = phase.finish();
+assert!(report.failures.is_empty() && report.blockages.is_empty());
+let selection = sources.member_signatures(report.ready.iter().copied(), &store)?;
+let mut phase = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+phase.complete_all(NoResolver);
+let (signatures, work) = phase.finish_with_body_work();
+assert!(signatures.failures.is_empty() && signatures.blockages.is_empty());
+let mut bodies = CheckedClassBodies::default();
+for class in report.ready {
+    let (body, report) = work.check(class, &mut store, defs, &packages, &mut arena, NoResolver);
+    assert!(report.errors.is_empty());
+    bodies.record(body)?;
+}
+let index = ResolvedMemberIndex::build(&sources, &bodies, &arena, &store);
+drop((bodies, arena, store));
+let cursor = text.rfind("keep()()").unwrap() as u32;
+let empty = index.call_signature_at(source, cursor + 7).unwrap();
+assert_eq!((empty.active_clause, empty.active_parameter), (1, None));
+let value = index.call_signature_at(source, cursor + 9).unwrap();
+assert_eq!((value.active_clause, value.active_parameter), (2, Some(0)));
+assert_eq!(value.clauses.len(), 3);
+assert_eq!(value.parameters[0].name.as_ref(), "x");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Unfinished call help still covers a single ordinary clause. Generic call
+instantiation, unfinished later clauses, and named arguments or defaults in
+later clauses remain outside this contract; typer rejections remain typed.
+Primary constructor queries retain their single plain required-parameter clause
+subset. The JVM backend's supported lowering subset is a separate contract.
 
 [`SourceType::capture`] projects an exact semantic type read-only and returns
 [`SourceTypeError`] for unsupported, unavailable, cyclic or over-budget data.

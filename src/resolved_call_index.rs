@@ -48,7 +48,7 @@ pub struct ResolvedSourceParent {
 }
 
 /// Selected declaration and argument-to-parameter correspondence for a checked
-/// ordinary call. All names and types borrow the retained revision index.
+/// monomorphic method call. All names and types borrow the retained revision index.
 #[derive(Debug)]
 pub struct ResolvedCallSignature<'a> {
     /// Exact source overload, its written use, and its declaration.
@@ -69,7 +69,7 @@ pub struct ResolvedCallSignature<'a> {
     pub result: &'a crate::SourceType,
     /// Parentheses and argument expression ranges in the calling file.
     pub arguments: &'a crate::parser::CallArgumentList,
-    /// Zero-based formal ordinal for the written operand at the cursor.
+    /// Zero-based formal ordinal within the active clause for the written operand at the cursor.
     /// An empty clause has no active parameter.
     pub active_parameter: Option<usize>,
 }
@@ -760,9 +760,10 @@ impl ResolvedMemberIndex {
     }
 
     /// Returns written argument ranges and canonical formals for the checked
-    /// call whose callee token contains this UTF-8 byte offset. Both files must
-    /// be indexed in the same revision. Requires a direct call to a source method
-    /// with one strict ordinary value clause. Rejected and unfinished calls yield
+    /// call whose callee token contains this UTF-8 byte offset. Returns the first
+    /// written clause; use [`Self::call_clause_arguments_at`] for a later list.
+    /// Both files must be indexed in the same revision. Requires a committed
+    /// direct monomorphic source method application. Rejected and unfinished calls yield
     /// `None`. The result borrows the index and does not require the semantic arenas.
     pub fn call_arguments_at(
         &self,
@@ -820,7 +821,7 @@ impl ResolvedMemberIndex {
     /// Finds a method parameter at its declaration, a committed bare read, or
     /// an exact argument label at a checked call to that overload.
     /// Includes unused declarations and successful members of a partial body.
-    /// Only ordinary parameters of class methods with one value list are indexed.
+    /// Covers named parameters across ordinary, implicit and contextual method clauses.
     /// Supply a UTF-8 byte offset from this revision; the token end is exclusive.
     pub fn parameter_at(&self, source: SourceId, offset: u32) -> Option<SourceMethodParameter> {
         match self.parameter_site_at(source, offset)?.1 {

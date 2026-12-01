@@ -46,7 +46,7 @@ impl SourceNamedType {
     }
 }
 
-/// One formal of a completed ordinary method clause, in declaration order.
+/// One formal of a completed value parameter clause, in declaration order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceSignatureParameter {
     /// Getter registered for this formal on this exact declaration, in the original session.
