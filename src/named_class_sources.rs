@@ -545,6 +545,7 @@ mod tests {
     mod rejected_calls;
     mod retained_types;
     mod unfinished_chains;
+    mod unfinished_receivers;
 
     fn prepare_constructors(
         sources: &NamedClassSources<'_>,

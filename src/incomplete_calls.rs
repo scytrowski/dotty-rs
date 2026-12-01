@@ -28,11 +28,17 @@ pub struct CallSignatureCandidate {
     pub target: SourceMemberTarget,
     /// Unquoted semantic method name.
     pub name: Box<str>,
-    /// Exact initial callable type in the disposable semantic session.
+    /// Initial callable after receiver adaptation and any known method type
+    /// substitution, before consuming value clauses, in this disposable session.
     pub ty: TypeId,
-    /// Original declaration type, before any substitution. For a generic method
-    /// this is the exact polymorphic binder; otherwise it equals `ty`.
+    /// Original declaration signature, before receiver or method substitution.
+    /// Even a monomorphic method can differ from `ty` through class parameters.
     pub declaration_ty: TypeId,
+    /// Declaration signature after adapting the receiver's class arguments,
+    /// before substituting the method's own type parameters. For a generic
+    /// method this is the exact binder authenticated by known type arguments.
+    /// All IDs belong to this disposable semantic revision, not another analysis.
+    pub receiver_ty: TypeId,
     /// Known type arguments in binder order, copied from the typer's evidence.
     /// Empty for a monomorphic method. No argument is inferred from an unfinished
     /// clause; inference must already have succeeded in a completed prefix.
@@ -531,6 +537,9 @@ fn prefix_candidates(
                 return None;
             }
             bucket
+                .into_iter()
+                .map(|symbol| (symbol, None))
+                .collect::<Vec<_>>()
         }
         TreeKind::Select(select) => {
             let receiver = value_type(typer, select.qualifier, context)?;
@@ -538,21 +547,29 @@ fn prefix_candidates(
                 .lookup_members(receiver, select.name)
                 .ok()?
                 .into_iter()
-                .map(|member| member.symbol)
+                .map(|member| (member.symbol, Some(member)))
                 .collect()
         }
         _ => return None,
     };
     let prefix = written_types(typer, context, file, list, &app.args);
     let mut found = Vec::new();
-    for method in methods {
+    for (method, member) in methods {
         if !typer
             .is_member_accessible_at(method, app.function, context)
             .ok()?
         {
             continue;
         }
-        let Some(signature) = candidate_signature(method, None, all, typer.store()) else {
+        let receiver_ty = match member {
+            Some(member) => match typer.member_type_on(&member) {
+                Ok(ty) => Some(ty),
+                Err(_) => continue,
+            },
+            None => None,
+        };
+        let Some(signature) = candidate_signature(method, receiver_ty, None, all, typer.store())
+        else {
             continue;
         };
         let Some(clause) = signature.clauses.first() else {
@@ -574,6 +591,7 @@ fn prefix_candidates(
 
 fn candidate_signature(
     method: SymbolId,
+    receiver_ty: Option<TypeId>,
     instantiation: Option<&crate::core::MethodInstantiation>,
     all: &NamedClassSources<'_>,
     store: &SemanticStore,
@@ -583,6 +601,10 @@ fn candidate_signature(
         .navigation()
         .ok()?
         .target(provider.source(), method)?;
+    let crate::core::SymbolInfo::Complete(declaration_ty) = *store.symbols.info(method) else {
+        return None;
+    };
+    let receiver_ty = receiver_ty.unwrap_or(declaration_ty);
     let SourceSymbolInfo {
         name,
         signature:
@@ -592,11 +614,10 @@ fn candidate_signature(
                 clauses,
                 result,
             },
-    } = SourceSymbolInfo::capture(store, method)?
+    } = SourceSymbolInfo::capture_type(store, method, receiver_ty)?
     else {
         return None;
     };
-    let declaration_ty = ty;
     let (ty, clauses, result, type_arguments, type_argument_origin) = match instantiation {
         Some(evidence)
             if evidence.binder == ty
@@ -627,6 +648,7 @@ fn candidate_signature(
         name,
         ty,
         declaration_ty,
+        receiver_ty,
         type_arguments,
         type_argument_origin,
         clauses,
@@ -655,7 +677,7 @@ fn explicit_candidates(
         typer.source_typed_index(),
         typer.store(),
     )?;
-    let signature = candidate_signature(method, evidence, all, typer.store())?;
+    let signature = candidate_signature(method, None, evidence, all, typer.store())?;
     let clause = signature.clauses.first()?;
     if !clause_accepts(list, clause.kind) {
         return None;
@@ -693,7 +715,13 @@ fn progressed_candidates(
         typer.source_typed_index(),
         typer.store(),
     )?;
-    let signature = candidate_signature(checked.method, checked.instantiation, all, typer.store())?;
+    let signature = candidate_signature(
+        checked.method,
+        None,
+        checked.instantiation,
+        all,
+        typer.store(),
+    )?;
     let current = signature.clauses.get(clause)?;
     if current.ty != remaining || !clause_accepts(list, current.kind) {
         return None;
@@ -748,9 +776,13 @@ fn completed_candidates(
         let signature = if let Some(signature) = signatures.get(&checked.first) {
             Arc::clone(signature)
         } else {
-            let Some(signature) =
-                candidate_signature(checked.method, checked.instantiation, all, typer.store())
-            else {
+            let Some(signature) = candidate_signature(
+                checked.method,
+                None,
+                checked.instantiation,
+                all,
+                typer.store(),
+            ) else {
                 continue;
             };
             signatures.insert(checked.first, Arc::clone(&signature));
