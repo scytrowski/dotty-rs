@@ -176,3 +176,107 @@ fn inferred_type_arguments_keep_the_structure_and_identity_of_nested_types() {
     };
     assert_eq!(&*arguments[0].as_named().unwrap().name, "Int");
 }
+
+#[test]
+fn generic_failures_keep_their_adt_and_span_preserve_a_sibling_and_clear_after_edits() {
+    use dotty::typer::{TypeArgumentBoundSide, TyperError};
+    let provider = (
+        SourceId::from_index(7),
+        "Ops.scala",
+        "class Ops { def id[T](x: T): T = x; def only[T <: Int](x: T): T = x; def ambiguous[T](x: T): T = x; def ambiguous(x: Boolean): Int = 0 }",
+    );
+    for (expression, repair, site) in [
+        ("o.id[Int](false)", "o.id[Int](42)", "false"),
+        ("o.only[Boolean](false)", "o.only[Int](42)", "Boolean"),
+        ("o.ambiguous(true)", "o.ambiguous(42)", "o.ambiguous(true)"),
+    ] {
+        for reverse in [false, true] {
+            let text = format!(
+                "class Use {{ def good(o: Ops): Int = o.id(7); def truth(o: Ops): Boolean = o.id(true); def bad(o: Ops): Int = {expression} }}"
+            );
+            let caller = (SourceId::from_index(2), "Use.scala", text.as_str());
+            let files = if reverse {
+                [caller, provider]
+            } else {
+                [provider, caller]
+            };
+            let (index, diagnostics) = analyze(&files);
+            let [diagnostic] = &*diagnostics else {
+                panic!("{diagnostics:?}")
+            };
+            let dotty::SemanticIssue::Typing(report) = &diagnostic.issue else {
+                panic!()
+            };
+            assert_eq!(diagnostic.phase, dotty::SemanticPhase::ClassBody);
+            let int = index
+                .call_instantiation_at(caller.0, text.find("id(7)").unwrap() as u32)
+                .unwrap()
+                .result
+                .ty;
+            let boolean = index
+                .call_instantiation_at(caller.0, text.find("id(true)").unwrap() as u32)
+                .unwrap()
+                .result
+                .ty;
+            match report.error() {
+                TyperError::ApplicationArgumentTypeMismatch {
+                    argument_index,
+                    actual,
+                    expected,
+                    ..
+                } => assert_eq!((*argument_index, *actual, *expected), (0, boolean, int)),
+                TyperError::ExplicitTypeArgumentBoundViolation {
+                    parameter_index,
+                    argument,
+                    bound,
+                    side,
+                    ..
+                } => assert_eq!(
+                    (*parameter_index, *argument, *bound, *side),
+                    (0, boolean, int, TypeArgumentBoundSide::Upper)
+                ),
+                TyperError::AmbiguousOverloadApplication { candidates, .. } => {
+                    let ids = ["ambiguous[T]", "ambiguous(x"].map(|token| {
+                        index
+                            .symbol_at(provider.0, provider.2.find(token).unwrap() as u32)
+                            .unwrap()
+                            .symbol
+                    });
+                    assert_eq!(&**candidates, &ids);
+                }
+                error => panic!("unexpected {error:?}"),
+            }
+            let location = diagnostic.location().unwrap();
+            assert_eq!(location.source(), caller.0);
+            let span = location.span().range();
+            assert_eq!(&text[span.start() as usize..span.end() as usize], site);
+            let bad = text.find(expression).unwrap() as u32 + 2;
+            assert!(index.call_instantiation_at(caller.0, bad).is_none());
+            assert!(index.call_at(caller.0, bad).is_none());
+            assert!(
+                index
+                    .call_signature_at(caller.0, bad + expression.find('(').unwrap() as u32)
+                    .is_none()
+            );
+            let repaired = text.replace(expression, repair);
+            let caller = (caller.0, caller.1, repaired.as_str());
+            let files = if reverse {
+                [caller, provider]
+            } else {
+                [provider, caller]
+            };
+            let (index, diagnostics) = analyze(&files);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            assert_eq!(
+                &*index
+                    .call_instantiation_at(caller.0, bad)
+                    .unwrap()
+                    .result
+                    .as_named()
+                    .unwrap()
+                    .name,
+                "Int"
+            );
+        }
+    }
+}

@@ -539,6 +539,9 @@ fn render_semantic(report: &dotty::SemanticDiagnostic) -> SourceDiagnostic {
                     "Cannot assign to an immutable value"
                 }
                 TyperError::DuplicateNamedArgument { .. } => "Parameter supplied twice",
+                TyperError::ExplicitTypeArgumentBoundViolation { .. } => {
+                    "Type argument violates its declared bound"
+                }
                 TyperError::OverloadApplicationNoApplicable { .. } => {
                     "No overload accepts these arguments"
                 }

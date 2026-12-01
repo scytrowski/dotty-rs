@@ -741,7 +741,7 @@ impl ResolvedMemberIndex {
     /// insertion offset using committed clause bindings. Covers checked
     /// source methods, including completed generic substitutions, with ordinary,
     /// implicit and explicit contextual clauses.
-    /// The active parameter is local to `active_clause`; all declaration clauses
+    /// The active parameter is local to `active_clause`; all signature clauses
     /// are retained for presentation. Empty written lists have no active parameter.
     /// Named argument ordinals and omitted getters come from the typer's bindings.
     /// Missing, rejected, unfinished or unsupported calls yield `None`.

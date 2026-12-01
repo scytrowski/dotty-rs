@@ -2815,3 +2815,78 @@ fn generic_call_hover_and_signature_help_keep_each_use_concrete_across_edits() {
         client.shutdown();
     }
 }
+
+#[test]
+fn generic_argument_and_bound_diagnostics_disappear_after_repair_in_both_encodings() {
+    let methods = "class Ops { def id[T](x: T): T = x; def only[T <: Int](x: T): T = x }";
+    let good = "  def good(o: Ops): Int = o.id(7)";
+    for (expression, repair, site, message, code) in [
+        (
+            "o.id[Int](false)",
+            "o.id[Int](42)",
+            "false",
+            "Expected Int, found Boolean",
+            Some("typer.application_argument_type_mismatch"),
+        ),
+        (
+            "o.only[Boolean](false)",
+            "o.only[Int](42)",
+            "Boolean",
+            "Type argument violates its declared bound",
+            None,
+        ),
+    ] {
+        for enc in ["utf-8", "utf-16"] {
+            let mut client = Client::start(enc, vec![A]);
+            let bad = format!("  def bad(o: Ops): Int = /* 😀 */ {expression}");
+            client.open(A, methods);
+            client.open(B, &format!("class Use {{\n{good}\n{bad}\n}}"));
+            let start = token_column(enc, &bad, site);
+            let mut diagnostic = json!({"range":range(2,start,start+site.len()),"severity":1,"source":"dotty","message":message});
+            if let Some(code) = code {
+                diagnostic["code"] = json!(code);
+            }
+            client.diagnostics(B, 1, json!([diagnostic]));
+            let method = token_column(
+                enc,
+                &bad,
+                if expression.contains("only") {
+                    "only["
+                } else {
+                    "id["
+                },
+            );
+            assert_eq!(client.hover(B, 2, method), Value::Null);
+            let argument = token_column(enc, &bad, "false");
+            assert_eq!(client.signature_help(B, 2, argument), Value::Null);
+            assert_eq!(
+                client.hover(B, 1, token_column(enc, good, "id(7)"))["contents"]["value"],
+                "def id[Int](x: Int): Int"
+            );
+            let edit = token_column(enc, &bad, expression);
+            let end = if enc == "utf-8" {
+                bad.len()
+            } else {
+                bad.encode_utf16().count()
+            };
+            client.edit(B, 2, range(2, edit, end), repair);
+            client.diagnostics(B, 2, json!([]));
+            let repaired = bad.replace(expression, repair);
+            let result = client.signature_help(B, 2, token_column(enc, &repaired, "42)"));
+            assert_eq!(result["activeParameter"], 0);
+            assert_eq!(
+                result["signatures"][0]["parameters"],
+                json!([{"label":"x: Int"}])
+            );
+            assert_eq!(
+                client.hover(B, 2, method)["contents"]["value"],
+                if expression.contains("only") {
+                    "def only[Int](x: Int): Int"
+                } else {
+                    "def id[Int](x: Int): Int"
+                }
+            );
+            client.shutdown();
+        }
+    }
+}

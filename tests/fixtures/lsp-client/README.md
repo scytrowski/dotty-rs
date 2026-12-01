@@ -42,7 +42,8 @@ For `textDocument/signatureHelp`, the client passes the insertion position to
 its formal parameters, highlighting the formal bound to the written argument at the cursor.
 The stdio regression checks nested calls, a change of overload after an edit,
 and a rejected sibling call in both negotiated encodings. The request covers
-completed monomorphic applications with a committed source target. Multiple
+completed source method applications with a committed source target, including
+generic calls with retained instantiation evidence. Multiple
 ordinary clauses and explicit `using` clauses retain declaration order, while
 `active_clause` and its local parameter ordinal select the flat LSP parameter
 index. Hover and signature help render every clause and distinguish `()` from
@@ -220,3 +221,17 @@ parameters and both semantic bounds. The structural-type stdio regression checks
 `Box[Int]`, `Int | Boolean`, an intersection parameter and `identity[T]`, then
 edits the same file to `Box[Boolean]`. Hover and ordinary call signature help
 refresh in both position encodings with an emoji before the call.
+
+
+Completed generic calls use `ResolvedMemberIndex::call_instantiation_at` for
+hover and `ResolvedCallSignature::instantiation` for signature help. The fixture
+renders `id[Int](x: Int): Int` at a use while the definition still displays
+`id[T >: Nothing <: Any](x: T): T`. The copied type arguments, clause types and
+result come from the typer's committed substitution, including inferred arguments;
+the client does not infer them again. A separate use of `id[Boolean]` keeps its own
+view. The stdio regression changes one use from Int to Boolean and checks that
+another use remains Int, in UTF-8 and UTF-16. Further regressions cover explicit
+call navigation/references, a selected generic overload, several value lists,
+explicit `using`, and precise argument/bound errors that disappear after repair.
+The fixture chooses the bound-error message by matching the original typed
+error; the library's error remains an ADT, including when it has no stable code.

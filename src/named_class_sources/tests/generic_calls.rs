@@ -198,3 +198,82 @@ fn generic_argument_bindings_and_signature_help_use_the_actual_clause_types() {
         }
     }
 }
+
+#[test]
+fn a_generic_call_rejects_another_uses_evidence_and_missing_evidence() {
+    use crate::core::{SourceTypedIndex, TreeKind};
+    for (first, second) in [("id(42)", "id(7)"), ("id[Int](42)", "id[Int](7)")] {
+        let text = format!(
+            "class C {{ def id[T](x: T): T = x; def a(): Int = {first}; def b(): Int = {second} }}"
+        );
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let file = named(7, &text, &mut store, &mut packages);
+        let sources = NamedClassSources::new([&file], &store).unwrap();
+        let mut arena = prepare_bodies(&sources, &mut store, defs, &packages);
+        let (body, report) = sources
+            .check_class_body(
+                file.classes()[0].symbol,
+                &mut store,
+                defs,
+                &packages,
+                &mut arena,
+                NoResolver,
+            )
+            .into_parts();
+        assert!(report.errors.is_empty());
+        let mut bodies = CheckedClassBodies::default();
+        bodies.record(body).unwrap();
+        let bindings = bodies.bindings(file.classes()[0].symbol).unwrap();
+        let calls: Vec<_> = [&first, &second]
+            .into_iter()
+            .map(|token| {
+                file.named()
+                    .syntax()
+                    .call_names
+                    .call_at(text.find(*token).unwrap() as u32)
+                    .unwrap()
+            })
+            .collect();
+        let function = |tree| {
+            let TreeKind::Apply(call) = &file.ast().get(tree).kind else {
+                panic!()
+            };
+            bindings.get(file.source(), call.function).unwrap()
+        };
+        let other = bindings
+            .method_instantiation(function(calls[1]))
+            .unwrap()
+            .clone();
+        let original = bindings.method_instantiation(function(calls[0])).unwrap();
+        assert_eq!(
+            (original.binder, &original.arguments),
+            (other.binder, &other.arguments)
+        );
+        assert_ne!(original.function, other.function);
+        let check = |bindings| {
+            crate::source_call_bindings::checked_application(
+                calls[0],
+                file.source(),
+                file.ast(),
+                &arena,
+                bindings,
+                &store,
+            )
+            .is_some()
+        };
+        assert!(check(bindings));
+        let mut forged = bindings.clone();
+        forged.record_method_instantiation(function(calls[0]), other);
+        assert!(!check(&forged));
+        let mut missing = SourceTypedIndex::new();
+        for (tree, _) in file.ast().iter() {
+            if let Some(typed) = bindings.get(file.source(), tree) {
+                missing.insert(file.source(), tree, typed).unwrap();
+            }
+        }
+        assert!(!check(&missing));
+        assert!(check(bindings));
+    }
+}
