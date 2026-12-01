@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "reference": "Source/clients independently checked with pinned Scala. Release gate consumes actual Rust originals and reconstructs isolated TASTy sidecars.",
+  "files": {
+    "BooleanArguments.scala": "839292c9dd532287fbb54b0adc7a3b4bf06c9eb7ab4833e79461f083c3262dc9",
+    "JavaConsumer.java": "2f92c85b804b2dc072840c8ca80550b3a1362b47ce4b713cc8a436be9fec484f",
+    "ScalaConsumer.scala": "91819391f5be3b3f66e2d4e398817e2b70a22793ab240e77179808527d0c4c94"
+  }
+}

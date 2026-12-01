@@ -443,3 +443,6 @@ mod int_call_arguments;
 
 #[path = "support/field_call_arguments.rs"]
 mod field_call_arguments;
+
+#[path = "support/boolean_call_arguments.rs"]
+mod boolean_call_arguments;
