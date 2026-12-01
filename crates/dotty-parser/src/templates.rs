@@ -265,6 +265,7 @@ where
                 && (self.current().kind == TokenKind::Keyword(HardKeyword::Def)
                     || self.starts_definition_prefix());
             let diagnostics_start = self.diagnostics.len();
+            let calls_start = self.call_arguments.len();
             let statement = self
                 .with_secondary_constructor_allowed(allow_secondary_constructor, |parser| {
                     parser.parse_statement(Location::InBlock)
@@ -331,12 +332,29 @@ where
                 // next statement/member, including inside a braced template
                 // where the outer body itself has no layout delimiter.
             } else if !self.template_body_ended(closing) {
+                let separator_start = self.diagnostics.len();
+                let boundary = self.current().span.start();
                 self.recover_statement_separator(
                     diagnostics_start,
                     ParseIssue::Template(TemplateIssue::ExpectedMemberSeparator {
                         found: self.current().kind,
                     }),
                 );
+                if self.diagnostics.len() == separator_start + 1
+                    && let Some(list) =
+                        self.call_arguments[calls_start..]
+                            .iter_mut()
+                            .rev()
+                            .find(|list| {
+                                list.unfinished.is_some()
+                                    && !list.recovery_diagnostics.is_empty()
+                                    && list.range.end() == boundary
+                            })
+                {
+                    let mut owners = list.recovery_diagnostics.to_vec();
+                    owners.push(separator_start);
+                    list.recovery_diagnostics = owners.into_boxed_slice();
+                }
                 self.consume_template_separators(closing);
             }
         }

@@ -81,3 +81,13 @@ assert_eq!(open.slot_at(cursor), Some(2));
 assert_eq!(open.arguments.len(), 2);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+
+Unfinished lists retain diagnostic provenance in
+[`CallArgumentList::recovery_diagnostics`]. These are indices in the original
+parser diagnostic list. [`SourceCallArguments::recovery_owner`] identifies the
+application even when recovery reports the following declaration's token.
+This does not certify that a recovered declaration is safe to type. Unrelated
+syntax errors and missing enclosing class closers remain unattributed. Preserve
+the original parse and diagnostic ordering; taking diagnostics from a driver
+clears existing provenance indices.

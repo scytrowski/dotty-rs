@@ -212,6 +212,9 @@ where
 
     /// Consumes the diagnostics accumulated by this parser.
     pub fn take_diagnostics(&mut self) -> Vec<ParseDiagnostic> {
+        for list in &mut self.call_arguments {
+            list.recovery_diagnostics = Box::default();
+        }
         std::mem::take(&mut self.diagnostics)
     }
 

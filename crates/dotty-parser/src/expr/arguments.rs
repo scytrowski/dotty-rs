@@ -175,6 +175,27 @@ where
                 positional: kind == ApplyKind::Regular && labels.is_empty(),
                 named_arguments: labels.into_boxed_slice(),
                 unfinished: (!closed).then_some(call),
+                recovery_diagnostics: if closed {
+                    Box::default()
+                } else {
+                    (diagnostics_before..self.diagnostics.len())
+                        .filter(|&i| {
+                            matches!(
+                                self.diagnostics[i].issue(),
+                                ParseIssue::Expression(
+                                    ExpressionIssue::MissingArgument { .. }
+                                        | ExpressionIssue::MissingAssignmentRhs { .. }
+                                ) | ParseIssue::ExpectedToken {
+                                    expected: TokenKind::Punctuation(Punctuation::RightParen),
+                                    ..
+                                }
+                            ) && !self
+                                .call_arguments
+                                .iter()
+                                .any(|list| list.recovery_diagnostics.contains(&i))
+                        })
+                        .collect()
+                },
                 includes_end: !closed
                     && (end == self.source.len_bytes()
                         || self
