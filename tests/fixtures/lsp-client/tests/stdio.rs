@@ -446,6 +446,47 @@ fn parent_argument_diagnostic_tracks_an_unsaved_type_edit_in_either_file_order()
 }
 
 #[test]
+fn unsupported_expression_marker_clears_after_repair_in_both_encodings() {
+    let text =
+        "class A:\n  def bad(): Int = /* 😀 */ try 1 finally ()\n  def good(x: Int): Int = x";
+    for (encoding, start) in [("utf-8", 30), ("utf-16", 28)] {
+        let mut client = Client::start(encoding, vec![]);
+        client.open(A, text);
+        let Message::Notification(notification) = client.receive() else {
+            panic!("expected a document diagnostic");
+        };
+        assert_eq!(notification.method, "textDocument/publishDiagnostics");
+        assert_eq!(notification.params["uri"], A);
+        assert_eq!(notification.params["version"], 1);
+        let [diagnostic] = notification.params["diagnostics"]
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
+            panic!("expected one unsupported expression diagnostic");
+        };
+        let site = range(1, start, start + "try 1 finally ()".len());
+        assert_eq!(diagnostic["range"], site);
+        assert_eq!(diagnostic["severity"], 1);
+        assert_eq!(client.hover(A, 2, 26)["contents"]["value"], "x: Int");
+        let definition = client.request(
+            "textDocument/definition",
+            json!({"textDocument":{"uri":A},"position":{"line":2,"character":26}}),
+        );
+        assert_eq!(definition[0]["targetUri"], A);
+        assert_eq!(definition[0]["targetSelectionRange"], range(2, 11, 12));
+
+        client.edit(A, 2, site, "good(42)");
+        client.diagnostics(A, 2, json!([]));
+        assert_eq!(
+            client.hover(A, 1, start)["contents"]["value"],
+            "def good(x: Int): Int"
+        );
+        client.shutdown();
+    }
+}
+
+#[test]
 fn repairing_an_unknown_type_clears_the_marker_and_preserves_overload_navigation() {
     let uri = "file:///fixture/Broken.scala";
     let broken = "class Broken(/* 😀 */ start: Missing)";
