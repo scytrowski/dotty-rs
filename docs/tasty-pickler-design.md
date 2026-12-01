@@ -1,5 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
+Direct two-primitive-argument sibling calls in both outputs follow
+[the binary call contract](jvm-binary-primitive-calls.md).
+
 Float/Double selectors, signed-zero equality, NaN fallback and canonical floating
 case binders in both outputs follow
 [the floating-selector contract](jvm-tasty-floating-selector-matches.md).

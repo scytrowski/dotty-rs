@@ -1652,7 +1652,7 @@ impl<'a> EncodingContext<'a> {
         receiver: AstLabel,
         owner_type: TypeId,
         unit_argument_call: bool,
-        primitive_argument: Option<TypeId>,
+        primitive_arguments: &[TypeId],
     ) -> Result<AstLabel, PickleError> {
         self.run(|c| {
             if !c.same_source_external.contains(&class) {
@@ -1689,11 +1689,14 @@ impl<'a> EncodingContext<'a> {
                         && signature.params[0].ty == c.definitions.int
                         && signature.result == c.definitions.unit
                 } else {
-                    signature.params.len() == usize::from(primitive_argument.is_some())
-                        && signature.params.first().is_none_or(|p| {
-                            Some(p.ty) == primitive_argument && !p.erased && !p.varargs
-                        })
-                        && primitive_argument.is_none_or(|ty| {
+                    primitive_arguments.len() <= 2
+                        && signature.params.len() == primitive_arguments.len()
+                        && signature
+                            .params
+                            .iter()
+                            .zip(primitive_arguments)
+                            .all(|(p, ty)| p.ty == *ty && !p.erased && !p.varargs)
+                        && primitive_arguments.iter().all(|ty| {
                             [
                                 c.definitions.int,
                                 c.definitions.boolean,
@@ -1701,7 +1704,7 @@ impl<'a> EncodingContext<'a> {
                                 c.definitions.float,
                                 c.definitions.double,
                             ]
-                            .contains(&ty)
+                            .contains(ty)
                         })
                         && [
                             c.definitions.int,
@@ -1737,8 +1740,9 @@ impl<'a> EncodingContext<'a> {
                     ],
                 )
             } else {
-                let parameters = primitive_argument
-                    .map(|ty| {
+                let parameters = primitive_arguments
+                    .iter()
+                    .map(|&ty| {
                         i32::try_from(c.primitive_type_name(ty)?).map_err(|_| {
                             PickleError::LimitExceeded {
                                 kind: LimitKind::Names,
@@ -1746,9 +1750,7 @@ impl<'a> EncodingContext<'a> {
                             }
                         })
                     })
-                    .transpose()?
-                    .into_iter()
-                    .collect();
+                    .collect::<Result<Vec<_>, _>>()?;
                 (c.primitive_type_name(result_type)?, parameters)
             };
             let signed = c.intern(NameKey::SignedMany(

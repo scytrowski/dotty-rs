@@ -1,5 +1,8 @@
 # One-primitive-argument sibling calls
 
+The later [binary call contract](jvm-binary-primitive-calls.md) extends this
+subset to two direct primitive arguments while preserving unary artifact bytes.
+
 Extend the existing paired noarg sibling call contract with one exact primitive
 argument forwarded from the caller's own parameter. Inputs are Int, Boolean,
 Long, Float and Double; results are those five types or Unit. The unique public

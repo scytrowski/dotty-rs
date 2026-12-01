@@ -431,3 +431,6 @@ mod noarg_primitive_results;
 
 #[path = "support/unary_sibling_calls.rs"]
 mod unary_sibling_calls;
+
+#[path = "support/binary_sibling_calls.rs"]
+mod binary_sibling_calls;

@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "reference": "Pinned Scala reference and isolated from-TASTy evidence is checked separately from actual Rust paired producer output. Clients use statically typed call sites for all 25 ordered primitive pairs.",
+  "files": {
+    "BinaryCalls.scala": "ce473508392d2047341e4ca96e11b85fe00acc1fc8d44be0411cce5391d6ad0b",
+    "JavaConsumer.java": "d5760a2c4b1e1cede3c76398d7cb19356a46a70f79356e8e5f67d0b1a2ee0dd0",
+    "ScalaConsumer.scala": "b0bcd2697505a41189472fa8fc59bec533a7ec84a411e524c5319e4c61e5e27c"
+  }
+}

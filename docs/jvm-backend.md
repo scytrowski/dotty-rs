@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Direct two-primitive-argument sibling calls in both outputs follow
+[the binary call contract](jvm-binary-primitive-calls.md).
+
 Direct one-primitive-argument sibling calls in both outputs follow
 [the unary call contract](jvm-unary-primitive-calls.md).
 
