@@ -55,3 +55,8 @@ initializers; earlier-field copies and other computed initializers remain outsid
 that constructor audit. Primitive fields may precede or follow the alias in
 source order. Reference-formal receivers retain ordinary class-state initializer
 validation. No field accessor or new constructor signature is synthesized.
+
+The full strict expression target passed 181 tests in 485.02 seconds locally
+with pinned Scala/JDK and serial libtest execution under concurrent full-gate
+load. Only its measured estimate and derived totals change; the historical
+baseline, target inventory and shard assignments remain unchanged.
