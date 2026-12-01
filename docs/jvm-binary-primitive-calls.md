@@ -1,5 +1,8 @@
 # Two-primitive-argument sibling calls
 
+The later [literal argument contract](jvm-literal-call-arguments.md) also permits
+primitive literal operands while preserving this formal-only subset's bytes.
+
 Extend direct same-source sibling forwarding to exactly two arguments, each a
 caller primitive formal (Int, Boolean, Long, Float or Double). The public concrete
 monomorphic target has one plain parameter clause; its result is one of those

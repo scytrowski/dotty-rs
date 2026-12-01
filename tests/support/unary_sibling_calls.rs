@@ -515,7 +515,6 @@ fn unary_sibling_calls_retain_argument_receiver_and_expression_boundaries() {
     for (input, literal, _) in &TYPES[..5] {
         let original = source(input, input, literal, 3);
         for body in [
-            format!("inner.accept({literal})"),
             "inner.accept((value))".into(),
             format!("inner.accept((value: {input}))"),
             "this.inner.accept(value)".into(),

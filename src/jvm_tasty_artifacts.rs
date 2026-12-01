@@ -207,13 +207,15 @@ pub fn emit_paired_jvm_tasty_class(
 /// ```
 ///
 /// Direct sibling calls also support one or two Int/Boolean/Long/Float/Double
-/// arguments forwarded from the caller's own formals, with any of those results
+/// arguments, each a literal or direct caller formal, with any of those results
 /// or Unit. Actual argument order and repeated occurrences are preserved. With
-/// one reference receiver formal, unary calls permit one primitive caller formal;
-/// binary calls permit one or two, in any source order. Field receivers retain
-/// unused primitive formals. The call must be the exact
-/// typed method-body root, including transparent source parentheses. Literal,
-/// computed and converted arguments and new nested sibling calls are excluded.
+/// one reference receiver formal, unary calls permit zero or one primitive caller
+/// formal; binary calls permit zero through two, in any source order. Field
+/// receivers retain unused primitive formals. The call must be the exact typed
+/// method-body root, including transparent source parentheses. Argument
+/// parentheses/ascriptions, computed/local/converted operands and new nested
+/// sibling calls remain excluded. Literal values, singleton types and encoded
+/// constant pushes retain exact bits, including the sign of floating zero.
 ///
 /// ```
 /// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_batch};
@@ -229,6 +231,15 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example;class Provider {def pick(left: Int, right: Long): Long = right};\
 ///     class Client {def read(left: Int, target: Provider, right: Long): Long = target.pick(left,right)}";
 /// let output = emit_paired_jvm_tasty_batch(source, "Binary.scala", SourceId::from_index(4))?;
+/// assert_eq!(output.classes().len(), 2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// ```
+/// use dotty::{core::SourceId, jvm_tasty_artifacts::emit_paired_jvm_tasty_batch};
+/// let source = "package example;class Provider {def pick(left: Int, right: Long): Long = right};\
+///     class Client {def read(left: Int, target: Provider): Long = target.pick(left,4294967297L)}";
+/// let output = emit_paired_jvm_tasty_batch(source, "Literals.scala", SourceId::from_index(5))?;
 /// assert_eq!(output.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

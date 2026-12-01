@@ -1,5 +1,8 @@
 # One-primitive-argument sibling calls
 
+The later [literal argument contract](jvm-literal-call-arguments.md) also permits
+primitive literal operands while preserving this formal-only subset's bytes.
+
 The later [binary call contract](jvm-binary-primitive-calls.md) extends this
 subset to two direct primitive arguments while preserving unary artifact bytes.
 

@@ -894,6 +894,20 @@ fn lower_expression_inner(
                     let node = ast
                         .try_get(argument)
                         .ok_or(PickleError::InvalidTypedTree { tree: argument })?;
+                    if let TreeKind::Literal(literal) = &node.kind {
+                        if !matches!(store.types.try_get(node.ty),Some(Type::Constant(value)) if value==&literal.value) {
+                            return Err(PickleError::BodyType {tree:argument,ty:node.ty});
+                        }
+                        let definitions = context.definitions();
+                        return match literal.value {
+                            Constant::Int(_) => Ok(definitions.int),
+                            Constant::Boolean(_) => Ok(definitions.boolean),
+                            Constant::Long(_) => Ok(definitions.long),
+                            Constant::FloatBits(_) => Ok(definitions.float),
+                            Constant::DoubleBits(_) => Ok(definitions.double),
+                            _ => Err(PickleError::BodyType {tree:argument,ty:node.ty}),
+                        };
+                    }
                     let Some(Type::TermRef {
                         prefix,
                         target: TermRefTarget::Symbol(formal),

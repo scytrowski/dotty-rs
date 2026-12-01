@@ -11,7 +11,7 @@ const TYPES: [(&str, &str, &str); 6] = [
     ("Unit", "()", "V"),
 ];
 
-fn source(left: &str, right: &str, output: &str, literal: &str, style: usize) -> String {
+pub(super) fn source(left: &str, right: &str, output: &str, literal: &str, style: usize) -> String {
     let (constructor, field, params, receiver) = match style {
         0 => (
             "",
@@ -149,7 +149,7 @@ fn binary_sibling_tasty_has_two_ordered_parameters_in_all_900_source_forms() {
     }
 }
 
-fn owned_artifacts(
+pub(super) fn owned_artifacts(
     output: &dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts,
 ) -> dotty_jvm_tasty_contract::JvmTastyBatchArtifacts {
     use dotty_jvm_tasty_contract::*;
@@ -564,8 +564,6 @@ fn binary_sibling_argument_receiver_and_expression_boundaries_remain_explicit() 
     for (ty, literal, _) in &TYPES[..5] {
         let original = source(ty, ty, ty, literal, 3);
         for body in [
-            format!("inner.accept({literal},right)"),
-            format!("inner.accept(left,{literal})"),
             "inner.accept((left),right)".into(),
             "inner.accept(left,(right))".into(),
             format!("inner.accept(left,(right: {ty}))"),

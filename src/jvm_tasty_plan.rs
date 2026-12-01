@@ -943,14 +943,16 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// primitive field-caller formals are supported. This does not introduce nested
 /// sibling calls, new receiver forms or result adaptation.
 ///
-/// A direct sibling call may also forward one or two Int/Boolean/Long/Float/Double
-/// caller formals to the same number of plain primitive callee formals, with a
-/// primitive or Unit result. Preserve actual argument order, including repeated
-/// uses of one formal. A reference receiver permits one primitive caller formal
-/// for unary calls, and one or two for binary calls, in any source order. Field
-/// receivers retain existing unused primitive formals. Argument expressions,
-/// conversions, new nested call positions and result adaptation remain excluded;
-/// every original source/typed leaf and caller/callee formal owner is checked.
+/// A direct sibling call may take one or two Int/Boolean/Long/Float/Double
+/// arguments, each an exact primitive literal or direct caller formal, with a
+/// primitive or Unit result. Preserve actual order and distinct source/typed
+/// leaves, including repeated uses of one formal. A reference receiver permits
+/// zero through one primitive caller formal for unary calls, and zero through
+/// two for binary calls, in any source order. Field receivers retain existing
+/// unused primitive formals. Whole-call parentheses are transparent; argument
+/// parentheses/ascriptions, computed/local operands, conversions, new nested
+/// call positions and result adaptation remain excluded. Every literal value,
+/// singleton type and original source/typed binding is authenticated.
 ///
 /// Ordinary initialized Int/Boolean/Long/Float/Double `val` and `var` locals
 /// use the original typer's exact declarations, symbols and lexical scopes in

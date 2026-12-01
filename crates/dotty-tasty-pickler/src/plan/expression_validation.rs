@@ -622,7 +622,7 @@ impl Validator<'_, '_> {
         typed_id: TreeId<Typed>,
         method: &MethodPicklePlan,
         result_type: TypeId,
-        _depth: usize,
+        depth: usize,
         visited: &mut HashSet<TreeId<Typed>>,
     ) -> Result<(), PickleError> {
         let p = self.plan;
@@ -900,61 +900,105 @@ impl Validator<'_, '_> {
                     .ok_or(PickleError::InvalidTypedTree {
                         tree: typed_argument,
                     })?;
-            let (TreeKind::Ident(source_ident), TreeKind::Ident(typed_ident)) =
-                (&source.kind, &typed.kind)
-            else {
-                return Err(
-                    self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
-                );
+            let ty = if matches!(typed.kind, TreeKind::Literal(_))
+                && matches!(
+                    source.kind,
+                    TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_))
+                ) {
+                if visited.contains(&typed_argument) {
+                    return Err(PickleError::RepeatedExpression {
+                        tree: typed_argument,
+                    });
+                }
+                let expected = signature
+                    .params
+                    .get(index)
+                    .ok_or(PickleError::MalformedType {
+                        ty: signature_type,
+                        role: TypeRole::Parameter,
+                    })?
+                    .ty;
+                if ![
+                    p.definitions.int,
+                    p.definitions.boolean,
+                    p.definitions.long,
+                    p.definitions.float,
+                    p.definitions.double,
+                ]
+                .contains(&expected)
+                {
+                    return Err(PickleError::UnsupportedTypeReference { ty: expected });
+                }
+                self.paired_source_typed_span(source.position, typed.position, typed_argument)?;
+                // Restrict the source shape above, then reuse the existing value,
+                // singleton-type, raw-number spelling, binding and limit checks.
+                self.validate_method_expression_inner(
+                    Some(source_argument),
+                    Some(typed_argument),
+                    method,
+                    expected,
+                    depth,
+                    (Some(visited), false),
+                )?;
+                expected
+            } else {
+                let (TreeKind::Ident(source_ident), TreeKind::Ident(typed_ident)) =
+                    (&source.kind, &typed.kind)
+                else {
+                    return Err(
+                        self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
+                    );
+                };
+                self.charge(1)?;
+                if !visited.insert(typed_argument) {
+                    return Err(PickleError::RepeatedExpression {
+                        tree: typed_argument,
+                    });
+                }
+                self.source_typed_binding(source_argument, typed_argument)?;
+                self.paired_source_typed_span(source.position, typed.position, typed_argument)?;
+                let Type::TermRef {
+                    prefix,
+                    target: TermRefTarget::Symbol(formal),
+                } = self.ty(typed.ty)?
+                else {
+                    return Err(PickleError::BodyType {
+                        tree: typed_argument,
+                        ty: typed.ty,
+                    });
+                };
+                if *prefix != p.definitions.no_prefix
+                    || !method
+                        .parameter_clauses
+                        .iter()
+                        .flatten()
+                        .any(|s| s == formal)
+                    || self.symbol(*formal)?.kind != SymbolKind::Parameter
+                    || self.symbol(*formal)?.owner != Some(method.symbol)
+                    || self.symbol(*formal)?.name != source_ident.name
+                    || source_ident.name != typed_ident.name
+                    || source_ident.backquoted != typed_ident.backquoted
+                    || !self.symbol(*formal)?.flags.is_empty()
+                {
+                    return Err(PickleError::Reference {
+                        symbol: *formal,
+                        reason: crate::ReferenceError::Owner,
+                    });
+                }
+                let ty = self.complete(*formal)?;
+                if ![
+                    p.definitions.int,
+                    p.definitions.boolean,
+                    p.definitions.long,
+                    p.definitions.float,
+                    p.definitions.double,
+                ]
+                .contains(&ty)
+                {
+                    return Err(PickleError::UnsupportedTypeReference { ty });
+                }
+                ty
             };
-            self.charge(1)?;
-            if !visited.insert(typed_argument) {
-                return Err(PickleError::RepeatedExpression {
-                    tree: typed_argument,
-                });
-            }
-            self.source_typed_binding(source_argument, typed_argument)?;
-            self.paired_source_typed_span(source.position, typed.position, typed_argument)?;
-            let Type::TermRef {
-                prefix,
-                target: TermRefTarget::Symbol(formal),
-            } = self.ty(typed.ty)?
-            else {
-                return Err(PickleError::BodyType {
-                    tree: typed_argument,
-                    ty: typed.ty,
-                });
-            };
-            if *prefix != p.definitions.no_prefix
-                || !method
-                    .parameter_clauses
-                    .iter()
-                    .flatten()
-                    .any(|s| s == formal)
-                || self.symbol(*formal)?.kind != SymbolKind::Parameter
-                || self.symbol(*formal)?.owner != Some(method.symbol)
-                || self.symbol(*formal)?.name != source_ident.name
-                || source_ident.name != typed_ident.name
-                || source_ident.backquoted != typed_ident.backquoted
-                || !self.symbol(*formal)?.flags.is_empty()
-            {
-                return Err(PickleError::Reference {
-                    symbol: *formal,
-                    reason: crate::ReferenceError::Owner,
-                });
-            }
-            let ty = self.complete(*formal)?;
-            if ![
-                p.definitions.int,
-                p.definitions.boolean,
-                p.definitions.long,
-                p.definitions.float,
-                p.definitions.double,
-            ]
-            .contains(&ty)
-            {
-                return Err(PickleError::UnsupportedTypeReference { ty });
-            }
             // Reuse ordinary parameter authentication for the callee, including
             // its source declaration, scope, metadata and explicit type syntax.
             let callee_tree = target_definition.value_param_clauses[0][index];
