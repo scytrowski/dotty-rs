@@ -508,7 +508,9 @@ impl<'a> SourceTyper<'a> {
     ///
     /// Failed attempts roll back typed nodes and semantic mutations. A
     /// successful attempt records the source-to-typed mapping for the method
-    /// definition and each typed source child.
+    /// definition and each typed source child. A body withheld by the source
+    /// index returns `TyperError::SourceBodyUnavailable` before any typing,
+    /// even when the recovered AST would otherwise look semantically complete.
     pub fn type_method_definition(
         &mut self,
         tree: TreeId<Untyped>,
@@ -533,6 +535,11 @@ impl<'a> SourceTyper<'a> {
                 tree_index: tree.index(),
                 kind: "method definition without body",
             });
+        }
+        if let Some(symbol) = self.index.symbol_at(self.source, tree)
+            && self.index.body_is_unavailable(symbol)
+        {
+            return Err(TyperError::SourceBodyUnavailable { symbol });
         }
         let has_parameter_default = |definition: &dotty_core::ast::DefDef<Untyped>| {
             definition

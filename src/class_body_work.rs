@@ -11,6 +11,9 @@ use crate::{
 /// Reason a field or method cannot be checked from this signature snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BodySkipReason {
+    /// This method body was withheld by bounded source recovery. Its original
+    /// typed syntax findings are in the named file's recovery records.
+    UnavailableBody,
     /// Its own signature was rejected. The original error is in the signature report.
     Rejected,
     /// The signature still depends on a provider, including a failed provider or cycle.
@@ -34,7 +37,7 @@ impl<'file> ClassBodyWork<'file> {
         selection: &MemberSignatureSelection<'_, 'file>,
         report: &MemberSignatureReport,
     ) -> Self {
-        let classes = selection
+        let classes: HashMap<_, _> = selection
             .selected_classes()
             .map(|(file, class)| (class.symbol, (file, class)))
             .collect();
@@ -61,6 +64,13 @@ impl<'file> ClassBodyWork<'file> {
                 .iter()
                 .map(|id| (*id, BodySkipReason::Remaining)),
         );
+        for &(file, class) in classes.values() {
+            for body in file.recovered_bodies() {
+                if class.methods().any(|d| d == body.declaration) {
+                    skipped.insert(body.declaration.symbol, BodySkipReason::UnavailableBody);
+                }
+            }
+        }
         Self { classes, skipped }
     }
 

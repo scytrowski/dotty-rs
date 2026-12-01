@@ -143,3 +143,22 @@ fn a_withheld_body_still_exposes_its_declared_signature() {
     assert!(matches!(typer.store().types.get(ty),Type::Method(m) if m.result==defs.int));
     assert!(typer.source_typed_index().get(source, body).is_none());
 }
+
+#[test]
+fn a_missing_closer_cannot_bypass_a_withheld_body_through_direct_typing() {
+    let (parsed, mut store, packages, defs, mut index, source) =
+        recovered("def value(n: Int): Int = n; def editing(): Int = value(7");
+    let (editing, body) = method_definition_and_rhs(&parsed, &store, &index, source, "editing");
+    let SourceDefinition::Canonical { tree, .. } = index.definition_of(editing).unwrap() else {
+        panic!()
+    };
+    assert!(index.mark_body_unavailable(editing));
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    typer.complete_symbol(editing).unwrap();
+    let before = typer.store().checkpoint();
+    assert!(
+        matches!(typer.type_method_definition(tree), Err(TyperError::SourceBodyUnavailable { symbol }) if symbol == editing)
+    );
+    assert_eq!(typer.store().checkpoint(), before);
+    assert!(typer.source_typed_index().get(source, body).is_none());
+}

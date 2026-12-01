@@ -190,6 +190,7 @@ where
         delimiter_terminates: bool,
     ) -> TemplateBodyResult {
         let mut members = Vec::new();
+        let mut unclosed_call = None;
         self.consume_template_separators(closing);
         let self_val = self.parse_template_self();
         self.consume_template_separators(closing);
@@ -270,6 +271,16 @@ where
                 .with_secondary_constructor_allowed(allow_secondary_constructor, |parser| {
                     parser.parse_statement(Location::InBlock)
                 });
+            if let Some((relative, _)) = self.call_arguments[calls_start..]
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, list)| {
+                    list.unfinished.is_some() && !list.recovery_diagnostics.is_empty()
+                })
+            {
+                unclosed_call = Some(calls_start + relative);
+            }
             let ended_nested_indented_body = self.last_advance_was_outdent;
             match statement {
                 crate::statements::ParsedStatement::Definition(tree)
@@ -340,20 +351,20 @@ where
                         found: self.current().kind,
                     }),
                 );
+                // A missing physical ')' keeps suppressing layout newlines in
+                // later members. Preserve the active recovery's provenance for
+                // those separator cascades, but never claim a same-line error.
+                let newline = dotty_core::TextRange::new(self.last_real_token_end, boundary)
+                    .ok()
+                    .and_then(|range| self.source.slice(range).ok())
+                    .is_some_and(|text| text.chars().any(dotty_core::is_line_break_char));
                 if self.diagnostics.len() == separator_start + 1
-                    && let Some(list) =
-                        self.call_arguments[calls_start..]
-                            .iter_mut()
-                            .rev()
-                            .find(|list| {
-                                list.unfinished.is_some()
-                                    && !list.recovery_diagnostics.is_empty()
-                                    && list.range.end() == boundary
-                            })
+                    && let Some(owner) = unclosed_call
+                    && (self.call_arguments[owner].range.end() == boundary || newline)
                 {
-                    let mut owners = list.recovery_diagnostics.to_vec();
+                    let mut owners = self.call_arguments[owner].recovery_diagnostics.to_vec();
                     owners.push(separator_start);
-                    list.recovery_diagnostics = owners.into_boxed_slice();
+                    self.call_arguments[owner].recovery_diagnostics = owners.into_boxed_slice();
                 }
                 self.consume_template_separators(closing);
             }

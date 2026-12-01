@@ -50,8 +50,8 @@ pub struct CallArgumentList {
     /// missing. Only the first `arguments.len()` argument trees are written.
     pub unfinished: Option<TreeId<Untyped>>,
     /// Indices into this parse's original `ParseResult::diagnostics` attributed
-    /// to recovery of this unfinished application. Includes a following template
-    /// separator diagnostic when recovery stopped before another declaration.
+    /// to recovery of this unfinished application. Includes template separator
+    /// cascades on physical newlines while the call remains unclosed.
     /// These indices describe provenance, not safe semantic admission. They are
     /// empty for completed lists and are cleared by `Parser::take_diagnostics`.
     /// Keep the original diagnostic ordering and parse arena when using them.
@@ -172,6 +172,28 @@ mod tests {
             ContextualScanner::new(text).unwrap(),
             &mut NameInterner::new(),
         )
+    }
+
+    #[test]
+    fn an_unclosed_call_keeps_newline_separator_cascades_in_the_same_template() {
+        for (separator, claimed) in [("\n", true), (" ", false)] {
+            let text = format!(
+                "class A {{ def editing(): Int = f(\n def a(): Int = 1{separator}def b(): Int = 2\n}}"
+            );
+            let parsed = crate::parse_compilation_unit(
+                SourceText::new(&text).unwrap(),
+                SourceId::from_index(1),
+                ContextualScanner::new(&text).unwrap(),
+                &mut NameInterner::new(),
+            );
+            assert_eq!(parsed.diagnostics.len(), 4);
+            let last = parsed.diagnostics.len() - 1;
+            assert_eq!(
+                parsed.call_arguments.recovery_owner(last).is_some(),
+                claimed,
+                "{separator:?}"
+            );
+        }
     }
 
     #[test]

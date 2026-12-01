@@ -1580,3 +1580,15 @@ signatures. Inference from a withheld body returns the typed
 not a new typer error or a second syntax diagnostic. Dependencies remain tied to
 that provider, including same-file dependencies. Publish the original source
 preparation findings and inspect the availability cause separately.
+
+
+Use `MemberSignaturePhase::finish_with_body_work` for recovered sources.
+`BodySkipReason::UnavailableBody` suppresses a secondary body error while keeping
+successful siblings' committed mappings. A skipped body makes the class
+`CheckedClassBody::Partial`, including when the body report has no errors;
+`CheckedClassBodies::complete` cannot supply it for planning. Direct method/body
+checking also rejects a withheld body with `TyperError::SourceBodyUnavailable`,
+even if all operands exist and only the closing parenthesis is missing.
+After building the checked member index, call
+[`IncompleteCallIndex::from_named_sources`] as the final store-consuming step.
+Both retained views use the original named files; no source is named twice.

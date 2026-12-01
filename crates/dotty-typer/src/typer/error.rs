@@ -2210,6 +2210,12 @@ pub enum TyperError {
     },
     /// Member discovery failed with a typed lookup error.
     MemberLookup(Box<MemberLookupError>),
+    /// Explicit checking requested a canonical method body withheld by its source
+    /// index. Original syntax findings remain with the caller; no type is guessed.
+    SourceBodyUnavailable {
+        /// Canonical method in the original source revision.
+        symbol: SymbolId,
+    },
     /// The source expression form is outside this issue's supported subset.
     UnsupportedExpression {
         /// Source buffer identity in the current compilation session.

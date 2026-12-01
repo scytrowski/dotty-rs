@@ -123,7 +123,9 @@ impl IncompleteCallIndex {
     /// Recovered naming and signature preparation use the consumed store and
     /// packages. Only owned candidate data escapes. Unavailable declarations,
     /// rejected contexts and unsupported calls contribute no candidates.
-    /// Clean provider signatures must already be complete. Accessible source methods
+    /// Provider signatures must already be completed or classified. Providers may
+    /// include admitted recovered sources; those files are never named again.
+    /// Accessible source methods
     /// with known value clauses and supported owned parameter/result types are
     /// supported for unqualified calls and explicit receivers. Generic methods
     /// require explicit type arguments or inference in a completed earlier clause.
@@ -165,9 +167,9 @@ impl IncompleteCallIndex {
                 files.push(projected.file);
             }
         }
-        let mut index = Self::default();
+        let index = Self::default();
         if files.is_empty() {
-            return index;
+            return Self::from_named_sources(providers, store, defs, packages);
         }
         let Ok(recovered) = NamedClassSources::new(&files, &store) else {
             return index;
@@ -191,7 +193,53 @@ impl IncompleteCallIndex {
         let Ok(all) = NamedClassSources::new(providers.files().chain(&files), &store) else {
             return index;
         };
-        for file in &files {
+        let legacy: std::collections::HashSet<_> =
+            files.iter().map(NamedClassSource::source).collect();
+        Self::capture(
+            &all,
+            all.files().filter(|file| {
+                legacy.contains(&file.source()) || !file.recovered_bodies().is_empty()
+            }),
+            store,
+            defs,
+            packages,
+        )
+    }
+
+    /// Captures provisional call views from already named recovered sources in
+    /// this exact session. Run header/member classification and body checking
+    /// first, then build the checked member index before consuming the store here.
+    /// No source is parsed or named again. Only files with recorded recovered
+    /// method bodies are inspected. Unavailable signatures/contexts contribute
+    /// no candidates. Original syntax findings remain the caller's reports.
+    /// All symbol/tree IDs must belong to these unmodified sources and stores.
+    /// Owned views can outlive them; no provisional mapping becomes committed.
+    pub fn from_named_sources(
+        sources: &NamedClassSources<'_>,
+        store: SemanticStore,
+        defs: Definitions,
+        packages: Packages,
+    ) -> Self {
+        Self::capture(
+            sources,
+            sources
+                .files()
+                .filter(|file| !file.recovered_bodies().is_empty()),
+            store,
+            defs,
+            packages,
+        )
+    }
+
+    fn capture<'a>(
+        all: &NamedClassSources<'_>,
+        files: impl IntoIterator<Item = &'a NamedClassSource>,
+        mut store: SemanticStore,
+        defs: Definitions,
+        packages: Packages,
+    ) -> Self {
+        let mut index = Self::default();
+        for file in files {
             let syntax = &file.named().syntax().call_arguments;
             // Both iterators are in source order. Use the callee token to
             // locate a method even when the closing parenthesis is missing.
@@ -238,7 +286,7 @@ impl IncompleteCallIndex {
                                     ConstructorCandidate::capture(
                                         file,
                                         list,
-                                        &all,
+                                        all,
                                         probe,
                                         context,
                                         crate::SourceConstructorUse::DirectParent { child },
@@ -272,7 +320,7 @@ impl IncompleteCallIndex {
                             ConstructorCandidate::capture(
                                 file,
                                 list,
-                                &all,
+                                all,
                                 probe,
                                 context,
                                 crate::SourceConstructorUse::Allocation,
@@ -287,9 +335,9 @@ impl IncompleteCallIndex {
                     typer.inspect_method_expression(owner, tree, |probe, context| {
                         let found = if matches!(&file.ast().get(tree).kind,
                             TreeKind::Apply(call) if matches!(file.ast().get(call.function).kind, TreeKind::Apply(_))) {
-                            progressed_candidates(file, tree, list, &all, probe, context)
+                            progressed_candidates(file, tree, list, all, probe, context)
                         } else {
-                            prefix_candidates(file, tree, list, &all, probe, context)
+                            prefix_candidates(file, tree, list, all, probe, context)
                         };
                         let mut signatures = HashMap::new();
                         if let Some(found) = &found
@@ -298,7 +346,7 @@ impl IncompleteCallIndex {
                         {
                             signatures.insert(chain.applications()[0], Arc::clone(&found[0].signature));
                         }
-                        let completed = completed_candidates(file, &all, probe, &mut signatures);
+                        let completed = completed_candidates(file, all, probe, &mut signatures);
                         (found, completed)
                     })
                 {
