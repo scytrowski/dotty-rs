@@ -58,3 +58,9 @@ reference below a written or generated `TypeApply` keeps its own identity.
 Recording this metadata performs no inference or tree rewriting. Session owners
 must supply canonical IDs and restore the index with their typing transaction
 on failure; merging indices preserves metadata from successful operations.
+
+[`ast::SourceApplicationChain`] captures at most 64 consecutive source value
+applications by tree identity, including empty lists. Nested operand calls and
+calls in a selected receiver remain outside that spine. The view borrows no
+arena but its IDs require the original parse. It does not establish that each
+application is a method clause; semantic callers validate that distinction.

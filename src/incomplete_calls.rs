@@ -12,12 +12,14 @@ use crate::parser::{CallArgumentList, SourceCallArguments};
 use crate::typer::{ExpressionContext, SourceTyper};
 use crate::{
     ClassHeaderBindings, ClassHeaderPhase, MemberSignaturePhase, NamedClassSource,
-    NamedClassSources, ParsedSource, SourceMemberTarget, SourceSignatureParameter,
-    SourceSymbolInfo, SourceSymbolSignature, SourceType, SyntaxDiagnostic,
+    NamedClassSources, ParsedSource, SourceMemberTarget, SourceSignatureClause,
+    SourceSignatureParameter, SourceSymbolInfo, SourceSymbolSignature, SourceType,
+    SyntaxDiagnostic,
 };
 
-/// A source overload compatible with the written prefix. This is a declaration
-/// from this revision, even when it is the only remaining candidate.
+/// A source overload compatible with the written prefix, retaining its exact
+/// declaration identity and any known substitution. Even a sole candidate
+/// remains provisional until the enclosing method is checked successfully.
 #[derive(Debug)]
 pub struct CallSignatureCandidate {
     /// Method identity in the original semantic store.
@@ -26,8 +28,20 @@ pub struct CallSignatureCandidate {
     pub target: SourceMemberTarget,
     /// Unquoted semantic method name.
     pub name: Box<str>,
-    /// Ordered formals of the ordinary value clause.
-    pub parameters: Box<[SourceSignatureParameter]>,
+    /// Exact initial callable type in the disposable semantic session.
+    pub ty: TypeId,
+    /// Original declaration type, before any substitution. For a generic method
+    /// this is the exact polymorphic binder; otherwise it equals `ty`.
+    pub declaration_ty: TypeId,
+    /// Known type arguments in binder order, copied from the typer's evidence.
+    /// Empty for a monomorphic method. No argument is inferred from an unfinished
+    /// clause; inference must already have succeeded in a completed prefix.
+    pub type_arguments: Box<[SourceType]>,
+    /// How the known type arguments were obtained. `None` for a monomorphic
+    /// method, `Some` only with a complete authenticated substitution.
+    pub type_argument_origin: Option<crate::core::TypeArgumentOrigin>,
+    /// All value clauses in declaration order, retaining kinds and empty lists.
+    pub clauses: Box<[SourceSignatureClause]>,
     /// Declared or inferred result of the candidate.
     pub result: SourceType,
 }
@@ -48,8 +62,12 @@ pub struct CallSignatureCandidates<'a> {
 pub struct ActiveCallSignature<'a> {
     /// Borrowed method declaration from this revision.
     pub signature: &'a CallSignatureCandidate,
-    /// Zero-based ordinal in this candidate's declaration.
-    pub active_parameter: usize,
+    /// Zero-based clause selected by the written argument list.
+    pub active_clause: usize,
+    /// Ordered formal types and names of the active clause.
+    pub parameters: &'a [SourceSignatureParameter],
+    /// Clause-local formal ordinal, or `None` inside an empty clause.
+    pub active_parameter: Option<usize>,
 }
 
 impl std::ops::Deref for ActiveCallSignature<'_> {
@@ -61,8 +79,10 @@ impl std::ops::Deref for ActiveCallSignature<'_> {
 
 #[derive(Debug)]
 struct CandidatePrefix {
-    signature: CallSignatureCandidate,
+    signature: Arc<CallSignatureCandidate>,
+    clause: usize,
     prefix: PrefixMatch,
+    checked: Option<Box<[usize]>>,
 }
 
 #[derive(Debug)]
@@ -81,8 +101,8 @@ struct SlotHint {
 #[derive(Debug)]
 struct FileCandidates {
     syntax: Arc<SourceCallArguments>,
-    // For each recovered application, number of consecutive written arguments
-    // compatible with each candidate. Earlier cursor positions reuse the prefix.
+    // Recovered applications keep compatible prefixes; completed subapplications
+    // keep the exact operand correspondence from their disposable typed session.
     constructors: HashMap<TreeId<Untyped>, ConstructorCandidate>,
     matches: HashMap<TreeId<Untyped>, Vec<CandidatePrefix>>,
 }
@@ -103,14 +123,17 @@ impl IncompleteCallIndex {
     /// Recovered naming and signature preparation use the consumed store and
     /// packages. Only owned candidate data escapes. Unavailable declarations,
     /// rejected contexts and unsupported calls contribute no candidates.
-    /// Clean provider signatures must already be complete. Accessible monomorphic source methods
-    /// with one plain argument list and named parameter and result types are
-    /// supported for unqualified calls and explicit receivers. The written
+    /// Clean provider signatures must already be complete. Accessible source methods
+    /// with known value clauses and supported owned parameter/result types are
+    /// supported for unqualified calls and explicit receivers. Generic methods
+    /// require explicit type arguments or inference in a completed earlier clause.
+    /// The full substituted signature and its original binder are retained.
+    /// The written
     /// arguments and any receiver are typed in their lexical
     /// context, including inside the initializer of an ordinary local `val` or
     /// `var`. Earlier statements in each enclosing block are typed in order.
     /// Unsupported scopes or ill-typed preceding statements suppress candidates.
-    /// Filtering uses value-type conformance and requires a formal at the active
+    /// Filtering uses value-type conformance and permits empty clauses without a formal at the active
     /// slot. The probe uses source declarations and types available in this
     /// session and performs no external classpath loading.
     pub fn build<'a>(
@@ -199,7 +222,10 @@ impl IncompleteCallIndex {
                 .collect();
             let mut constructors = HashMap::new();
             let mut matches = HashMap::new();
-            for list in syntax.unfinished_lists().filter(|list| list.regular) {
+            for list in syntax.unfinished_lists() {
+                if list.constructor.is_some() && !list.regular {
+                    continue;
+                }
                 let Some(tree) = list.unfinished else {
                     continue;
                 };
@@ -225,19 +251,19 @@ impl IncompleteCallIndex {
                     }
                     None => None,
                 };
-                let Some(callee) = allocation.or(list.callee) else {
-                    continue;
-                };
+                let owner_offset = allocation
+                    .or(list.callee)
+                    .map_or(list.range.start(), |name| name.start());
                 while methods
                     .peek()
-                    .is_some_and(|(range, _)| range.end() <= callee.start())
+                    .is_some_and(|(range, _)| range.end() <= owner_offset)
                 {
                     methods.next();
                 }
                 let Some(&(range, owner)) = methods.peek() else {
                     continue;
                 };
-                if !range.contains(callee.start()) {
+                if !range.contains(owner_offset) {
                     continue;
                 }
                 if allocation.is_some() {
@@ -257,12 +283,29 @@ impl IncompleteCallIndex {
                     }
                     continue;
                 }
-                if let Ok(Some(Some(found))) =
+                if let Ok(Some((found, completed))) =
                     typer.inspect_method_expression(owner, tree, |probe, context| {
-                        prefix_candidates(file, tree, list, &all, probe, context)
+                        let found = if matches!(&file.ast().get(tree).kind,
+                            TreeKind::Apply(call) if matches!(file.ast().get(call.function).kind, TreeKind::Apply(_))) {
+                            progressed_candidates(file, tree, list, &all, probe, context)
+                        } else {
+                            prefix_candidates(file, tree, list, &all, probe, context)
+                        };
+                        let mut signatures = HashMap::new();
+                        if let Some(found) = &found
+                            && found.len() == 1
+                            && let Some(chain) = crate::core::ast::SourceApplicationChain::capture(file.ast(), file.source(), tree)
+                        {
+                            signatures.insert(chain.applications()[0], Arc::clone(&found[0].signature));
+                        }
+                        let completed = completed_candidates(file, &all, probe, &mut signatures);
+                        (found, completed)
                     })
                 {
-                    matches.insert(tree, found);
+                    for (application, candidate) in completed {
+                        matches.entry(application).or_insert_with(|| vec![candidate]);
+                    }
+                    if let Some(found) = found { matches.insert(tree, found); }
                 }
             }
             index.files.insert(
@@ -296,23 +339,39 @@ impl IncompleteCallIndex {
         Some(candidate.at(cursor.formal(&candidate.prefix, candidate.parameters.len())?))
     }
 
-    /// Returns the innermost unfinished call's alternatives at a UTF-8 insertion
-    /// offset. Only complete argument expressions ending at or before the cursor
-    /// constrain the candidates. A failed prefix or exhausted arity yields
-    /// `None`; completing the list transfers the query to
-    /// [`crate::ResolvedMemberIndex::call_signature_at`].
+    /// Returns the innermost supported list's alternatives in this recovered revision.
+    /// Unfinished lists use only complete operands ending at or before the UTF-8
+    /// insertion offset. Completed subapplications typed during inspection use
+    /// their exact committed operand correspondence, including earlier clauses
+    /// and nested calls. Their enclosing method remains provisional. Failed or
+    /// ambiguous completed prefixes and exhausted arity yield `None`. Once the
+    /// file parses cleanly, use [`crate::ResolvedMemberIndex::call_signature_at`].
     pub fn at(&self, source: SourceId, offset: u32) -> Option<CallSignatureCandidates<'_>> {
         let file = self.files.get(&source)?;
-        let list = file.syntax.unfinished_at(offset)?;
+        let list = file
+            .syntax
+            .unfinished_at(offset)
+            .or_else(|| file.syntax.at(offset))?;
         let cursor = PrefixCursor::new(list, offset)?;
         let candidates: Vec<_> = file
             .matches
-            .get(&list.unfinished?)?
+            .get(&list.application)?
             .iter()
             .filter_map(|c| {
-                let formal = cursor.formal(&c.prefix, c.signature.parameters.len())?;
+                let parameters = &c.signature.clauses.get(c.clause)?.parameters;
+                let formal = if let Some(mapping) = &c.checked {
+                    if list.arguments.is_empty() {
+                        None
+                    } else {
+                        Some(*mapping.get(list.argument_index(offset)?)?)
+                    }
+                } else {
+                    cursor.parameter(&c.prefix, parameters.len())?
+                };
                 Some(ActiveCallSignature {
                     signature: &c.signature,
+                    active_clause: c.clause,
+                    parameters,
                     active_parameter: formal,
                 })
             })
@@ -328,6 +387,7 @@ struct PrefixCursor {
     slot: usize,
     written: usize,
     before_operand: bool,
+    empty: bool,
 }
 
 impl PrefixCursor {
@@ -352,7 +412,20 @@ impl PrefixCursor {
             slot: active_parameter,
             written,
             before_operand,
+            empty: list.arguments.is_empty() && list.named_arguments.is_empty(),
         })
+    }
+
+    fn parameter(&self, prefix: &PrefixMatch, parameter_count: usize) -> Option<Option<usize>> {
+        if parameter_count == 0
+            && self.empty
+            && self.slot == 0
+            && self.written == 0
+            && prefix.named_slots.is_empty()
+        {
+            return Some(None);
+        }
+        self.formal(prefix, parameter_count).map(Some)
     }
 
     fn formal(&self, prefix: &PrefixMatch, parameter_count: usize) -> Option<usize> {
@@ -394,6 +467,9 @@ fn prefix_candidates(
     let TreeKind::Apply(app) = &file.ast().get(tree).kind else {
         return None;
     };
+    if matches!(file.ast().get(app.function).kind, TreeKind::TypeApply(_)) {
+        return explicit_candidates(file, tree, list, all, typer, context);
+    }
     let methods = match &file.ast().get(app.function).kind {
         TreeKind::Ident(_) => {
             let bucket = typer
@@ -428,49 +504,238 @@ fn prefix_candidates(
         {
             continue;
         }
-        let Some((provider, _)) = all.declaration(method) else {
+        let Some(signature) = candidate_signature(method, None, all, typer.store()) else {
             continue;
         };
-        let Some(target) = provider
-            .navigation()
-            .ok()
-            .and_then(|n| n.target(provider.source(), method))
-        else {
+        let Some(clause) = signature.clauses.first() else {
             continue;
         };
-        let Some(SourceSymbolInfo {
-            name,
-            signature:
-                SourceSymbolSignature::Method {
-                    type_parameters,
-                    clauses,
-                    result,
-                    ..
-                },
-        }) = SourceSymbolInfo::capture(typer.store(), method)
-        else {
-            continue;
-        };
-        let Ok([clause]) = <[_; 1]>::try_from(clauses.into_vec()) else {
-            continue;
-        };
-        if !type_parameters.is_empty() || clause.kind != crate::core::MethodKind::Plain {
+        if !clause_accepts(list, clause.kind) {
             continue;
         }
-        let parameters = clause.parameters;
-        let prefix = PrefixMatch::new(list, &parameters, &prefix, typer);
+        let prefix = PrefixMatch::new(list, &clause.parameters, &prefix, typer);
         found.push(CandidatePrefix {
-            signature: CallSignatureCandidate {
-                method,
-                target,
-                name,
-                parameters,
-                result,
-            },
+            signature,
+            clause: 0,
             prefix,
+            checked: None,
         });
     }
     Some(found)
+}
+
+fn candidate_signature(
+    method: SymbolId,
+    instantiation: Option<&crate::core::MethodInstantiation>,
+    all: &NamedClassSources<'_>,
+    store: &SemanticStore,
+) -> Option<Arc<CallSignatureCandidate>> {
+    let (provider, _) = all.declaration(method)?;
+    let target = provider
+        .navigation()
+        .ok()?
+        .target(provider.source(), method)?;
+    let SourceSymbolInfo {
+        name,
+        signature:
+            SourceSymbolSignature::Method {
+                ty,
+                type_parameters,
+                clauses,
+                result,
+            },
+    } = SourceSymbolInfo::capture(store, method)?
+    else {
+        return None;
+    };
+    let declaration_ty = ty;
+    let (ty, clauses, result, type_arguments, type_argument_origin) = match instantiation {
+        Some(evidence)
+            if evidence.binder == ty
+                && !type_parameters.is_empty()
+                && type_parameters.len() == evidence.arguments.len() =>
+        {
+            let (clauses, result) =
+                crate::source_symbol_info::capture_clauses(store, method, evidence.callable)?;
+            let arguments = evidence
+                .arguments
+                .iter()
+                .map(|&ty| SourceType::capture(store, ty).ok())
+                .collect::<Option<Box<[_]>>>()?;
+            (
+                evidence.callable,
+                clauses,
+                result,
+                arguments,
+                Some(evidence.origin),
+            )
+        }
+        None if type_parameters.is_empty() => (ty, clauses, result, Box::default(), None),
+        _ => return None,
+    };
+    Some(Arc::new(CallSignatureCandidate {
+        method,
+        target,
+        name,
+        ty,
+        declaration_ty,
+        type_arguments,
+        type_argument_origin,
+        clauses,
+        result,
+    }))
+}
+
+fn explicit_candidates(
+    file: &NamedClassSource,
+    tree: TreeId<Untyped>,
+    list: &CallArgumentList,
+    all: &NamedClassSources<'_>,
+    typer: &mut SourceTyper<'_>,
+    context: ExpressionContext,
+) -> Option<Vec<CandidatePrefix>> {
+    let TreeKind::Apply(app) = &file.ast().get(tree).kind else {
+        return None;
+    };
+    let function = typer.type_application_function(tree, context).ok()?;
+    let (method, _, evidence) = crate::source_call_bindings::checked_callee(
+        app.function,
+        function,
+        file.source(),
+        file.ast(),
+        typer.typed_ast(),
+        typer.source_typed_index(),
+        typer.store(),
+    )?;
+    let signature = candidate_signature(method, evidence, all, typer.store())?;
+    let clause = signature.clauses.first()?;
+    if !clause_accepts(list, clause.kind) {
+        return None;
+    }
+    let types = written_types(typer, context, file, list, &app.args);
+    let prefix = PrefixMatch::new(list, &clause.parameters, &types, typer);
+    Some(vec![CandidatePrefix {
+        signature,
+        clause: 0,
+        prefix,
+        checked: None,
+    }])
+}
+
+fn progressed_candidates(
+    file: &NamedClassSource,
+    tree: TreeId<Untyped>,
+    list: &CallArgumentList,
+    all: &NamedClassSources<'_>,
+    typer: &mut SourceTyper<'_>,
+    context: ExpressionContext,
+) -> Option<Vec<CandidatePrefix>> {
+    let chain = crate::core::ast::SourceApplicationChain::capture(file.ast(), file.source(), tree)?;
+    let clause = chain.applications().len().checked_sub(1)?;
+    let previous = *chain.applications().get(clause.checked_sub(1)?)?;
+    let function = typer.type_application_function(tree, context).ok()?;
+    let remaining = typer
+        .widen_expression_type(typer.typed_ast().get(function).ty)
+        .ok()?;
+    let checked = crate::source_call_bindings::checked_application(
+        previous,
+        file.source(),
+        file.ast(),
+        typer.typed_ast(),
+        typer.source_typed_index(),
+        typer.store(),
+    )?;
+    let signature = candidate_signature(checked.method, checked.instantiation, all, typer.store())?;
+    let current = signature.clauses.get(clause)?;
+    if current.ty != remaining || !clause_accepts(list, current.kind) {
+        return None;
+    }
+    // Named later lists remain outside the normal typer's supported subset.
+    if !list.named_arguments.is_empty() {
+        return None;
+    }
+    let prefix = written_types(
+        typer,
+        context,
+        file,
+        list,
+        match &file.ast().get(tree).kind {
+            TreeKind::Apply(call) => &call.args,
+            _ => return None,
+        },
+    );
+    let prefix = PrefixMatch::new(list, &current.parameters, &prefix, typer);
+    Some(vec![CandidatePrefix {
+        signature,
+        clause,
+        prefix,
+        checked: None,
+    }])
+}
+
+fn completed_candidates(
+    file: &NamedClassSource,
+    all: &NamedClassSources<'_>,
+    typer: &SourceTyper<'_>,
+    signatures: &mut HashMap<TreeId<Untyped>, Arc<CallSignatureCandidate>>,
+) -> Vec<(TreeId<Untyped>, CandidatePrefix)> {
+    let mut found = Vec::new();
+    for list in file
+        .named()
+        .syntax()
+        .call_arguments
+        .iter()
+        .filter(|list| list.unfinished.is_none() && list.constructor.is_none())
+    {
+        let Some(checked) = crate::source_call_bindings::checked_application(
+            list.application,
+            file.source(),
+            file.ast(),
+            typer.typed_ast(),
+            typer.source_typed_index(),
+            typer.store(),
+        ) else {
+            continue;
+        };
+        let signature = if let Some(signature) = signatures.get(&checked.first) {
+            Arc::clone(signature)
+        } else {
+            let Some(signature) =
+                candidate_signature(checked.method, checked.instantiation, all, typer.store())
+            else {
+                continue;
+            };
+            signatures.insert(checked.first, Arc::clone(&signature));
+            signature
+        };
+        let Some(clause) = signature.clauses.get(checked.clause) else {
+            continue;
+        };
+        let mapping = if let Some(binding) = checked.binding {
+            binding.written_to_formal.clone()
+        } else {
+            (0..list.arguments.len()).collect()
+        };
+        if mapping
+            .iter()
+            .any(|&formal| formal >= clause.parameters.len())
+        {
+            continue;
+        }
+        found.push((
+            list.application,
+            CandidatePrefix {
+                signature,
+                clause: checked.clause,
+                prefix: PrefixMatch {
+                    compatible: list.arguments.len(),
+                    named_slots: Vec::new(),
+                },
+                checked: Some(mapping),
+            },
+        ));
+    }
+    found
 }
 
 fn written_types(
@@ -499,7 +764,7 @@ impl PrefixMatch {
         prefix: &[TypeId],
         typer: &mut SourceTyper<'_>,
     ) -> Self {
-        let named_slots = if list.positional {
+        let named_slots = if list.named_arguments.is_empty() {
             Vec::new()
         } else {
             candidate_slots(list, parameters)
@@ -508,7 +773,7 @@ impl PrefixMatch {
             .iter()
             .enumerate()
             .take_while(|(written, arg)| {
-                let formal = if list.positional {
+                let formal = if list.named_arguments.is_empty() {
                     Some(*written)
                 } else {
                     named_slots.get(*written).and_then(|hint| hint.bound)
@@ -554,4 +819,13 @@ fn candidate_slots(
         }
     }
     hints
+}
+
+fn clause_accepts(list: &CallArgumentList, kind: crate::core::MethodKind) -> bool {
+    use crate::core::MethodKind;
+    if list.regular {
+        matches!(kind, MethodKind::Plain | MethodKind::Implicit)
+    } else {
+        matches!(kind, MethodKind::Contextual | MethodKind::Implicit)
+    }
 }

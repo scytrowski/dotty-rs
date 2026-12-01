@@ -1257,6 +1257,7 @@ mod tests {
     // Keep the metadata corruption/recovery proof in a descendant unit module
     // so it can restore borrowed session state through private fields without
     // exposing a production mutable accessor.
+    mod application_function;
     #[path = "issue_2076_product2_recovery.rs"]
     mod issue_2076_product2_recovery;
     #[path = "issue_2179_relation_observation.rs"]

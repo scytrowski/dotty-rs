@@ -235,3 +235,16 @@ call navigation/references, a selected generic overload, several value lists,
 explicit `using`, and precise argument/bound errors that disappear after repair.
 The fixture chooses the bound-error message by matching the original typed
 error; the library's error remains an ADT, including when it has no stable code.
+
+Unfinished method calls also retain all value clauses and known generic type
+arguments. The fixture renders the full signature while `active_clause` and its
+optional local formal choose the flat LSP index. Empty clauses send no parameter
+highlight. A completed prefix such as `keep(7)(` obtains `T = Int` from the typer;
+`keep[Int](` uses explicit evidence. An unfinished first generic clause does not
+infer type arguments. The stdio regressions edit a four-argument call through
+ordinary and explicit contextual lists, revisit earlier and nested completed
+calls, and close the final list to switch to the checked view. They also edit
+known generic arguments from Int to Boolean and reject invalid completed
+prefixes, in UTF-8/UTF-16 with an emoji and CRLF documents. Parser diagnostics
+remain visible throughout recovery and clear after a successful repair. These
+owned provisional snapshots never become checked hover/navigation targets.

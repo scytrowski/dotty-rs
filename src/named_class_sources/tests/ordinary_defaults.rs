@@ -134,7 +134,10 @@ fn unfinished_and_checked_signatures_keep_the_same_defaulted_declaration() {
     let [candidate] = help.candidates.as_slice() else {
         panic!()
     };
-    assert_eq!((candidate.method, candidate.active_parameter), (method, 1));
+    assert_eq!(
+        (candidate.method, candidate.active_parameter),
+        (method, Some(1))
+    );
     assert!(
         candidate
             .parameters

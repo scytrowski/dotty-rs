@@ -2890,3 +2890,202 @@ fn generic_argument_and_bound_diagnostics_disappear_after_repair_in_both_encodin
         }
     }
 }
+
+#[test]
+fn unfinished_chains_keep_full_signatures_and_revisit_completed_arguments_across_edits() {
+    let methods = "class Ops { def add(a: Int)(b: Int, c: Int)(using d: Int): Int = a + b + c + d; def add(a: Boolean)(b: Int, c: Int)(using d: Int): Int = b + c + d; def value(n: Int): Int = n; def empty()()(x: Int): Int = x }";
+    let add = |first: &str| {
+        json!({
+            "label":format!("def add(a: {first})(b: Int, c: Int)(using d: Int): Int"),
+            "parameters":[{"label":format!("a: {first}")},{"label":"b: Int"},{"label":"c: Int"},{"label":"d: Int"}]
+        })
+    };
+    let int = add("Int");
+    let boolean = add("Boolean");
+    let nested = json!({"label":"def value(n: Int): Int","parameters":[{"label":"n: Int"}]});
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, methods);
+        let mut previous = String::new();
+        for (i, (expression, slot, options)) in [
+            ("o.add(", Some(0), vec![&int, &boolean]),
+            ("o.add(1)(", Some(1), vec![&int]),
+            ("o.add(1)(2, ", Some(2), vec![&int]),
+            ("o.add(1)(2,3)(using ", Some(3), vec![&int]),
+            ("o.add(o.value(7))(2, ", Some(2), vec![&int]),
+            ("o.add(1,2)(", None, vec![]),
+            ("o.add(1)(2,3)(using 4)", Some(3), vec![&int]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = format!("  def run(o: Ops): Int = /* 😀 */ {expression}");
+            if i == 0 {
+                client.open(B, &format!("class Use {{\r\n{line}\r\n}}"));
+            } else {
+                let length = if enc == "utf-8" {
+                    previous.len()
+                } else {
+                    previous.encode_utf16().count()
+                };
+                client.edit(B, i as i32 + 1, range(1, 0, length), &line);
+            }
+            let closed = i == 6;
+            if closed {
+                client.diagnostics(B, i as i32 + 1, json!([]));
+            } else {
+                expect_missing_argument(&mut client, i as i32 + 1);
+            }
+            let start = token_column(enc, &line, expression);
+            let cursor = start + expression.len() - usize::from(closed);
+            let expected = if options.is_empty() {
+                Value::Null
+            } else if closed {
+                json!({"signatures":options,"activeParameter":slot,"activeSignature":0})
+            } else {
+                json!({"signatures":options,"activeParameter":slot})
+            };
+            assert_eq!(
+                client.signature_help(B, 1, cursor),
+                expected,
+                "{enc}: {expression}"
+            );
+            if i > 0 && i != 5 {
+                let earlier = start + expression.find('(').unwrap() + 1;
+                let mut expected = json!({"signatures":[int],"activeParameter":0});
+                if closed {
+                    expected["activeSignature"] = json!(0);
+                }
+                assert_eq!(client.signature_help(B, 1, earlier), expected);
+            }
+            if i == 4 {
+                assert_eq!(
+                    client.signature_help(B, 1, start + expression.find("7)").unwrap()),
+                    json!({"signatures":[nested],"activeParameter":0})
+                );
+            }
+            assert_eq!(client.hover(B, 1, start + 2).is_null(), !closed);
+            previous = line;
+        }
+        client.shutdown();
+    }
+}
+
+#[test]
+fn unfinished_empty_lists_do_not_highlight_a_parameter_from_a_later_clause() {
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, "class Ops { def empty()()(x: Int): Int = x }");
+        let mut previous = String::new();
+        for (i, expression) in ["o.empty(", "o.empty()(", "o.empty()()(", "o.empty()()(7)"]
+            .into_iter()
+            .enumerate()
+        {
+            let line = format!("  def run(o: Ops): Int = /* 😀 */ {expression}");
+            if i == 0 {
+                client.open(B, &format!("class Use {{\r\n{line}\r\n}}"));
+            } else {
+                let length = if enc == "utf-8" {
+                    previous.len()
+                } else {
+                    previous.encode_utf16().count()
+                };
+                client.edit(B, i as i32 + 1, range(1, 0, length), &line);
+            }
+            let closed = i == 3;
+            if closed {
+                client.diagnostics(B, i as i32 + 1, json!([]));
+            } else {
+                expect_missing_argument(&mut client, i as i32 + 1);
+            }
+            let cursor =
+                token_column(enc, &line, expression) + expression.len() - usize::from(closed);
+            let mut expected =
+                json!({"signatures":[{"label":"def empty()()(x: Int): Int","parameters":[]}]});
+            if i >= 2 {
+                expected["signatures"][0]["parameters"] = json!([{"label":"x: Int"}]);
+                expected["activeParameter"] = json!(0);
+            }
+            if closed {
+                expected["activeSignature"] = json!(0);
+            }
+            assert_eq!(
+                client.signature_help(B, 1, cursor),
+                expected,
+                "{enc}: {expression}"
+            );
+            previous = line;
+        }
+        client.shutdown();
+    }
+}
+
+#[test]
+fn known_generic_prefixes_refresh_provisional_and_checked_signatures_in_both_encodings() {
+    let methods = "class Ops { def keep[T](a: T)(b: T)(using c: Int): T = a; def id[T](x: T): T = x; def bounded[T <: Int](x: T): T = x }";
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, methods);
+        let mut previous = String::new();
+        for (i, (expression, argument, active)) in [
+            ("o.id[Int](", "Int", Some(0)),
+            ("o.keep[Int](7)(", "Int", Some(1)),
+            ("o.keep(7)(", "Int", Some(1)),
+            ("o.keep(7)(8)(using ", "Int", Some(2)),
+            ("o.keep(7)(8)(using 4)", "Int", Some(2)),
+            ("o.keep(true)(false)(using 4)", "Boolean", Some(2)),
+            ("o.keep[Int](false)(", "Int", None),
+            ("o.bounded[Boolean](", "Boolean", None),
+            ("o.keep(", "Int", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = format!("  def run(o: Ops): Any = /* 😀 */ {expression}");
+            if i == 0 {
+                client.open(B, &format!("class Use {{\r\n{line}\r\n}}"));
+            } else {
+                let length = if enc == "utf-8" {
+                    previous.len()
+                } else {
+                    previous.encode_utf16().count()
+                };
+                client.edit(B, i as i32 + 1, range(1, 0, length), &line);
+            }
+            let closed = i == 4 || i == 5;
+            if closed {
+                client.diagnostics(B, i as i32 + 1, json!([]));
+            } else {
+                expect_missing_argument(&mut client, i as i32 + 1);
+            }
+            let cursor =
+                token_column(enc, &line, expression) + expression.len() - usize::from(closed);
+            let expected = if let Some(active) = active {
+                let info = if i == 0 {
+                    json!({"label":"def id[Int](x: Int): Int","parameters":[{"label":"x: Int"}]})
+                } else {
+                    json!({"label":format!("def keep[{argument}](a: {argument})(b: {argument})(using c: Int): {argument}"),"parameters":[{"label":format!("a: {argument}")},{"label":format!("b: {argument}")},{"label":"c: Int"}]})
+                };
+                let mut help = json!({"signatures":[info],"activeParameter":active});
+                if closed {
+                    help["activeSignature"] = json!(0);
+                }
+                help
+            } else {
+                Value::Null
+            };
+            assert_eq!(
+                client.signature_help(B, 1, cursor),
+                expected,
+                "{enc}: {expression}"
+            );
+            // Rebuilding a recovered file must not lose the provider's typed declaration.
+            assert_eq!(
+                client.hover(A, 0, methods.find("keep").unwrap())["contents"]["value"],
+                "def keep[T >: Nothing <: Any](a: T)(b: T)(using c: Int): T"
+            );
+            previous = line;
+        }
+        client.shutdown();
+    }
+}

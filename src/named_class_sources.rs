@@ -542,6 +542,7 @@ mod tests {
     mod parent_navigation;
     mod rejected_calls;
     mod retained_types;
+    mod unfinished_chains;
 
     fn prepare_constructors(
         sources: &NamedClassSources<'_>,

@@ -51,23 +51,6 @@ fn parameter_labels(parameters: &[SourceSignatureParameter]) -> Vec<String> {
         .collect()
 }
 
-fn method_label(name: &str, labels: Option<&[String]>, result: &str) -> String {
-    match labels {
-        Some(labels) => format!("def {name}({}): {result}", labels.join(", ")),
-        None => format!("def {name}: {result}"),
-    }
-}
-
-fn signature_information(
-    name: &str,
-    parameters: &[SourceSignatureParameter],
-    result: &str,
-) -> Value {
-    let labels = parameter_labels(parameters);
-    let method = method_label(name, Some(&labels), result);
-    labelled_signature(method, labels)
-}
-
 fn clause_labels(clauses: &[dotty::SourceSignatureClause]) -> String {
     clauses
         .iter()
@@ -91,10 +74,37 @@ fn instantiated_name(name: &str, view: &dotty::ResolvedCallInstantiation) -> Str
 }
 
 fn checked_signature_information(call: &dotty::ResolvedCallSignature<'_>) -> Value {
+    full_signature_information(
+        &call.instantiation.map_or_else(
+            || call.name.to_owned(),
+            |view| instantiated_name(call.name, view),
+        ),
+        call.clauses,
+        call.result,
+        call.active_parameter,
+    )
+}
+
+fn provisional_signature_information(call: &dotty::ActiveCallSignature<'_>) -> Value {
+    let name = if call.type_arguments.is_empty() {
+        call.name.to_string()
+    } else {
+        let arguments: Vec<_> = call.type_arguments.iter().map(type_label).collect();
+        format!("{}[{}]", call.name, arguments.join(", "))
+    };
+    full_signature_information(&name, &call.clauses, &call.result, call.active_parameter)
+}
+
+fn full_signature_information(
+    name: &str,
+    clauses: &[dotty::SourceSignatureClause],
+    result: &dotty::SourceType,
+    active_parameter: Option<usize>,
+) -> Value {
     // LSP 3.17 defaults an absent activeParameter to zero when parameters exist.
     // Keep the full label, but avoid highlighting a later clause inside `()`.
-    let labels = if call.active_parameter.is_some() {
-        call.clauses
+    let labels = if active_parameter.is_some() {
+        clauses
             .iter()
             .flat_map(|clause| parameter_labels(&clause.parameters))
             .collect()
@@ -103,12 +113,9 @@ fn checked_signature_information(call: &dotty::ResolvedCallSignature<'_>) -> Val
     };
     let label = format!(
         "def {}{}: {}",
-        call.instantiation.map_or_else(
-            || call.name.to_owned(),
-            |view| instantiated_name(call.name, view)
-        ),
-        clause_labels(call.clauses),
-        type_label(call.result)
+        name,
+        clause_labels(clauses),
+        type_label(result)
     );
     labelled_signature(label, labels)
 }
@@ -346,26 +353,31 @@ impl Workspace {
                 return Some(json!({"signatures":[info],"activeParameter":ctor.active_parameter}));
             }
             let pending = analysis.unfinished.at(source, pos)?;
-            let first = pending.candidates.first()?.active_parameter;
-            let shared = pending
-                .candidates
-                .iter()
-                .all(|c| c.active_parameter == first);
+            let flat = |c: &dotty::ActiveCallSignature<'_>| {
+                c.active_parameter.map(|p| {
+                    c.clauses[..c.active_clause]
+                        .iter()
+                        .map(|clause| clause.parameters.len())
+                        .sum::<usize>()
+                        + p
+                })
+            };
+            let first = flat(pending.candidates.first()?);
+            let shared = pending.candidates.iter().all(|c| flat(c) == first);
             let signatures: Vec<_> = pending
                 .candidates
                 .iter()
                 .map(|c| {
-                    let mut signature =
-                        signature_information(&c.name, &c.parameters, &type_label(&c.result));
-                    if !shared {
-                        signature["activeParameter"] = json!(c.active_parameter);
+                    let mut signature = provisional_signature_information(c);
+                    if !shared && let Some(parameter) = flat(c) {
+                        signature["activeParameter"] = json!(parameter);
                     }
                     signature
                 })
                 .collect();
             let mut help = json!({"signatures":signatures});
-            if shared {
-                help["activeParameter"] = json!(first);
+            if shared && let Some(parameter) = first {
+                help["activeParameter"] = json!(parameter);
             }
             return Some(help);
         }
