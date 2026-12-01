@@ -149,7 +149,7 @@ fn binary_sibling_tasty_has_two_ordered_parameters_in_all_900_source_forms() {
     }
 }
 
-fn owned_artifacts(
+pub(super) fn owned_artifacts(
     output: &dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts,
 ) -> dotty_jvm_tasty_contract::JvmTastyBatchArtifacts {
     use dotty_jvm_tasty_contract::*;

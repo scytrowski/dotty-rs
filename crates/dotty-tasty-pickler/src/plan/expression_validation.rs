@@ -905,6 +905,11 @@ impl Validator<'_, '_> {
                     source.kind,
                     TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_))
                 ) {
+                if visited.contains(&typed_argument) {
+                    return Err(PickleError::RepeatedExpression {
+                        tree: typed_argument,
+                    });
+                }
                 let expected = signature
                     .params
                     .get(index)
@@ -932,7 +937,7 @@ impl Validator<'_, '_> {
                     Some(typed_argument),
                     method,
                     expected,
-                    depth + 1,
+                    depth,
                     (Some(visited), false),
                 )?;
                 expected

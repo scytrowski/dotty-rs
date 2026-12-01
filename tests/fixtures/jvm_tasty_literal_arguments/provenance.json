@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "reference": "Base source and clients are verified with pinned Scala separately. Actual Rust paired output adds 130 generated Reader padding methods before the ordinary methods to force ldc_w; these are exercised independently through Java/Scala and isolated from-TASTy output.",
+  "files": {
+    "LiteralCalls.scala": "bdc1a36c7fc8953e778a9e445ce29e277537df03bb0194048fb6aa08d0b8cfd9",
+    "JavaConsumer.java": "505faf04ce31997c3d8e9144b598859329ff80c0661fc7c0c660d1edc50e4765",
+    "ScalaConsumer.scala": "06d9454c4ed4fc1359fded8ee596ec30b55185c900d2fd4b740e0f1f0b9dc61b"
+  }
+}
