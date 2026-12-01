@@ -4,14 +4,18 @@ use crate::core::{SemanticStore, SourceDefinition, SymbolId, SymbolKind, TreeKin
 use crate::source_declarations::{Declaration, DeclarationDiagnostic, DeclarationError};
 use crate::{ConstructorParameterKind, NamedClassSource, SourceMemberTarget};
 
-/// One named value parameter of an ordinary class method with a single value
-/// parameter list. IDs and UTF-8 ranges belong to the originating revision.
+/// One named value parameter of a class method.
+/// IDs, clause positions and UTF-8 ranges belong to the originating revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceMethodParameter {
     /// Canonical parameter symbol in the original semantic store.
     pub parameter: SymbolId,
     /// Method symbol owning this formal, distinguishing same-named overloads.
     pub method: SymbolId,
+    /// Zero-based value clause in source declaration order, including empty clauses.
+    pub clause: usize,
+    /// Zero-based parameter position within that clause.
+    pub ordinal: usize,
     /// Complete parameter declaration and the written name within it.
     pub target: SourceMemberTarget,
 }
@@ -71,7 +75,7 @@ pub(crate) fn declarations(
         if let Some(SourceDefinition::Canonical { source, tree }) =
             file.index().definition_of(class.constructor)
             && source == file.source()
-            && let Err(error) = collect_list(
+            && let Err(error) = collect_parameters(
                 file,
                 Declaration {
                     symbol: class.constructor,
@@ -85,7 +89,7 @@ pub(crate) fn declarations(
             diagnostics.push(error.diagnostic(file.ast()));
         }
         for method in class.methods() {
-            if let Err(error) = collect_list(file, method, None, store, &mut result) {
+            if let Err(error) = collect_parameters(file, method, None, store, &mut result) {
                 diagnostics.push(error.diagnostic(file.ast()));
             }
         }
@@ -108,7 +112,7 @@ pub(crate) fn constructor_declarations(
         return None;
     }
     let mut list = Vec::new();
-    collect_list(
+    collect_parameters(
         file,
         Declaration {
             tree,
@@ -127,7 +131,7 @@ pub(crate) fn constructor_declarations(
         .collect()
 }
 
-fn collect_list(
+fn collect_parameters(
     file: &NamedClassSource,
     callable: Declaration,
     class: Option<SymbolId>,
@@ -143,103 +147,112 @@ fn collect_list(
     let TreeKind::DefDef(def) = &definition.kind else {
         return Err(invalid(callable.tree));
     };
-    let [clause] = def.value_param_clauses.as_slice() else {
+    if class.is_some() && def.value_param_clauses.len() != 1 {
         return Ok(());
-    };
+    }
     let names = &file.named().syntax().member_names;
-    for &tree in clause {
-        let node = file.ast().try_get(tree).ok_or_else(|| invalid(tree))?;
-        let TreeKind::ValDef(val) = &node.kind else {
-            return Err(invalid(tree));
-        };
-        let (name, constructor_kind) = if class.is_some() {
-            let Some(kind) = val.constructor_parameter_kind(file.ast()) else {
-                continue;
+    for (clause_index, clause) in def.value_param_clauses.iter().enumerate() {
+        for (ordinal, &tree) in clause.iter().enumerate() {
+            let node = file.ast().try_get(tree).ok_or_else(|| invalid(tree))?;
+            let TreeKind::ValDef(val) = &node.kind else {
+                return Err(invalid(tree));
             };
-            let name = match kind {
-                ConstructorParameterKind::Plain => names.parameter_name(tree),
-                ConstructorParameterKind::Val | ConstructorParameterKind::Var
-                    if store
-                        .symbols
-                        .required_primary_clause(callable.symbol)
-                        .is_some() =>
+            let (name, constructor_kind) =
+                if class.is_some() {
+                    let Some(kind) = val.constructor_parameter_kind(file.ast()) else {
+                        continue;
+                    };
+                    let name = match kind {
+                        ConstructorParameterKind::Plain => names.parameter_name(tree),
+                        ConstructorParameterKind::Val | ConstructorParameterKind::Var
+                            if store
+                                .symbols
+                                .required_primary_clause(callable.symbol)
+                                .is_some() =>
+                        {
+                            names.value_name(tree)
+                        }
+                        _ => None,
+                    };
+                    (name, Some(kind))
+                } else if val.metadata.modifiers.contains(&Modifier::Param)
+                    && val.metadata.modifiers.iter().all(|m| {
+                        matches!(m, Modifier::Param | Modifier::Given | Modifier::Implicit)
+                    })
                 {
-                    names.value_name(tree)
-                }
-                _ => None,
-            };
-            (name, Some(kind))
-        } else if val.metadata.modifiers == [Modifier::Param] {
-            (names.parameter_name(tree), None)
-        } else {
-            continue;
-        };
-        let Some(name) = name else { continue };
-        let parameter = file
-            .index()
-            .symbol_at(source, tree)
-            .ok_or_else(|| invalid(tree))?;
-        if file.index().definition_of(parameter)
-            != Some(SourceDefinition::Canonical { source, tree })
-            || !store.symbols.contains(parameter)
-        {
-            return Err(invalid(tree));
-        }
-        let symbol = store.symbols.get(parameter);
-        let declaration = node
-            .position
-            .filter(|pos| pos.source() == source)
-            .ok_or_else(|| invalid(tree))?
-            .span()
-            .range();
-        let expected_kind = match constructor_kind {
-            Some(ConstructorParameterKind::Val | ConstructorParameterKind::Var) => {
-                SymbolKind::Field
-            }
-            _ => SymbolKind::Parameter,
-        };
-        if symbol.kind != expected_kind
-            || symbol.owner != Some(class.unwrap_or(callable.symbol))
-            || name.start() < declaration.start()
-            || name.end() > declaration.end()
-        {
-            return Err(invalid(tree));
-        }
-        let target = SourceMemberTarget {
-            source,
-            name,
-            declaration,
-        };
-        let parameter = if let (Some(class), Some(kind)) = (class, constructor_kind) {
-            let constructor = callable.symbol;
-            let formal = file
+                    (names.parameter_name(tree), None)
+                } else {
+                    continue;
+                };
+            let Some(name) = name else { continue };
+            let parameter = file
                 .index()
-                .derived_symbol_at(constructor, source, tree)
+                .symbol_at(source, tree)
                 .ok_or_else(|| invalid(tree))?;
-            if !store.symbols.contains(formal)
-                || store.symbols.get(formal).kind != SymbolKind::Parameter
-                || store.symbols.get(formal).owner != Some(constructor)
-                || file.index().definition_of(formal)
-                    != Some(SourceDefinition::Derived { source, tree })
+            if file.index().definition_of(parameter)
+                != Some(SourceDefinition::Canonical { source, tree })
+                || !store.symbols.contains(parameter)
             {
                 return Err(invalid(tree));
             }
-            ParameterDeclaration::Constructor(SourceConstructorParameter {
-                kind,
-                class,
-                constructor,
-                parameter,
-                formal,
-                target,
-            })
-        } else {
-            ParameterDeclaration::Method(SourceMethodParameter {
-                parameter,
-                method: callable.symbol,
-                target,
-            })
-        };
-        result.push(parameter);
+            let symbol = store.symbols.get(parameter);
+            let declaration = node
+                .position
+                .filter(|pos| pos.source() == source)
+                .ok_or_else(|| invalid(tree))?
+                .span()
+                .range();
+            let expected_kind = match constructor_kind {
+                Some(ConstructorParameterKind::Val | ConstructorParameterKind::Var) => {
+                    SymbolKind::Field
+                }
+                _ => SymbolKind::Parameter,
+            };
+            if symbol.kind != expected_kind
+                || symbol.owner != Some(class.unwrap_or(callable.symbol))
+                || name.start() < declaration.start()
+                || name.end() > declaration.end()
+            {
+                return Err(invalid(tree));
+            }
+            let target = SourceMemberTarget {
+                source,
+                name,
+                declaration,
+            };
+            let parameter = if let (Some(class), Some(kind)) = (class, constructor_kind) {
+                let constructor = callable.symbol;
+                let formal = file
+                    .index()
+                    .derived_symbol_at(constructor, source, tree)
+                    .ok_or_else(|| invalid(tree))?;
+                if !store.symbols.contains(formal)
+                    || store.symbols.get(formal).kind != SymbolKind::Parameter
+                    || store.symbols.get(formal).owner != Some(constructor)
+                    || file.index().definition_of(formal)
+                        != Some(SourceDefinition::Derived { source, tree })
+                {
+                    return Err(invalid(tree));
+                }
+                ParameterDeclaration::Constructor(SourceConstructorParameter {
+                    kind,
+                    class,
+                    constructor,
+                    parameter,
+                    formal,
+                    target,
+                })
+            } else {
+                ParameterDeclaration::Method(SourceMethodParameter {
+                    parameter,
+                    method: callable.symbol,
+                    clause: clause_index,
+                    ordinal,
+                    target,
+                })
+            };
+            result.push(parameter);
+        }
     }
     Ok(())
 }

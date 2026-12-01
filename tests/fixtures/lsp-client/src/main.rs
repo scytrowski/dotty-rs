@@ -68,6 +68,43 @@ fn signature_information(
     labelled_signature(method, labels)
 }
 
+fn clause_labels(clauses: &[dotty::SourceSignatureClause]) -> String {
+    clauses
+        .iter()
+        .map(|clause| {
+            let mode = match clause.kind {
+                dotty::core::MethodKind::Plain => "",
+                dotty::core::MethodKind::Implicit => "implicit ",
+                dotty::core::MethodKind::Contextual => "using ",
+            };
+            format!(
+                "({mode}{})",
+                parameter_labels(&clause.parameters).join(", ")
+            )
+        })
+        .collect()
+}
+
+fn checked_signature_information(call: &dotty::ResolvedCallSignature<'_>) -> Value {
+    // LSP 3.17 defaults an absent activeParameter to zero when parameters exist.
+    // Keep the full label, but avoid highlighting a later clause inside `()`.
+    let labels = if call.active_parameter.is_some() {
+        call.clauses
+            .iter()
+            .flat_map(|clause| parameter_labels(&clause.parameters))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let label = format!(
+        "def {}{}: {}",
+        call.name,
+        clause_labels(call.clauses),
+        type_label(call.result)
+    );
+    labelled_signature(label, labels)
+}
+
 fn constructor_information(
     usage: dotty::SourceConstructorUse,
     instance: &dotty::SourceType,
@@ -118,7 +155,7 @@ fn hover_label(info: &SourceSymbolInfo) -> String {
         SourceSymbolSignature::Value(ty) => format!("{name}: {}", type_label(ty)),
         SourceSymbolSignature::Method {
             type_parameters,
-            parameters,
+            clauses,
             result,
             ..
         } => {
@@ -143,8 +180,11 @@ fn hover_label(info: &SourceSymbolInfo) -> String {
                     .collect();
                 format!("{name}[{}]", parameters.join(", "))
             };
-            let labels = parameters.as_deref().map(parameter_labels);
-            method_label(&name, labels.as_deref(), &type_label(result))
+            format!(
+                "def {name}{}: {}",
+                clause_labels(clauses),
+                type_label(result)
+            )
         }
     }
 }
@@ -264,8 +304,14 @@ impl Workspace {
         if method == "textDocument/signatureHelp" {
             if let Some(call) = analysis.members.call_signature_at(source, pos) {
                 return Some(signature_help(
-                    signature_information(call.name, call.parameters, &type_label(call.result)),
-                    call.active_parameter,
+                    checked_signature_information(&call),
+                    call.active_parameter.map(|parameter| {
+                        call.clauses[..call.active_clause]
+                            .iter()
+                            .map(|clause| clause.parameters.len())
+                            .sum::<usize>()
+                            + parameter
+                    }),
                 ));
             }
             if let Some(ctor) = analysis

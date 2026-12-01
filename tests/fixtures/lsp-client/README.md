@@ -42,7 +42,17 @@ For `textDocument/signatureHelp`, the client passes the insertion position to
 its formal parameters, highlighting the formal bound to the written argument at the cursor.
 The stdio regression checks nested calls, a change of overload after an edit,
 and a rejected sibling call in both negotiated encodings. The request covers
-completed ordinary positional and named applications with a committed source target. For an
+completed monomorphic applications with a committed source target. Multiple
+ordinary clauses and explicit `using` clauses retain declaration order, while
+`active_clause` and its local parameter ordinal select the flat LSP parameter
+index. Hover and signature help render every clause and distinguish `()` from
+`()()`. Inside an empty list the fixture keeps the full label and sends an empty
+parameter array, avoiding LSP 3.17's fallback highlight of parameter zero. Stdio
+tests cover four arguments across three lists, overload selection after an edit,
+UTF-8/UTF-16 positions, later-clause parameter definitions/references, nested
+empty lists, and a rejected sibling followed by repair. The compiler-client
+integration additionally checks both file orders and snapshots after arena release.
+Named arguments and defaults retain their first ordinary clause subset. For an
 unfinished call the fixture keeps the parser diagnostics, then builds an
 `IncompleteCallIndex` at the end of the revision. It returns the compatible
 signatures in lookup order. When a written name selects different formal

@@ -66,7 +66,7 @@ fn method_type_positions_follow_canonical_formals_and_results() {
 }
 
 #[test]
-fn qualified_names_and_multiple_lists_have_no_simple_method_type_sites() {
+fn qualified_names_stay_unindexed_while_curried_simple_annotations_resolve() {
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
@@ -77,8 +77,13 @@ fn qualified_names_and_multiple_lists_have_no_simple_method_type_sites() {
     let arena = prepare_bodies(&sources, &mut store, defs, &packages);
     let index =
         ResolvedMemberIndex::build(&sources, &CheckedClassBodies::default(), &arena, &store);
-    for (pos, _) in text.match_indices("Base") {
-        assert!(index.method_type_at(caller.source(), pos as u32).is_none());
+    for (i, (pos, _)) in text.match_indices("Base").enumerate() {
+        let site = index.method_type_at(caller.source(), pos as u32);
+        if i < 2 {
+            assert!(site.is_none());
+        } else {
+            assert_eq!(site.unwrap().class, model.classes()[0].symbol);
+        }
     }
 }
 
@@ -302,13 +307,14 @@ fn selected_overload_retains_its_own_ordered_signature_in_either_file_order() {
             assert_eq!(&*info.name, "pick");
             let Method {
                 ty,
-                parameters: Some(params),
+                clauses,
                 result,
                 ..
             } = &info.signature
             else {
                 panic!("{info:?}")
             };
+            let params = &clauses[0].parameters;
             assert_eq!(store.symbols.info(site.symbol), &SymbolInfo::Complete(*ty));
             assert_eq!(
                 params
@@ -358,12 +364,14 @@ fn selected_overload_retains_its_own_ordered_signature_in_either_file_order() {
         assert!(empty.parameters.is_empty());
         let at = |s: &str| index.symbol_info_at(ops.source(), methods.find(s).unwrap() as u32);
         assert!(
-            matches!(&at("empty").unwrap().1.signature, Method { parameters: Some(p), result, .. } if p.is_empty() && result.ty == defs.int)
+            matches!(&at("empty").unwrap().1.signature, Method { clauses, result, .. } if clauses.len() == 1 && clauses[0].parameters.is_empty() && result.ty == defs.int)
         );
         assert!(
-            matches!(&at("plain").unwrap().1.signature, Method { parameters: None, result, .. } if result.ty == defs.boolean)
+            matches!(&at("plain").unwrap().1.signature, Method { clauses, result, .. } if clauses.is_empty() && result.ty == defs.boolean)
         );
-        assert!(at("curried").is_none());
+        assert!(
+            matches!(&at("curried").unwrap().1.signature, Method { clauses, .. } if clauses.len() == 2)
+        );
         assert!(
             index
                 .symbol_info_at(
@@ -1111,13 +1119,10 @@ fn ordinary_default_is_attached_to_the_exact_overload_and_parameter() {
         ResolvedMemberIndex::build(&sources, &CheckedClassBodies::default(), &arena, &store);
     for (i, (offset, _)) in text.match_indices("pick").enumerate() {
         let (site, info) = index.symbol_info_at(ops.source(), offset as u32).unwrap();
-        let crate::SourceSymbolSignature::Method {
-            parameters: Some(params),
-            ..
-        } = &info.signature
-        else {
+        let crate::SourceSymbolSignature::Method { clauses, .. } = &info.signature else {
             panic!()
         };
+        let params = &clauses[0].parameters;
         assert_eq!(params.len(), i + 1);
         assert_eq!(params[0].default_getter, None);
         if i == 1 {

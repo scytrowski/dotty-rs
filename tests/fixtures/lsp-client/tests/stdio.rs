@@ -2602,3 +2602,107 @@ fn structural_type_hovers_and_signature_help_follow_source_edits_in_both_encodin
         client.shutdown();
     }
 }
+
+#[test]
+fn multi_clause_signatures_navigation_and_edits_use_the_selected_overload_in_both_encodings() {
+    let methods = [
+        "class A {",
+        "  def add(a: Int)(b: Int, c: Int)(using d: Int): Int = a + b + c + d",
+        "  def add(a: Boolean)(b: Int, c: Int)(using d: Int): Int = b + c + d",
+        "  def empty()()(x: Int): Int = x",
+        "}",
+    ];
+    let run = "  def run(a: A): Int = /* 😀 */ a.add(1)(2, 3)(using 4)";
+    let nested = "  def nested(a: A): Int = a.add(1)(a.empty()()(2), 3)(using 4)";
+    let bad = "  def bad(a: A): Int = a.add(1)(false, 3)(using 4)";
+    let expected = |first: &str, active| {
+        json!({
+            "signatures":[{
+                "label":format!("def add(a: {first})(b: Int, c: Int)(using d: Int): Int"),
+                "parameters":[{"label":format!("a: {first}")},{"label":"b: Int"},{"label":"c: Int"},{"label":"d: Int"}]
+            }], "activeSignature":0,"activeParameter":active
+        })
+    };
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, &methods.join("\n"));
+        client.open(B, &format!("class B {{\n{run}\n{nested}\n{bad}\n}}"));
+        let bad_start = token_column(enc, bad, "false");
+        client.diagnostics(B, 1, json!([{
+            "range":range(3,bad_start,bad_start+5),"severity":1,"source":"dotty",
+            "code":"typer.application_argument_type_mismatch","message":"Expected Int, found Boolean"
+        }]));
+        for (token, active) in [("1)", 0), ("2,", 1), ("3)", 2), ("4)", 3)] {
+            assert_eq!(
+                client.signature_help(B, 1, token_column(enc, run, token)),
+                expected("Int", active)
+            );
+        }
+        assert_eq!(client.signature_help(B, 3, bad_start), Value::Null);
+        assert_eq!(
+            client.hover(B, 1, token_column(enc, run, "add"))["contents"]["value"],
+            "def add(a: Int)(b: Int, c: Int)(using d: Int): Int"
+        );
+        for (line, formal, read_token) in [(1, "d: Int", "+ d"), (2, "d: Int", "+ d")] {
+            let declaration = token_column(enc, methods[line], formal);
+            let read = token_column(enc, methods[line], read_token) + 2;
+            assert_eq!(
+                client.references(A, line, read, true),
+                json!([
+                    {"uri":A,"range":range(line,declaration,declaration+1)},
+                    {"uri":A,"range":range(line,read,read+1)}
+                ])
+            );
+            assert_eq!(
+                client.request(
+                    "textDocument/definition",
+                    json!({
+                        "textDocument":{"uri":A},"position":{"line":line,"character":read}
+                    })
+                ),
+                json!([{
+                    "originSelectionRange":range(line,read,read+1),"targetUri":A,
+                    "targetRange":range(line,declaration,declaration+formal.len()),
+                    "targetSelectionRange":range(line,declaration,declaration+1)
+                }])
+            );
+        }
+        let empty = token_column(enc, nested, "empty()()");
+        for offset in [6, 8] {
+            // No later parameter is highlighted while the cursor is inside `()`.
+            assert_eq!(
+                client.signature_help(B, 2, empty + offset),
+                json!({
+                    "signatures":[{"label":"def empty()()(x: Int): Int","parameters":[]}],"activeSignature":0
+                })
+            );
+        }
+        assert_eq!(
+            client.signature_help(B, 2, empty + 10),
+            json!({
+                "signatures":[{"label":"def empty()()(x: Int): Int","parameters":[{"label":"x: Int"}]}],
+                "activeSignature":0,"activeParameter":0
+            })
+        );
+        assert_eq!(
+            client.signature_help(B, 2, token_column(enc, nested, ", 3") + 2),
+            expected("Int", 2)
+        );
+        client.edit(B, 2, range(3, bad_start, bad_start + 5), "2");
+        client.diagnostics(B, 2, json!([]));
+        assert_eq!(client.signature_help(B, 3, bad_start), expected("Int", 1));
+        let first = token_column(enc, run, "1)");
+        client.edit(B, 3, range(1, first, first + 1), "true");
+        client.diagnostics(B, 3, json!([]));
+        let edited = run.replace("add(1)", "add(true)");
+        assert_eq!(
+            client.hover(B, 1, token_column(enc, &edited, "add"))["contents"]["value"],
+            "def add(a: Boolean)(b: Int, c: Int)(using d: Int): Int"
+        );
+        assert_eq!(
+            client.signature_help(B, 1, token_column(enc, &edited, "4)")),
+            expected("Boolean", 3)
+        );
+        client.shutdown();
+    }
+}

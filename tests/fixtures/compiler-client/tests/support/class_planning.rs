@@ -2216,7 +2216,7 @@ fn source_construction_matches_the_emitted_allocation_and_constructor_in_both_or
                 panic!("expected build code")
             };
             // new, dup, iload_1, invokespecial, invokevirtual, ireturn
-            let [0xbb, ch, cl, 0x59, 0x1b, 0xb7, mh, ml, 0xb6, _, _, 0xac] = &code.code[..] else {
+            let [0xbb, ch, cl, 0x59, 0x1b, 0xb7, mh, ml, 0xb6, _, _, 0xac] = code.code else {
                 panic!("unexpected build code: {:?}", code.code)
             };
             let cp = |hi, lo| ConstantPoolIndex(u16::from_be_bytes([hi, lo]));

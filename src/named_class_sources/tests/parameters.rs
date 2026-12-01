@@ -42,12 +42,17 @@ fn overloaded_methods_own_their_exact_parameter_declarations_before_body_checkin
     assert_eq!(parameters.len(), 2);
     assert_ne!(parameters[0].parameter, parameters[1].parameter);
     assert_ne!(parameters[0].method, parameters[1].method);
-    for name in ["x:", "y:", "z:"] {
-        assert!(
-            index
-                .parameter_at(file.source(), text.find(name).unwrap() as u32)
-                .is_none()
-        );
+    assert!(
+        index
+            .parameter_at(file.source(), text.find("x:").unwrap() as u32)
+            .is_none()
+    );
+    let method = file.classes()[0].methods().nth(2).unwrap().symbol;
+    for (name, clause) in [("y:", 0), ("z:", 1)] {
+        let p = index
+            .parameter_at(file.source(), text.find(name).unwrap() as u32)
+            .unwrap();
+        assert_eq!((p.method, p.clause, p.ordinal), (method, clause, 0));
     }
 }
 

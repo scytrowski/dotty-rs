@@ -28,7 +28,7 @@ struct IndexedFile {
     construction_arguments: HashMap<u32, crate::ResolvedConstructionArguments>,
     calls: Vec<ResolvedSourceCall>,
     resolved_arguments: HashMap<u32, crate::ResolvedCallArguments>,
-    argument_bindings: HashMap<u32, crate::core::NamedCallBinding>,
+    first_arguments: HashMap<u32, u32>,
     fields: Vec<ResolvedFieldAccess>,
     field_declarations: Vec<(SymbolId, SourceMemberTarget)>,
     method_declarations: Vec<(SymbolId, SourceMethodTarget)>,
@@ -48,7 +48,7 @@ pub struct ResolvedSourceParent {
 }
 
 /// Selected declaration and argument-to-parameter correspondence for a checked
-/// ordinary call. All names and types borrow the retained revision index.
+/// monomorphic method call. All names and types borrow the retained revision index.
 #[derive(Debug)]
 pub struct ResolvedCallSignature<'a> {
     /// Exact source overload, its written use, and its declaration.
@@ -57,15 +57,19 @@ pub struct ResolvedCallSignature<'a> {
     pub name: &'a str,
     /// Completed method type in the original semantic arena.
     pub ty: crate::core::TypeId,
-    /// Formal names and types in declaration order.
+    /// All value clauses of the selected declaration, in declaration order.
+    pub clauses: &'a [crate::SourceSignatureClause],
+    /// Zero-based declaration clause selected by the written argument list.
+    pub active_clause: usize,
+    /// Formal names and types of the active clause in declaration order.
     pub parameters: &'a [crate::SourceSignatureParameter],
     /// Omitted formals with their canonical getters in declaration order. Empty when all were supplied.
-    pub defaulted: &'a [crate::core::DefaultedArgument],
+    pub defaulted: &'a [crate::ResolvedDefaultArgument],
     /// Explicit or inferred result of the selected declaration.
     pub result: &'a crate::SourceType,
     /// Parentheses and argument expression ranges in the calling file.
     pub arguments: &'a crate::parser::CallArgumentList,
-    /// Zero-based formal ordinal for the written operand at the cursor.
+    /// Zero-based formal ordinal within the active clause for the written operand at the cursor.
     /// An empty clause has no active parameter.
     pub active_parameter: Option<usize>,
 }
@@ -357,46 +361,79 @@ impl ResolvedMemberIndex {
             }
             let mut calls = Vec::new();
             let mut resolved_arguments = HashMap::new();
-            let mut argument_bindings = HashMap::new();
+            let mut first_arguments = HashMap::new();
+            let mut base_calls = HashMap::new();
             // A target navigation error is reported once when visiting its file.
             for site in sources
                 .calls_in_file(file, navigation, bodies, typed_ast, store)
                 .flatten()
             {
                 let call = site.call;
-                let binding = site.binding;
-                // The closing parenthesis identifies this exact list even for nested calls.
-                if let Some(arguments) = file
-                    .ast()
-                    .get(site.tree)
-                    .position
-                    .and_then(|p| p.span().range().end().checked_sub(1))
-                    .and_then(|end| file.named().syntax().call_arguments.at(end))
-                    .and_then(|list| {
-                        crate::ResolvedCallArguments::capture(
-                            call,
-                            list,
-                            method_formals.get(&call.method).map_or(&[], Vec::as_slice),
-                            binding,
-                            store,
-                        )
-                    })
-                {
-                    argument_labels.extend(arguments.written.iter().filter_map(|arg| {
-                        let span = SourceSpan::new(file.source(), Span::without_point(arg.label?));
-                        Some((span, ParameterDeclaration::Method(arg.parameter)))
-                    }));
-                    resolved_arguments.insert(call.origin.span().range().start(), arguments);
-                }
+                base_calls.insert(site.tree, call);
                 index
                     .references
                     .entry(call.method)
                     .or_default()
                     .push(call.origin);
-                if let Some(binding) = binding {
-                    argument_bindings.insert(call.origin.span().range().start(), binding.clone());
-                }
                 calls.push(call);
+            }
+            for (tree, node) in file.ast().iter() {
+                if !matches!(node.kind, crate::core::TreeKind::Apply(_)) {
+                    continue;
+                }
+                let Some(span) = node.position.filter(|p| p.source() == file.source()) else {
+                    continue;
+                };
+                let Some(list) = span
+                    .span()
+                    .range()
+                    .end()
+                    .checked_sub(1)
+                    .and_then(|end| file.named().syntax().call_arguments.at(end))
+                    .filter(|list| list.application == tree)
+                else {
+                    continue;
+                };
+                let Some(bindings) = navigation
+                    .class_at(span.span().range().start())
+                    .and_then(|owner| bodies.bindings(owner))
+                else {
+                    continue;
+                };
+                let Some(checked) = crate::source_call_bindings::checked_application(
+                    tree,
+                    file.source(),
+                    file.ast(),
+                    typed_ast,
+                    bindings,
+                    store,
+                ) else {
+                    continue;
+                };
+                let Some(&call) = base_calls
+                    .get(&checked.first)
+                    .filter(|call| call.method == checked.method)
+                else {
+                    continue;
+                };
+                let Some(arguments) = crate::ResolvedCallArguments::capture(
+                    call,
+                    checked.clause,
+                    list,
+                    method_formals.get(&call.method).map_or(&[], Vec::as_slice),
+                    checked.binding,
+                    store,
+                ) else {
+                    continue;
+                };
+                argument_labels.extend(arguments.written.iter().filter_map(|arg| {
+                    let span = SourceSpan::new(file.source(), Span::without_point(arg.label?));
+                    Some((span, ParameterDeclaration::Method(arg.parameter)))
+                }));
+                if checked.clause == 0 {
+                    first_arguments.insert(call.origin.span().range().start(), list.range.start());
+                }
+                resolved_arguments.insert(list.range.start(), arguments);
             }
             // An outer call can have labels on both sides of a nested call.
             argument_labels.sort_unstable_by_key(|(span, _)| span.span().range().start());
@@ -504,7 +541,7 @@ impl ResolvedMemberIndex {
                     argument_labels,
                     calls,
                     resolved_arguments,
-                    argument_bindings,
+                    first_arguments,
                     fields,
                     field_declarations,
                     method_declarations,
@@ -621,9 +658,7 @@ impl ResolvedMemberIndex {
         let list = file.call_arguments.at(offset)?;
         let args = file.construction_arguments.get(&list.range.start())?;
         let crate::SourceSymbolSignature::Method {
-            parameters: Some(parameters),
-            result,
-            ..
+            clauses, result, ..
         } = &self
             .signatures
             .get(&args.construction.constructor)?
@@ -631,6 +666,13 @@ impl ResolvedMemberIndex {
         else {
             return None;
         };
+        let [clause] = &**clauses else {
+            return None;
+        };
+        if clause.kind != crate::core::MethodKind::Plain {
+            return None;
+        }
+        let parameters = &clause.parameters;
         let active_parameter = if args.written.is_empty() {
             None
         } else {
@@ -660,13 +702,14 @@ impl ResolvedMemberIndex {
             .filter(|p| p.origin.span().range().contains(offset))
     }
 
-    /// Looks up the innermost parenthesized application at a UTF-8 insertion
-    /// position. Requires a committed direct call to a source method with one
-    /// plain clause, no type parameters, and a retained signature. Omitted arguments require a checked default binding. A position immediately after a comma selects the next written operand.
-    /// Named arguments use the correspondence committed by the typer.
-    /// An empty `()` returns a signature without an active parameter. A trailing
-    /// comma without another argument, an unsupported or rejected inner call,
-    /// and positions outside the list yield `None`. Performs no further typing.
+    /// Looks up the innermost complete method argument list at this UTF-8
+    /// insertion offset using committed clause bindings. Covers monomorphic
+    /// source methods with ordinary, implicit and explicit contextual clauses.
+    /// The active parameter is local to `active_clause`; all declaration clauses
+    /// are retained for presentation. Empty written lists have no active parameter.
+    /// Named argument ordinals and omitted getters come from the typer's bindings.
+    /// Missing, rejected, unfinished or unsupported calls yield `None`.
+    /// Performs no further typing and borrows only the retained revision index.
     pub fn call_signature_at(
         &self,
         source: SourceId,
@@ -674,15 +717,13 @@ impl ResolvedMemberIndex {
     ) -> Option<ResolvedCallSignature<'_>> {
         let file = self.files.get(&source)?;
         let arguments = file.call_arguments.at(offset)?;
-        if !arguments.regular {
-            return None;
-        }
-        let call = *self.call_at(source, arguments.callee?.start())?;
+        let resolved = file.resolved_arguments.get(&arguments.range.start())?;
+        let call = resolved.call;
         let info = self.signatures.get(&call.method)?;
         let crate::SourceSymbolSignature::Method {
             ty,
             type_parameters,
-            parameters: Some(parameters),
+            clauses,
             result,
         } = &info.signature
         else {
@@ -691,24 +732,25 @@ impl ResolvedMemberIndex {
         if !type_parameters.is_empty() {
             return None;
         }
-        let written = arguments.argument_index(offset);
-        let binding = file.argument_bindings.get(&arguments.callee?.start());
-        let defaulted = binding.map_or(&[][..], |b| &*b.defaulted);
-        if arguments.arguments.len() + defaulted.len() != parameters.len()
-            || (!arguments.arguments.is_empty() && written.is_none())
-        {
-            return None;
-        }
-        let active_parameter = match (written, binding) {
-            (Some(i), Some(b)) => Some(*b.written_to_formal.get(i)?),
-            (Some(i), None) if arguments.positional => Some(i),
-            (None, _) => None,
-            _ => return None,
+        let clause = clauses.get(resolved.clause)?;
+        let parameters = &clause.parameters;
+        let active_parameter = if arguments.arguments.is_empty() {
+            None
+        } else {
+            Some(
+                resolved
+                    .written
+                    .get(arguments.argument_index(offset)?)?
+                    .ordinal,
+            )
         };
+        let defaulted = &resolved.defaulted;
         Some(ResolvedCallSignature {
             call,
             name: &info.name,
             ty: *ty,
+            clauses,
+            active_clause: resolved.clause,
             parameters,
             result,
             arguments,
@@ -718,9 +760,10 @@ impl ResolvedMemberIndex {
     }
 
     /// Returns written argument ranges and canonical formals for the checked
-    /// call whose callee token contains this UTF-8 byte offset. Both files must
-    /// be indexed in the same revision. Requires a direct call to a source method
-    /// with one strict ordinary value clause. Rejected and unfinished calls yield
+    /// call whose callee token contains this UTF-8 byte offset. Returns the first
+    /// written clause; use [`Self::call_clause_arguments_at`] for a later list.
+    /// Both files must be indexed in the same revision. Requires a committed
+    /// direct monomorphic source method application. Rejected and unfinished calls yield
     /// `None`. The result borrows the index and does not require the semantic arenas.
     pub fn call_arguments_at(
         &self,
@@ -730,8 +773,24 @@ impl ResolvedMemberIndex {
         let call = self.call_at(source, offset)?;
         self.files
             .get(&source)?
-            .resolved_arguments
+            .first_arguments
             .get(&call.origin.span().range().start())
+            .and_then(|start| self.files.get(&source)?.resolved_arguments.get(start))
+    }
+
+    /// Arguments of the innermost complete method argument list at this UTF-8
+    /// insertion offset. The returned clause ordinal and parameters come from
+    /// committed source-to-typed bindings. Includes explicit contextual lists.
+    /// Missing, rejected, unfinished or unsupported applications yield `None`.
+    /// The result borrows only this revision's retained index.
+    pub fn call_clause_arguments_at(
+        &self,
+        source: SourceId,
+        offset: u32,
+    ) -> Option<&crate::ResolvedCallArguments> {
+        let file = self.files.get(&source)?;
+        let list = file.call_arguments.at(offset)?;
+        file.resolved_arguments.get(&list.range.start())
     }
 
     /// Looks up a written callee token by half-open UTF-8 byte offset.
@@ -762,7 +821,7 @@ impl ResolvedMemberIndex {
     /// Finds a method parameter at its declaration, a committed bare read, or
     /// an exact argument label at a checked call to that overload.
     /// Includes unused declarations and successful members of a partial body.
-    /// Only ordinary parameters of class methods with one value list are indexed.
+    /// Covers named parameters across ordinary, implicit and contextual method clauses.
     /// Supply a UTF-8 byte offset from this revision; the token end is exclusive.
     pub fn parameter_at(&self, source: SourceId, offset: u32) -> Option<SourceMethodParameter> {
         match self.parameter_site_at(source, offset)?.1 {

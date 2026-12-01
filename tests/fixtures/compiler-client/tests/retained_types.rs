@@ -81,13 +81,12 @@ fn structural_signatures_and_selected_overloads_outlive_analysis_in_either_order
             .unwrap();
         assert_ne!(selected.symbol, other.symbol);
         let SourceSymbolSignature::Method {
-            parameters: Some(parameters),
-            result,
-            ..
+            clauses, result, ..
         } = &signature.signature
         else {
             panic!()
         };
+        let parameters = &clauses[0].parameters;
         assert_eq!(&*parameters[0].ty.as_named().unwrap().name, "Int");
         let SourceTypeKind::Applied {
             constructor,
@@ -112,12 +111,13 @@ fn structural_signatures_and_selected_overloads_outlive_analysis_in_either_order
             let SourceSymbolSignature::Method {
                 ty,
                 type_parameters,
-                parameters: Some(parameters),
+                clauses,
                 result,
             } = &info.signature
             else {
                 panic!()
             };
+            let parameters = &clauses[0].parameters;
             let [parameter] = &**type_parameters else {
                 panic!()
             };
