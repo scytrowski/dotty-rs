@@ -3664,3 +3664,265 @@ fn receiver_adapted_argument_and_bound_diagnostics_clear_after_repair() {
         }
     }
 }
+
+#[test]
+fn generic_constructor_signatures_navigation_and_inference_refresh_in_both_orders() {
+    let provider = "class Box[T](val value: T)";
+    for enc in ["utf-8", "utf-16"] {
+        for (box_uri, use_uri) in [
+            ("file:///first/Box.scala", "file:///second/Use.scala"),
+            ("file:///second/Box.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![box_uri, use_uri]);
+            let mut docs = [(box_uri, provider), (use_uri, "class Use {}")];
+            docs.sort_by_key(|(uri, _)| *uri);
+            for (uri, text) in docs {
+                client.open(uri, text);
+            }
+            let explicit = "  def explicit(): Any = /* 😀 */ new Box[Int](7)";
+            let inferred = "  def inferred(): Any = new Box(8)";
+            let truth = "  def truth(): Any = new Box[Boolean](true)";
+            let read = "  def read(): Int = new Box[Int](9).value";
+            let text = ["class Use {", explicit, inferred, truth, read, "}"].join("\r\n");
+            client.edit(use_uri, 2, range(0, 0, "class Use {}".len()), &text);
+            client.diagnostics(use_uri, 2, json!([]));
+            for (line, source, argument, ty) in [
+                (1, explicit, "7)", "Int"),
+                (2, inferred, "8)", "Int"),
+                (3, truth, "true)", "Boolean"),
+                (4, read, "9)", "Int"),
+            ] {
+                let help =
+                    client.signature_help(use_uri, line, token_column(enc, source, argument));
+                assert_eq!(
+                    help,
+                    json!({"signatures":[{"label":format!("new Box[{ty}](val value: {ty})"),"parameters":[{"label":format!("val value: {ty}")}]}],"activeSignature":0,"activeParameter":0})
+                );
+                let at = token_column(enc, source, "Box");
+                let definition = client.request(
+                    "textDocument/definition",
+                    json!({"textDocument":{"uri":use_uri},"position":{"line":line,"character":at}}),
+                );
+                assert_eq!(
+                    definition,
+                    json!([{"originSelectionRange":range(line,at,at+3),"targetUri":box_uri,"targetSelectionRange":range(0,6,9),"targetRange":range(0,0,provider.len())}])
+                );
+            }
+            assert_eq!(
+                client.hover(use_uri, 4, token_column(enc, read, "value"))["contents"]["value"],
+                "value: Int"
+            );
+            assert_eq!(
+                client
+                    .references(box_uri, 0, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4
+            );
+            let changed = explicit.replace("Box[Int](7)", "Box[Boolean](true)");
+            client.edit(
+                use_uri,
+                3,
+                range(
+                    1,
+                    0,
+                    if enc == "utf-8" {
+                        explicit.len()
+                    } else {
+                        explicit.encode_utf16().count()
+                    },
+                ),
+                &changed,
+            );
+            client.diagnostics(use_uri, 3, json!([]));
+            assert_eq!(
+                client.signature_help(use_uri, 1, token_column(enc, &changed, "true)"))["signatures"]
+                    [0]["label"],
+                "new Box[Boolean](val value: Boolean)"
+            );
+            let at = token_column(enc, inferred, "8)");
+            client.edit(use_uri, 4, range(2, at, at + 1), "false");
+            client.diagnostics(use_uri, 4, json!([]));
+            assert_eq!(
+                client.signature_help(use_uri, 2, at)["signatures"][0]["label"],
+                "new Box[Boolean](val value: Boolean)"
+            );
+            assert_eq!(
+                client.hover(use_uri, 4, token_column(enc, read, "value"))["contents"]["value"],
+                "value: Int"
+            );
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn unfinished_generic_constructor_help_tracks_all_four_slots_and_closed_revisions() {
+    let provider = "class Box[T](val first: T, second: Int, val third: T, var fourth: Int)";
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, provider);
+        let good = "  def good(): Int = new Box[Int](1,2,3,4).first";
+        let mut previous = String::new();
+        for (i, (expression, ty, slot, closed)) in [
+            ("new Box[Int](7,1,8,2)", "Int", 3, true),
+            ("new Box[Int](", "Int", 0, false),
+            ("new Box[Int](7,", "Int", 1, false),
+            ("new Box[Int](7,1,", "Int", 2, false),
+            ("new Box[Int](7,1,8,", "Int", 3, false),
+            ("new Box[Boolean](true,1,false,", "Boolean", 3, false),
+            ("new Box[Boolean](true,1,false,2)", "Boolean", 3, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = format!("  def editing(): Any = /* 😀 */ {expression}");
+            let version = i as i32 + 1;
+            if i == 0 {
+                client.open(B, &format!("class Use {{\r\n{good}\r\n{line}\r\n}}"));
+            } else {
+                client.edit(
+                    B,
+                    version,
+                    range(
+                        2,
+                        0,
+                        if enc == "utf-8" {
+                            previous.len()
+                        } else {
+                            previous.encode_utf16().count()
+                        },
+                    ),
+                    &line,
+                );
+            }
+            if closed {
+                client.diagnostics(B, version, json!([]));
+            } else {
+                expect_missing_argument(&mut client, version);
+            }
+            let start = token_column(enc, &line, expression);
+            let cursor = start + expression.len() - usize::from(closed);
+            let help = client.signature_help(B, 2, cursor);
+            assert_eq!(
+                help["signatures"][0],
+                json!({"label":format!("new Box[{ty}](val first: {ty}, second: Int, val third: {ty}, var fourth: Int)"),"parameters":[{"label":format!("val first: {ty}")},{"label":"second: Int"},{"label":format!("val third: {ty}")},{"label":"var fourth: Int"}]})
+            );
+            assert_eq!(help["activeParameter"], slot);
+            let name = start + 4;
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":B},"position":{"line":2,"character":name}}),
+            );
+            assert_eq!(definition.is_null(), !closed);
+            assert_eq!(
+                client.hover(B, 1, token_column(enc, good, ".first") + 1)["contents"]["value"],
+                "first: Int"
+            );
+            assert_eq!(
+                client.references(A, 0, 6, false).as_array().unwrap().len(),
+                if closed { 2 } else { 1 }
+            );
+            previous = line;
+        }
+        let raw = "  def editing(): Any = /* 😀 */ new Box(";
+        client.edit(
+            B,
+            8,
+            range(
+                2,
+                0,
+                if enc == "utf-8" {
+                    previous.len()
+                } else {
+                    previous.encode_utf16().count()
+                },
+            ),
+            raw,
+        );
+        expect_missing_argument(&mut client, 8);
+        assert_eq!(
+            client.signature_help(
+                B,
+                2,
+                if enc == "utf-8" {
+                    raw.len()
+                } else {
+                    raw.encode_utf16().count()
+                }
+            ),
+            Value::Null
+        );
+        client.shutdown();
+    }
+}
+
+#[test]
+fn generic_constructor_argument_and_bound_diagnostics_clear_after_repair() {
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, expression, token, message, code) in [
+            (
+                "class Box[T](val value: T)",
+                "new Box[Int](false)",
+                "false",
+                "Expected Int, found Boolean",
+                Some("typer.application_argument_type_mismatch"),
+            ),
+            (
+                "class Box[T <: Int](val value: T)",
+                "new Box[Boolean](false)",
+                "Boolean",
+                "Type argument violates its declared bound",
+                None,
+            ),
+            (
+                "class Box[T](val value: T)",
+                "new Box[Int, Boolean](7)",
+                "Box[Int, Boolean]",
+                "Expected 1 constructor type argument, got 2",
+                None,
+            ),
+        ] {
+            let mut client = Client::start(enc, vec![A]);
+            client.open(A, provider);
+            let good = "  def good(): Int = new Box[Int](7).value";
+            let line = format!("  def bad(): Any = /* 😀 */ {expression}");
+            client.open(B, &format!("class Use {{\r\n{good}\r\n{line}\r\n}}"));
+            let start = token_column(enc, &line, token);
+            let mut diagnostic = json!({"range":range(2,start,start+token.len()),"severity":1,"source":"dotty","message":message});
+            if let Some(code) = code {
+                diagnostic["code"] = json!(code);
+            }
+            client.diagnostics(B, 1, json!([diagnostic]));
+            assert_eq!(
+                client.signature_help(
+                    B,
+                    2,
+                    token_column(
+                        enc,
+                        &line,
+                        if expression.contains("false") {
+                            "false"
+                        } else {
+                            "7)"
+                        }
+                    )
+                ),
+                Value::Null
+            );
+            assert_eq!(
+                client.hover(B, 1, token_column(enc, good, "value"))["contents"]["value"],
+                "value: Int"
+            );
+            let at = token_column(enc, &line, expression);
+            client.edit(B, 2, range(2, at, at + expression.len()), "new Box[Int](8)");
+            client.diagnostics(B, 2, json!([]));
+            assert_eq!(
+                client.signature_help(B, 2, at + "new Box[Int](".len())["signatures"][0]["label"],
+                "new Box[Int](val value: Int)"
+            );
+            client.shutdown();
+        }
+    }
+}

@@ -95,8 +95,14 @@ fn foreign_generic_constructor_keeps_bound_and_arity_errors_typed() {
         );
         assert!(crate::typer_error_span_with(bound, |_| None).is_none());
         assert!(
-            matches!(arity, TyperError::ConstructorTargetGenericArityMismatch { class, expected:1, actual:2 } if *class == provider.classes()[0].symbol),
+            matches!(arity, TyperError::ConstructorTypeArgumentArityMismatch { constructor, expected:1, actual:2, source, .. } if *constructor == provider.classes()[0].constructor && *source == caller.source()),
             "{arity:?}"
+        );
+        let span = crate::typer_error_span(arity, caller.ast()).unwrap();
+        let range = span.span().range();
+        assert_eq!(
+            &text[range.start() as usize..range.end() as usize],
+            "Limited[Int, Boolean]"
         );
     }
 }

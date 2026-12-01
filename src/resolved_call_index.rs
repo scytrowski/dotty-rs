@@ -713,7 +713,7 @@ impl ResolvedMemberIndex {
 
     /// Returns the selected primary signature for [`Self::primary_constructor_arguments_at`].
     /// Generic allocations retain the typer's concrete substitution; original
-    /// declaration signatures remain available through `symbol_info_at`.
+    /// declaration queries keep their original parameter types.
     /// Parameters follow declaration order. The active parameter is the formal ordinal
     /// of the operand at the cursor, including for reordered parent arguments.
     pub fn primary_constructor_signature_at(

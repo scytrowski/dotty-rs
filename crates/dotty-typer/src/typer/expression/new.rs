@@ -102,7 +102,30 @@ impl SourceTyper<'_> {
         let type_context = self.expression_type_context(context)?;
         let instance_type =
             self.type_of_tpt_inner_journaled(new.tpt, type_context, info_journal)?;
-        let class = self.instantiable_class_of_type(instance_type, info_journal)?;
+        let class = self
+            .instantiable_class_of_type(instance_type, info_journal)
+            .map_err(|error| {
+                // Type-only discovery has no source site. At a written generic New
+                // retain the same expected/actual counts in its positioned ADT.
+                if let TyperError::ConstructorTargetGenericArityMismatch {
+                    class,
+                    expected,
+                    actual,
+                } = error
+                    && actual > 0
+                    && let Some(primary) = self.store.source_primary_constructor(class)
+                {
+                    TyperError::ConstructorTypeArgumentArityMismatch {
+                        source: self.source,
+                        tree_index: tree.index(),
+                        constructor: primary.constructor,
+                        expected,
+                        actual,
+                    }
+                } else {
+                    error
+                }
+            })?;
         self.ensure_constructor_class_info(class, info_journal)?;
         let typed_tpt = self.reify_constructor_type_tree(new.tpt, instance_type, new_mappings)?;
         Ok(

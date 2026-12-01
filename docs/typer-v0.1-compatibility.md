@@ -2646,6 +2646,11 @@ retain bound and value-argument checks, and work independently of input order.
 Constructor bound diagnostics locate a written type argument when that exact
 source application is available; inferred-bound failures locate the call.
 Missing or inconsistent source trees never manufacture a location.
+Written explicit target-arity failures retain the canonical constructor and
+counts in `ConstructorTypeArgumentArityMismatch` at the source `New` type;
+type-only discovery retains `ConstructorTargetGenericArityMismatch` without
+inventing a location.
+
 Raw `new Box(7)` also uses the existing operand-driven inference across files.
 `SourceTypedIndex::constructor_instantiation` retains the exact primary callee,
 allocation, original Poly binder, ordered arguments, substituted callable and
@@ -2684,3 +2689,15 @@ fields, methods and parent views without rewriting declaration signatures;
 raw source generic receivers remain explicitly unsupported. This applies to
 the existing bounded source generic subset, not arbitrary higher-kinded or
 binary generic instantiation.
+
+### Generic constructor client validation
+
+The standalone compiler-client test `generic_constructor_api` depends only on
+`dotty` and exercises explicit/inferred construction, concrete retained types,
+canonical formals, four provisional positions, typed value/bound/arity errors
+and repair in both file orders. The LSP stdio tests cover the corresponding
+protocol behavior, edits, UTF-8/UTF-16, emoji and CRLF. The pinned Scala 3.9.0
+compiler at revision `777528f19a58e794c9954a42f433373472ec57f8`
+accepts the two-file Box/Four/Limited positive cases in both source orders and
+rejects wrong value, bound and type-arity controls. This evidence concerns the
+source frontend; generic JVM class emission is outside this increment.

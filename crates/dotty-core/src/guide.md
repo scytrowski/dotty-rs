@@ -22,7 +22,8 @@ assert!(packages.is_empty());
 ```
 
 [`SemanticStore::checkpoint`] and [`SemanticStore::rollback_to`] undo new
-semantic allocations, default-getter relations and source class parameter records. They
+semantic allocations, default-getter relations, source constructor registrations
+and source class parameter records. They
 do not generally restore arbitrary edits to pre-existing symbols and scopes.
 A transaction that changes existing entries needs its own journal; naming and
 typing maintain such phase-specific state. Syntax arenas and [`Packages`]
@@ -85,3 +86,11 @@ signature from the type adapted to that receiver, before a method's own type
 arguments are applied. Consumers authenticate the source-to-typed reference
 and its target before using this evidence; a symbol alone cannot distinguish
 `Box[Int]` and `Box[Boolean]` uses.
+
+Naming also registers [`SourcePrimaryConstructor`] through
+[`SemanticStore::record_source_primary_constructor`]. Its constructor-owned
+parameters correspond by ordinal to the separately registered class-owned
+parameters. Consumers in another source unit can use this canonical relationship
+without inspecting the provider's AST. Registration validates owners, kinds,
+origins and counts, is idempotent for identical data, and rolls back with the
+store. It does not complete signatures or establish callable/argument support.

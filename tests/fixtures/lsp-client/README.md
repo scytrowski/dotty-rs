@@ -292,3 +292,15 @@ or bound errors followed by repair. They run in UTF-8/UTF-16 with emoji and CRLF
 Successful siblings retain hover and navigation; unfinished candidates never
 become committed definition/reference sites. Closing the edited call selects
 the checked view with the same concrete signature.
+
+Generic primary constructors now use the same typed frontend evidence across
+files. Checked signature help reads `construction_signature_at`; unfinished
+explicit allocations read `primary_constructor_at`. The fixture renders copied
+concrete parameters and applied instance types without substituting class or
+constructor binders. Protocol tests exercise both URI orders, explicit and
+inferred instantiation, definition/references, concrete field hover, four
+parameter positions, Int-to-Boolean edits, UTF-8/UTF-16, emoji and CRLF. Failed
+value, bound and explicit type-arity checks retain typed diagnostics with exact
+ranges and clear after repair. Raw generic unfinished calls provide no help;
+provisional allocations contribute no committed definition or references.
+Constructor diagnostic wording belongs to this fixture, not the semantic ADT.

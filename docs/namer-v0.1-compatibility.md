@@ -197,3 +197,14 @@ typer milestone, with the deferred work above kept explicit at that revision.
 The implemented typer now consumes and extends the shared contracts; its
 [compatibility document](typer-v0.1-compatibility.md) records subsequent supported
 increments. Neither gate claims complete Scala 3.9 source support.
+
+### Canonical source primary constructor metadata
+
+Naming registers the exact primary constructor and declaration-ordered
+constructor-owned type parameters in the shared semantic store. Its class-owned
+parameters are registered separately, with the original variance. The ordinal
+relationship comes from the same source trees; consumers do not reconstruct it
+from names or allocation order. Both records participate in store rollback.
+`RequiredPrimaryClause` records the required ordinary value-list shape for both
+monomorphic and polymorphic primaries. It is not proof of named generic argument
+support, completed signatures or backend support.
