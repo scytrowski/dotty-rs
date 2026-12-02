@@ -452,3 +452,6 @@ mod comparison_call_arguments;
 
 #[path = "support/short_circuit_call_arguments.rs"]
 mod short_circuit_call_arguments;
+
+#[path = "support/if_call_arguments.rs"]
+mod if_call_arguments;
