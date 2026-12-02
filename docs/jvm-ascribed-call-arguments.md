@@ -60,3 +60,6 @@ The full strict expression target passed 224 tests in 461.08 seconds locally
 with pinned Scala/JDK and serial libtest execution during the validation rerun.
 Only its measured estimate and derived totals change. Local tests use
 opt-level=1/debug=0; this is a validation timing, not a performance comparison.
+
+Int bitwise conjunction now composes with the argument subset through
+[the mask argument extension](jvm-int-mask-call-arguments.md).

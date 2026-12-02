@@ -58,3 +58,6 @@ minimum Int divided by -1, division by zero before invocation, null receivers,
 and exact argument order. The actual Rust paired output is reconstructed from
 isolated TASTy;
 Scala-produced reference fixtures alone do not establish this guarantee.
+
+Int bitwise conjunction now composes with the argument subset through
+[the mask argument extension](jvm-int-mask-call-arguments.md).

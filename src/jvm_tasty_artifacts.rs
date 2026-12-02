@@ -208,7 +208,7 @@ pub fn emit_paired_jvm_tasty_class(
 ///
 /// Direct sibling calls also support one or two Int/Boolean/Long/Float/Double
 /// arguments, each a literal, direct caller formal, private current-this primitive
-/// field read, or canonical Int arithmetic (+, -, *, /, %) over Int
+/// field read, or canonical Int arithmetic/bitwise conjunction (+, -, *, /, %, &) over Int
 /// literal/formal/field leaves, or Boolean !, &, |, ^, && and || trees over Boolean
 /// literal/formal/field leaves. Int <, <=, >, >=, ==, != and Boolean ==, != may
 /// compose with these trees, preserving short-circuit RHS evaluation and exception
@@ -249,7 +249,8 @@ pub fn emit_paired_jvm_tasty_class(
 /// with bounded conditions/branches and nested If values. Exact unqualified
 /// primitive ascriptions may wrap arguments or their supported operands, including
 /// nested wrappers and condition/branch values. Every wrapper is retained as TYPED
-/// without conversion instructions or extra stack usage. Both arms preserve
+/// without conversion instructions or extra stack usage. Int masks retain eager
+/// operand evaluation and canonical Int identity, including in conditions. Both arms preserve
 /// the callee's canonical category; widening, boxing, local returns and general
 /// Block/Match/local/nested-call arguments remain excluded.
 ///
@@ -257,8 +258,8 @@ pub fn emit_paired_jvm_tasty_class(
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
-///     class Client {private val enabled: Boolean = true;
-///       def send(x: Double,target: Sink): Double = target.accept(((if (enabled) (x: Double) else -0.0d): Double))}";
+///     class Client {private val mask: Int = 255;
+///       def send(x: Double,target: Sink): Double = target.accept(((if ((mask & 1) != 0) (x: Double) else -0.0d): Double))}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
