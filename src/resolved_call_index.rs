@@ -361,8 +361,8 @@ impl ResolvedMemberIndex {
             let type_references =
                 crate::source_type_references::signature_references(file, &targets, store);
             let constructor_types =
-                crate::source_signature_types::constructor_types(file, &targets, store);
-            let method_types = crate::source_signature_types::method_types(file, &targets, store);
+                crate::source_signature_types::constructor_types(&type_references);
+            let method_types = crate::source_signature_types::method_types(&type_references);
             let parent_sites = parents.iter().map(|s| (s.parent, s.origin));
             let construction_sites = constructions.iter().map(|s| (s.class, s.origin));
             let signature_sites = merge_sites(
@@ -654,7 +654,9 @@ impl ResolvedMemberIndex {
     /// Returns typed data for a written type-name token in a completed method
     /// or single ordinary primary-constructor signature. The half-open UTF-8
     /// token range belongs to this revision. Inferred result placeholders,
-    /// incomplete signatures and unsupported syntax yield `None`. A known type
+    /// incomplete signatures and unsupported syntax yield `None`. Unqualified
+    /// applied types are walked with a 64-level and 256-node limit per annotation;
+    /// malformed or unsupported annotations publish no partial occurrences. A known type
     /// can be returned without a local source target; no typing occurs here.
     pub fn type_reference_at(
         &self,
@@ -670,8 +672,8 @@ impl ResolvedMemberIndex {
 
     /// Resolves a UTF-8 byte inside a simple class name written on a primary
     /// constructor parameter, including `val` and `var`. Requires a completed
-    /// non-generic constructor signature with one plain value list and a class
-    /// target in the selected files. Independent of class headers and bodies.
+    /// constructor signature with one plain value list and a class target in
+    /// the selected files. Unqualified applied arguments are included. Independent of class headers and bodies.
     /// Other type shapes and the exclusive end of the token yield `None`.
     pub fn constructor_type_at(
         &self,
@@ -686,10 +688,11 @@ impl ResolvedMemberIndex {
     }
 
     /// Resolves a byte within a simple written class type in a method parameter
-    /// or result. Requires a completed ordinary, non-generic method signature
-    /// with one plain value list, even when empty. Both files must be indexed.
+    /// or result, including unqualified nested applied arguments. Requires a
+    /// completed method signature with authenticated parameter order; generic
+    /// methods and multiple value clauses are supported. Both files must be indexed.
     /// Body checking is independent. Inferred results, aliases, qualified or
-    /// compound annotations and offsets outside the name yield `None`.
+    /// other unsupported annotations and offsets outside the name yield `None`.
     pub fn method_type_at(
         &self,
         source: SourceId,

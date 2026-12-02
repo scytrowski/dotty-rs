@@ -148,26 +148,26 @@ pub(crate) fn signature_references(
                             parameter: symbol,
                         }
                     };
-                    if let Some(reference) =
-                        capture(file, targets, store, parameter.tpt, slot.ty, role)
-                    {
-                        result.push(reference);
-                    }
+                    result.extend(
+                        capture_annotation(file, targets, store, parameter.tpt, slot.ty, role)
+                            .unwrap_or_default(),
+                    );
                 }
             }
-            if !constructor
-                && let Some(reference) = capture(
-                    file,
-                    targets,
-                    store,
-                    signature.result,
-                    signature.result_type,
-                    TypeReferenceRole::MethodResult {
-                        method: declaration.symbol,
-                    },
-                )
-            {
-                result.push(reference);
+            if !constructor {
+                result.extend(
+                    capture_annotation(
+                        file,
+                        targets,
+                        store,
+                        signature.result,
+                        signature.result_type,
+                        TypeReferenceRole::MethodResult {
+                            method: declaration.symbol,
+                        },
+                    )
+                    .unwrap_or_default(),
+                );
             }
         }
     }
@@ -175,39 +175,95 @@ pub(crate) fn signature_references(
     result
 }
 
-fn capture(
+pub(crate) fn capture_annotation(
     file: &NamedClassSource,
     targets: &HashMap<SymbolId, SourceMemberTarget>,
     store: &SemanticStore,
     tree: TreeId<Untyped>,
     ty: TypeId,
     role: TypeReferenceRole,
-) -> Option<ResolvedTypeReference> {
-    let node = file.ast().try_get(tree)?;
-    let TreeKind::Ident(ident) = &node.kind else {
-        return None;
-    };
-    let Type::TypeRef {
-        target: TypeRefTarget::Symbol(symbol),
-        ..
-    } = store.types.try_get(ty)?
-    else {
-        return None;
-    };
-    if !store.symbols.contains(*symbol) {
-        return None;
-    }
-    let entry = store.symbols.get(*symbol);
-    if !matches!(entry.kind, SymbolKind::Class | SymbolKind::Trait) || entry.name != ident.name {
-        return None;
-    }
-    Some(ResolvedTypeReference {
-        symbol: *symbol,
-        owner: entry.owner,
-        kind: entry.kind,
-        origin: node.position.filter(|p| p.source() == file.source())?,
-        target: targets.get(symbol).copied(),
+) -> Option<Vec<ResolvedTypeReference>> {
+    let mut walk = Walk {
+        file,
+        targets,
+        store,
+        remaining: 256,
         role,
-        ty: SourceType::capture(store, ty).ok()?,
-    })
+    };
+    let mut result = Vec::new();
+    walk.visit(tree, ty, None, 0, &mut result)?;
+    Some(result)
+}
+
+struct Walk<'a> {
+    file: &'a NamedClassSource,
+    targets: &'a HashMap<SymbolId, SourceMemberTarget>,
+    store: &'a SemanticStore,
+    remaining: usize,
+    role: TypeReferenceRole,
+}
+impl Walk<'_> {
+    fn visit(
+        &mut self,
+        tree: TreeId<Untyped>,
+        ty: TypeId,
+        display: Option<TypeId>,
+        depth: usize,
+        out: &mut Vec<ResolvedTypeReference>,
+    ) -> Option<()> {
+        if depth >= 64 || self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        let node = self.file.ast().try_get(tree)?;
+        if matches!(node.kind, TreeKind::TypeTree(_)) {
+            return Some(());
+        }
+        let origin = node.position.filter(|p| p.source() == self.file.source())?;
+        match (&node.kind, self.store.types.try_get(ty)?) {
+            (
+                TreeKind::Ident(ident),
+                Type::TypeRef {
+                    target: TypeRefTarget::Symbol(symbol),
+                    ..
+                },
+            ) => {
+                if !self.store.symbols.contains(*symbol) {
+                    return None;
+                }
+                let entry = self.store.symbols.get(*symbol);
+                if !matches!(entry.kind, SymbolKind::Class | SymbolKind::Trait)
+                    || entry.name != ident.name
+                {
+                    return None;
+                }
+                out.push(ResolvedTypeReference {
+                    symbol: *symbol,
+                    owner: entry.owner,
+                    kind: entry.kind,
+                    origin,
+                    target: self.targets.get(symbol).copied(),
+                    role: self.role,
+                    ty: SourceType::capture(self.store, display.unwrap_or(ty)).ok()?,
+                });
+                Some(())
+            }
+            (TreeKind::AppliedTypeTree(applied), Type::Applied { tycon, args })
+                if applied.args.len() == args.len() =>
+            {
+                // The selected constructor keeps the complete applied view;
+                // its children are paired in canonical argument order.
+                let tycon = *tycon;
+                let args = args.clone();
+                self.visit(applied.tpt, tycon, Some(ty), depth + 1, out)?;
+                for (&tree, ty) in applied.args.iter().zip(args) {
+                    self.visit(tree, ty, None, depth + 1, out)?;
+                }
+                Some(())
+            }
+            // Inferred results have no written token.
+            (TreeKind::TypeTree(_), _) => Some(()),
+            _ => None,
+        }
+    }
 }
