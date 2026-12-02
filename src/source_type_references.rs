@@ -34,6 +34,16 @@ pub enum TypeReferenceRole {
         /// Constructor-owned executable formal for the same declaration.
         formal: SymbolId,
     },
+    /// Explicit lower bound of a class or method type parameter.
+    LowerBound {
+        /// Canonical parameter declaring the bound.
+        parameter: SymbolId,
+    },
+    /// Explicit upper bound of a class or method type parameter.
+    UpperBound {
+        /// Canonical parameter declaring the bound.
+        parameter: SymbolId,
+    },
 }
 
 /// A written type-name token paired with its completed semantic type. This is
@@ -43,7 +53,8 @@ pub enum TypeReferenceRole {
 /// annotations supply no references.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedTypeReference {
-    /// Canonical declaration designated by this token.
+    /// Canonical declaration designated by this token. A constructor-owned
+    /// type-parameter copy targets its original class parameter.
     pub symbol: SymbolId,
     /// Semantic owner of that declaration, if it has one.
     pub owner: Option<SymbolId>,
@@ -58,6 +69,8 @@ pub struct ResolvedTypeReference {
     pub role: TypeReferenceRole,
     /// Type denoted by this syntax. For an applied constructor token this is
     /// the complete application, while each argument has its own occurrence.
+    /// A constructor annotation can retain its executable parameter binder here
+    /// while `symbol` identifies the canonical source declaration.
     pub ty: SourceType,
 }
 
@@ -65,6 +78,7 @@ pub(crate) fn signature_references(
     file: &NamedClassSource,
     targets: &HashMap<SymbolId, SourceMemberTarget>,
     store: &SemanticStore,
+    parameters: &crate::source_type_parameters::TypeParameters,
 ) -> Vec<ResolvedTypeReference> {
     let mut result = Vec::new();
     for class in file.classes() {
@@ -149,8 +163,16 @@ pub(crate) fn signature_references(
                         }
                     };
                     result.extend(
-                        capture_annotation(file, targets, store, parameter.tpt, slot.ty, role)
-                            .unwrap_or_default(),
+                        capture_annotation(
+                            file,
+                            targets,
+                            store,
+                            parameter.tpt,
+                            slot.ty,
+                            role,
+                            parameters,
+                        )
+                        .unwrap_or_default(),
                     );
                 }
             }
@@ -165,6 +187,7 @@ pub(crate) fn signature_references(
                         TypeReferenceRole::MethodResult {
                             method: declaration.symbol,
                         },
+                        parameters,
                     )
                     .unwrap_or_default(),
                 );
@@ -182,6 +205,7 @@ pub(crate) fn capture_annotation(
     tree: TreeId<Untyped>,
     ty: TypeId,
     role: TypeReferenceRole,
+    parameters: &crate::source_type_parameters::TypeParameters,
 ) -> Option<Vec<ResolvedTypeReference>> {
     let mut walk = Walk {
         file,
@@ -189,6 +213,7 @@ pub(crate) fn capture_annotation(
         store,
         remaining: 256,
         role,
+        parameters,
     };
     let mut result = Vec::new();
     walk.visit(tree, ty, None, 0, &mut result)?;
@@ -201,6 +226,7 @@ struct Walk<'a> {
     store: &'a SemanticStore,
     remaining: usize,
     role: TypeReferenceRole,
+    parameters: &'a crate::source_type_parameters::TypeParameters,
 }
 impl Walk<'_> {
     fn visit(
@@ -232,17 +258,41 @@ impl Walk<'_> {
                     return None;
                 }
                 let entry = self.store.symbols.get(*symbol);
-                if !matches!(entry.kind, SymbolKind::Class | SymbolKind::Trait)
-                    || entry.name != ident.name
+                if !matches!(
+                    entry.kind,
+                    SymbolKind::Class | SymbolKind::Trait | SymbolKind::TypeParameter
+                ) || entry.name != ident.name
                 {
                     return None;
                 }
+                let symbol = self.parameters.canonical(*symbol);
+                let entry = self.store.symbols.get(symbol);
+                if entry.name != ident.name {
+                    return None;
+                }
                 out.push(ResolvedTypeReference {
-                    symbol: *symbol,
+                    symbol,
                     owner: entry.owner,
                     kind: entry.kind,
                     origin,
-                    target: self.targets.get(symbol).copied(),
+                    target: self.targets.get(&symbol).copied(),
+                    role: self.role,
+                    ty: SourceType::capture(self.store, display.unwrap_or(ty)).ok()?,
+                });
+                Some(())
+            }
+            (TreeKind::Ident(ident), Type::ParamRef { binder, index }) => {
+                let symbol = self.parameters.parameter(*binder, *index)?;
+                let entry = self.store.symbols.get(symbol);
+                if entry.name != ident.name {
+                    return None;
+                }
+                out.push(ResolvedTypeReference {
+                    symbol,
+                    owner: entry.owner,
+                    kind: entry.kind,
+                    origin,
+                    target: self.targets.get(&symbol).copied(),
                     role: self.role,
                     ty: SourceType::capture(self.store, display.unwrap_or(ty)).ok()?,
                 });

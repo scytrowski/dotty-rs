@@ -43,6 +43,7 @@ fn simple_type_references_retain_identity_roles_and_builtin_types_after_arena_re
                     i == 0 && constructor == ctor,
                 TypeReferenceRole::MethodParameter { method: m, .. } => i == 1 && m == method,
                 TypeReferenceRole::MethodResult { method: m } => i == 2 && m == method,
+                _ => false,
             });
         }
         let builtin = index
@@ -198,5 +199,97 @@ fn unsupported_nested_syntax_does_not_publish_partial_annotation_references() {
                 .type_reference_at(caller.source(), at as u32)
                 .is_none()
         );
+    }
+}
+
+#[test]
+fn type_parameters_keep_canonical_class_and_method_owners_under_shadowing() {
+    let text = "class Shadow[T](val original: T) { def id[T](x: T): T = x; def bounded[U <: Item](x: U): U = x }";
+    let (index, source, class, method, outer, inner) = {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let provider = named(7, "class Item", &mut store, &mut packages);
+        let caller = named(2, text, &mut store, &mut packages);
+        let sources = NamedClassSources::new([&caller, &provider], &store).unwrap();
+        let arena = prepare_bodies(&sources, &mut store, defs, &packages);
+        let class = &caller.classes()[0];
+        let method = class.methods().next().unwrap();
+        let outer = store.source_class_type_parameters(class.symbol).unwrap()[0].symbol;
+        let crate::core::SourceDefinition::Canonical { tree, .. } =
+            caller.index().definition_of(method.symbol).unwrap()
+        else {
+            panic!()
+        };
+        let crate::core::TreeKind::DefDef(def) = &caller.ast().get(tree).kind else {
+            panic!()
+        };
+        let inner = caller
+            .index()
+            .symbol_at(caller.source(), def.type_params[0])
+            .unwrap();
+        (
+            ResolvedMemberIndex::build(&sources, &Default::default(), &arena, &store),
+            caller.source(),
+            class.symbol,
+            method.symbol,
+            outer,
+            inner,
+        )
+    };
+    assert_ne!(outer, inner);
+    for (i, (at, _)) in text.match_indices('T').enumerate() {
+        let parameter = index.type_parameter_at(source, at as u32).unwrap();
+        let (symbol, owner) = if i < 2 {
+            (outer, class)
+        } else {
+            (inner, method)
+        };
+        assert_eq!((parameter.symbol, parameter.owner), (symbol, owner));
+        if i == 0 || i == 2 {
+            assert_eq!(parameter.target.name.start(), at as u32);
+        } else {
+            let r = index.type_reference_at(source, at as u32).unwrap();
+            assert_eq!((r.symbol, r.owner), (symbol, Some(owner)));
+            assert_eq!(r.target, Some(parameter.target));
+        }
+    }
+    let bound = index
+        .type_reference_at(source, text.find("Item").unwrap() as u32)
+        .unwrap();
+    assert!(matches!(bound.role, TypeReferenceRole::UpperBound { .. }));
+    assert_eq!(&*bound.ty.as_named().unwrap().name, "Item");
+    let parameter = index
+        .type_parameter_at(source, text.find("U <:").unwrap() as u32)
+        .unwrap();
+    assert_eq!(&*parameter.high.as_named().unwrap().name, "Item");
+}
+
+#[test]
+fn explicit_lower_and_upper_bounds_keep_their_roles_and_builtin_data() {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let provider = named(7, "class Item", &mut store, &mut packages);
+    let text = "class Limits[L >: Item <: Any] { def id[T >: Item <: Any](x: T): T = x }";
+    let caller = named(2, text, &mut store, &mut packages);
+    let sources = NamedClassSources::new([&provider, &caller], &store).unwrap();
+    let arena = prepare_bodies(&sources, &mut store, defs, &packages);
+    let index = ResolvedMemberIndex::build(&sources, &Default::default(), &arena, &store);
+    for (at, _) in text.match_indices("Item") {
+        let reference = index.type_reference_at(caller.source(), at as u32).unwrap();
+        assert!(matches!(
+            reference.role,
+            TypeReferenceRole::LowerBound { .. }
+        ));
+        assert_eq!(reference.symbol, provider.classes()[0].symbol);
+    }
+    for (at, _) in text.match_indices("Any") {
+        let reference = index.type_reference_at(caller.source(), at as u32).unwrap();
+        assert!(matches!(
+            reference.role,
+            TypeReferenceRole::UpperBound { .. }
+        ));
+        assert!(reference.target.is_none());
     }
 }

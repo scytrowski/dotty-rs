@@ -1,8 +1,8 @@
 //! Written class names in the completed signatures of ordinary source methods and primary constructors.
 
 use crate::core::{
-    MethodType, SemanticStore, SourceDefinition, SourceSpan, SymbolId, SymbolInfo, SymbolKind,
-    TreeId, TreeKind, Type, TypeId, Untyped,
+    MethodType, SemanticStore, SourceSpan, SymbolId, SymbolInfo, SymbolKind, TreeId, TreeKind,
+    Type, TypeId, Untyped,
 };
 use crate::{NamedClassSource, SourceMemberTarget};
 

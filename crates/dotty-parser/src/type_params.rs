@@ -223,6 +223,12 @@ where
             None
         };
 
+        let name_range = (matches!(
+            self.current().kind,
+            TokenKind::Identifier | TokenKind::BackquotedIdentifier
+        ) && !self.current_text_is("_")
+            && !is_synthetic_wildcard_name)
+            .then_some(self.current().span);
         let name = self.parse_type_param_name();
         if variance.is_some() && self.context.param_owner == Some(ParamOwner::Type) {
             self.report_issue(ParseIssue::TypeParameter(
@@ -348,7 +354,7 @@ where
         } else {
             rhs
         };
-        self.alloc_from(
+        let tree = self.alloc_from(
             mark,
             TreeKind::TypeDef(TypeDef {
                 name,
@@ -356,7 +362,11 @@ where
                 metadata,
                 variance,
             }),
-        )
+        );
+        if let Some(range) = name_range {
+            self.member_names.type_parameter(tree, range);
+        }
+        tree
     }
 
     fn parse_type_param_name(&mut self) -> TypeName {

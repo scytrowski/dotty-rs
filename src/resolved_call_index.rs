@@ -18,6 +18,7 @@ struct IndexedFile {
     constructor_types: Vec<crate::ResolvedConstructorType>,
     method_types: Vec<crate::ResolvedMethodType>,
     type_references: Vec<crate::ResolvedTypeReference>,
+    type_parameter_declarations: Vec<(SymbolId, SourceMemberTarget)>,
     constructions: Vec<crate::ResolvedSourceConstruction>,
     parents: Vec<ResolvedSourceParent>,
     class_declarations: Vec<(SymbolId, SourceMemberTarget)>,
@@ -143,6 +144,7 @@ pub struct ResolvedMemberIndex {
     signatures: HashMap<SymbolId, crate::SourceSymbolInfo>,
     constructor_formals: HashMap<SymbolId, Vec<crate::SourceConstructorParameter>>,
     diagnostics: Vec<DeclarationDiagnostic>,
+    type_parameters: HashMap<SymbolId, crate::ResolvedTypeParameter>,
 }
 
 /// Original name for the revision index used by direct-call clients.
@@ -261,6 +263,16 @@ impl ResolvedMemberIndex {
                 parameters,
             ));
         }
+        let mut type_parameters = crate::source_type_parameters::TypeParameters::default();
+        for (file, ..) in &valid_files {
+            type_parameters.record(file, store);
+        }
+        targets.extend(
+            type_parameters
+                .targets
+                .iter()
+                .map(|(&id, &target)| (id, target)),
+        );
         for (file, navigation, class_declarations, field_declarations, parameters) in valid_files {
             let mut argument_labels = Vec::new();
             let mut construction_arguments = HashMap::new();
@@ -358,8 +370,20 @@ impl ResolvedMemberIndex {
                     )
                 })
                 .collect::<Vec<_>>();
-            let type_references =
-                crate::source_type_references::signature_references(file, &targets, store);
+            let mut type_references = crate::source_type_references::signature_references(
+                file,
+                &targets,
+                store,
+                &type_parameters,
+            );
+            let mut type_parameter_declarations = type_parameters
+                .files
+                .get(&file.source())
+                .cloned()
+                .unwrap_or_default();
+            type_parameter_declarations.sort_unstable_by_key(|(_, t)| t.name.start());
+            type_references.extend(type_parameters.bounds(file, &targets, store));
+            type_references.sort_unstable_by_key(|r| r.origin.span().range().start());
             let constructor_types =
                 crate::source_signature_types::constructor_types(&type_references);
             let method_types = crate::source_signature_types::method_types(&type_references);
@@ -622,6 +646,7 @@ impl ResolvedMemberIndex {
                     constructor_types,
                     method_types,
                     type_references,
+                    type_parameter_declarations,
                     constructions,
                     construction_arguments,
                     construction_lists,
@@ -643,12 +668,35 @@ impl ResolvedMemberIndex {
                 },
             );
         }
+        index.type_parameters = type_parameters.declarations;
         index
     }
 
     /// File indexing and declaration errors in input file order.
     pub fn diagnostics(&self) -> &[DeclarationDiagnostic] {
         &self.diagnostics
+    }
+
+    /// Looks up a source type parameter at its declaration or a supported
+    /// written type reference. Bounds must have completed successfully; naming
+    /// alone can supply a navigation target without a bounds snapshot. This
+    /// owned view preserves class/method ownership and the original revision.
+    pub fn type_parameter_at(
+        &self,
+        source: SourceId,
+        offset: u32,
+    ) -> Option<&crate::ResolvedTypeParameter> {
+        let symbol = self
+            .type_reference_at(source, offset)
+            .map(|r| r.symbol)
+            .or_else(|| {
+                declaration_at(
+                    &self.files.get(&source)?.type_parameter_declarations,
+                    offset,
+                )
+                .map(|(id, _)| id)
+            })?;
+        self.type_parameters.get(&symbol)
     }
 
     /// Returns typed data for a written type-name token in a completed method
