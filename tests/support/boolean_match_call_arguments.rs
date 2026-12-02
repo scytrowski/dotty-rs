@@ -22,5 +22,27 @@ fn boolean_match_argument_retains_match_inside_tasty_apply() {
                 .any(|child| child.tag == MATCH_TAG)
     }));
     assert_eq!(output.classes().len(), 2);
-    assert_eq!(TYPES.len(), 5);
+}
+
+fn forms(ty: &str) -> Vec<String> {
+    vec![
+        SIMPLE.into(),
+        "flag match {case false => this.seed;case true => x}".into(),
+        format!("({SIMPLE}):{ty}"),
+        "flag match {case true => (other match {case false => x;case true => this.seed});case false => x}".into(),
+        "(flag match {case true => other;case false => !other}) match {case false => this.seed;case true => x}".into(),
+    ]
+}
+
+#[test]
+fn boolean_match_arguments_compose_across_categories_receivers_and_slots() {
+    for (ty, _, _) in TYPES {
+        for expression in forms(ty) {
+            for injected in [false, true] {
+                for style in 0..6 {
+                    emit(&source(ty, &expression, injected, style));
+                }
+            }
+        }
+    }
 }
