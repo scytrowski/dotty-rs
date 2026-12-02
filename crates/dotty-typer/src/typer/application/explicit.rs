@@ -11,9 +11,9 @@ pub struct ExplicitTypeApplicationCandidate {
     pub method: SymbolId,
     /// Original callable after receiver adaptation, before method substitution.
     pub receiver_type: TypeId,
-    /// Written semantic arguments in source order; for an accepted candidate
+    /// Shared written semantic arguments in source order; for an accepted candidate
     /// this is also its leading binder order.
-    pub arguments: Box<[TypeId]>,
+    pub arguments: std::sync::Arc<[TypeId]>,
     /// Substituted callable, or a definite candidate-local rejection. Unsupported
     /// bounds/relations fail the whole inspection rather than discarding a
     /// potentially competing candidate.
@@ -27,7 +27,9 @@ impl SourceTyper<'_> {
     /// generic source methods. Arguments are resolved once, then checked against
     /// each leading Poly binder, including arity and substituted bounds.
     ///
-    /// The result preserves lookup order and definite typed rejections. It never
+    /// An empty result means lookup found no accessible ordinary methods; it does
+    /// not substitute compiler intrinsics or extension lookup. The result
+    /// preserves lookup order and definite typed rejections. It never
     /// chooses an overload or records a checked mapping for the function/type
     /// application. Successful inspection can retain semantic allocations and
     /// checked receiver expressions in this session. Failures restore typed and
@@ -96,21 +98,19 @@ impl SourceTyper<'_> {
             })?;
         let candidates = match node.kind {
             TreeKind::Ident(ident) => {
-                let symbols = self.expression_term_candidates_with_inherited(
+                let symbols = match self.expression_term_candidates_with_inherited(
                     ident.name,
                     context,
                     tree.index(),
                     node.position,
                     journal,
-                )?;
-                if symbols.is_empty() {
-                    return Err(TyperError::TermNameNotFound {
-                        source: self.source,
-                        tree_index: tree.index(),
-                        name: ident.name,
-                        position: node.position,
-                    });
-                }
+                ) {
+                    Ok(symbols) => symbols,
+                    // Intrinsics such as summon are handled by the ordinary
+                    // single-callee path, outside ordinary lexical buckets.
+                    Err(TyperError::TermNameNotFound { .. }) => Vec::new(),
+                    Err(error) => return Err(error),
+                };
                 let mut candidates = Vec::new();
                 for symbol in symbols {
                     if self.store.symbols.get(symbol).owner.is_some_and(|owner| {
@@ -143,11 +143,14 @@ impl SourceTyper<'_> {
                     mappings,
                 )?;
                 let receiver = self.typed_arena.get(qualifier).ty;
-                self.require_stable_application_selection_prefix(
-                    qualifier,
-                    receiver,
-                    tree.index(),
-                )?;
+                let java_class = self.is_java_class_qualifier(qualifier);
+                if !java_class {
+                    self.require_stable_application_selection_prefix(
+                        qualifier,
+                        receiver,
+                        tree.index(),
+                    )?;
+                }
                 let widened = self.widen_expression_type_journaled(receiver, journal, 0)?;
                 let view = self.this_type_receiver_view(widened)?;
                 let members = self
@@ -155,6 +158,16 @@ impl SourceTyper<'_> {
                     .map_err(|e| TyperError::MemberLookup(Box::new(e)))?;
                 let mut candidates = Vec::new();
                 for member in members {
+                    if java_class
+                        && !self
+                            .store
+                            .symbols
+                            .get(member.symbol)
+                            .flags
+                            .contains(SymbolFlags::STATIC)
+                    {
+                        continue;
+                    }
                     if !self.is_selected_member_accessible(
                         member.symbol,
                         member.declaring_class,
@@ -170,14 +183,6 @@ impl SourceTyper<'_> {
                         member: Some(member),
                         rejection: None,
                         instantiation: None,
-                    });
-                }
-                if candidates.is_empty() {
-                    return Err(TyperError::MemberNotFound {
-                        source: self.source,
-                        tree_index: tree.index(),
-                        receiver: view,
-                        name: selection.name,
                     });
                 }
                 candidates
@@ -204,11 +209,12 @@ impl SourceTyper<'_> {
                 candidates: candidates.iter().map(|c| c.symbol).collect(),
             });
         }
-        let arguments = app
+        let arguments: std::sync::Arc<[TypeId]> = app
             .args
             .iter()
             .map(|&a| self.type_of_tpt_inner_journaled(a, context.lexical, journal))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?
+            .into();
         let mut result = Vec::with_capacity(candidates.len());
         for candidate in candidates {
             let callable = match self.store.types.try_get(candidate.callable).cloned() {
@@ -254,10 +260,159 @@ impl SourceTyper<'_> {
             result.push(ExplicitTypeApplicationCandidate {
                 method: candidate.symbol,
                 receiver_type: candidate.callable,
-                arguments: arguments.clone().into(),
+                arguments: arguments.clone(),
                 callable,
             });
         }
         Ok(result)
+    }
+}
+
+impl SourceTyper<'_> {
+    pub(in crate::typer) fn resolve_explicit_overloaded_application(
+        &mut self,
+        request: ApplicationRequest<'_>,
+        journal: &mut Vec<(SymbolId, SymbolInfo)>,
+        mappings: &mut Vec<(SourceId, TreeId<Untyped>)>,
+    ) -> Result<Option<ResolvedApplicationFunction>, TyperError> {
+        if !matches!(
+            self.arena.try_get(request.function_tree).map(|n| &n.kind),
+            Some(TreeKind::TypeApply(_))
+        ) {
+            return Ok(None);
+        }
+        let (app, position) = self.explicit_syntax(request.function_tree)?;
+        if !matches!(
+            self.arena.try_get(app.function).map(|n| &n.kind),
+            Some(TreeKind::Ident(_) | TreeKind::Select(_))
+        ) {
+            return Ok(None);
+        }
+        // A unique function retains the established single-callee path.
+        let mut methods =
+            self.explicit_methods(app.function, request.context, journal, mappings)?;
+        if methods.len() <= 1 {
+            return Ok(None);
+        }
+        if self.has_named_arguments(request.argument_trees) {
+            return Err(TyperError::UnsupportedExpression {
+                source: self.source,
+                tree_index: request.tree_index,
+                expression_kind: "named arguments of explicit overloaded methods",
+            });
+        }
+        let prepared = self.prepare_explicit_candidates(
+            request.function_tree,
+            &app,
+            &methods,
+            request.context,
+            journal,
+        )?;
+        for (method, candidate) in methods.iter_mut().zip(&prepared) {
+            match &candidate.callable {
+                Ok(callable) => method.callable = *callable,
+                Err(reason) => method.rejection = Some(reason.clone()),
+            }
+        }
+        let mut arguments = Vec::with_capacity(request.argument_trees.len());
+        for &tree in request.argument_trees {
+            let typed =
+                self.type_value_expression_inner(tree, request.context, journal, mappings)?;
+            let own_type = self.typed_arena.get(typed).ty;
+            let widened_type = self.widen_expression_type_journaled(own_type, journal, 0)?;
+            arguments.push(TypedArgument {
+                typed,
+                own_type,
+                widened_type,
+            });
+        }
+        let mut completed = std::collections::HashSet::new();
+        for argument in &arguments {
+            self.complete_relation_type(argument.widened_type, journal, &mut completed, 0)?;
+        }
+        for method in &methods {
+            if let Some(Type::Method(method)) = self.store.types.try_get(method.callable) {
+                let types = method.params.iter().map(|p| p.ty).collect::<Vec<_>>();
+                for ty in types {
+                    self.complete_relation_type(ty, journal, &mut completed, 0)?;
+                }
+            }
+        }
+        self.remove_overridden_overload_candidates(&mut methods, request.tree_index)?;
+        let winner = self.choose_overload_candidate(
+            &mut methods,
+            &arguments,
+            request.tree_index,
+            request.application_kind,
+        )?;
+        let evidence = prepared.iter().find(|c| c.method == winner.symbol).ok_or(
+            TyperError::MalformedOverloadCandidate {
+                symbol: winner.symbol,
+                callable: winner.callable,
+            },
+        )?;
+        let function_node = self.arena.get(app.function).clone();
+        let function = match function_node.kind {
+            TreeKind::Ident(ident) => self.type_resolved_identifier_expression(
+                winner.symbol,
+                ident,
+                function_node.position,
+                request.context,
+                app.function.index(),
+                journal,
+            )?,
+            TreeKind::Select(selection) => {
+                let qualifier = self.type_selection_qualifier(
+                    selection.qualifier,
+                    request.context,
+                    app.function.index(),
+                    function_node.position,
+                    journal,
+                    mappings,
+                )?;
+                let prefix = self.typed_arena.get(qualifier).ty;
+                let reference = self.store.types.alloc(Type::TermRef {
+                    prefix,
+                    target: TermRefTarget::Symbol(winner.symbol),
+                });
+                TypedAstBuilder::new(&mut self.typed_arena, &self.store.types).select(
+                    qualifier,
+                    selection.name,
+                    selection.backquoted,
+                    reference,
+                    function_node.position,
+                )
+            }
+            _ => return Err(self.unsupported_explicit_candidates(request.function_tree)),
+        };
+        self.record_typed_child(app.function, function, mappings)?;
+        self.retain_member_type(self.typed_arena.get(function).ty, evidence.receiver_type);
+        let mut type_arguments = Vec::with_capacity(app.args.len());
+        for (&source, &ty) in app.args.iter().zip(evidence.arguments.iter()) {
+            type_arguments.push(self.reify_type_argument(source, ty, mappings)?);
+        }
+        let callee = TypedAstBuilder::new(&mut self.typed_arena, &self.store.types).type_apply(
+            function,
+            type_arguments,
+            winner.callable,
+            position,
+        );
+        self.record_typed_child(request.function_tree, callee, mappings)?;
+        self.typed_index.record_method_instantiation(
+            callee,
+            dotty_core::MethodInstantiation {
+                function,
+                binder: evidence.receiver_type,
+                arguments: evidence.arguments.as_ref().into(),
+                callable: winner.callable,
+                origin: dotty_core::TypeArgumentOrigin::Explicit,
+            },
+        );
+        Ok(Some(ResolvedApplicationFunction {
+            typed: callee,
+            callable: winner.callable,
+            arguments,
+            argument_trees: None,
+        }))
     }
 }

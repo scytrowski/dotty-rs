@@ -181,3 +181,14 @@ receiver expressions; failures follow the ordinary expression rollback
 contract. The supported reference shapes are bare names and stable selected
 receivers, including generic source receivers. It does not perform eta expansion
 of overloaded method values.
+
+
+A complete positional value application uses the same prepared candidates and
+the existing applicability/specificity ranking. The selected typed reference,
+explicit `TypeApply` and `MethodInstantiation` retain the original method,
+receiver-adapted binder, ordered arguments, concrete callable and `Explicit`
+origin. Value operands are typed once for the overload set. Failure rolls back
+all call mappings and instantiation evidence; retries use the same session.
+Named explicit overloaded applications remain explicitly unsupported. Standalone
+overloaded type applications without value operands retain
+`OverloadedTypeApplicationDeferred` rather than choosing an eta-expanded value.

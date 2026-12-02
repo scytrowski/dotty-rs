@@ -230,9 +230,9 @@ fn rebuilding_after_type_edits_replaces_references_and_retains_valid_signature_d
 }
 
 #[test]
-fn unsupported_explicit_overloads_and_unfinished_bodies_do_not_fabricate_type_uses() {
+fn unsupported_explicit_overload_values_and_unfinished_bodies_do_not_fabricate_type_uses() {
     let provider = "package model\nclass Item";
-    let source = "package model\nclass Use { def pick[T](x: T): T = x; def pick(x: Int): Int = x; def bad(i: Item): Item = pick[Item](i) }";
+    let source = "package model\nclass Use { def pick[T](x: T): T = x; def pick(x: Int): Int = x; def bad(i: Item): Item = pick[Item] }";
     for reverse in [false, true] {
         let (index, _, errors, _, _) = analyze(provider, source, reverse);
         let [diagnostic] = errors.as_slice() else {

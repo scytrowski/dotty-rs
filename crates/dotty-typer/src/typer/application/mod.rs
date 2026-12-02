@@ -328,6 +328,10 @@ impl SourceTyper<'_> {
         let is_constructor_application = constructor_function.is_some();
         let resolved_function = if explicit_super_selection || constructor_function.is_some() {
             None
+        } else if let Some(explicit) =
+            self.resolve_explicit_overloaded_application(request, info_journal, new_mappings)?
+        {
+            Some(explicit)
         } else {
             self.resolve_overloaded_application_function(request, info_journal, new_mappings)?
         };

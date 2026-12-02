@@ -4,8 +4,8 @@
 //! parse source, allocate declaration symbols, or load classpath entries.
 //! [`SourceTyper::type_expression`] builds typed AST nodes for literals, term
 //! identifiers, `this`, unique member selections, plain method applications,
-//! typed `New` nodes, explicit positional type applications for one
-//! polymorphic callee, source type ascriptions, assignments to mutable
+//! typed `New` nodes, explicit positional type applications for a unique
+//! polymorphic callee or a checked overload application, source type ascriptions, assignments to mutable
 //! references, ordinary `if` expressions with a bounded branch join,
 //! condition-bearing `while` expressions, and local `return` expressions in
 //! methods with explicit result types.

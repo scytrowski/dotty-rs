@@ -144,3 +144,117 @@ fn explicit_candidates_exclude_inaccessible_selected_methods() {
     };
     assert_eq!(method.params.len(), 2);
 }
+
+#[test]
+fn checked_explicit_overloads_retain_the_selected_reference_and_exact_instantiation() {
+    for (receiver, call) in [
+        ("", "pick[Int](7, 1, true, 2)"),
+        ("c: C", "c.pick[Int](7, 1, true, 2)"),
+    ] {
+        let text = format!(
+            "class C {{ def pick[T](x: T, a: Int, b: Boolean, c: Int): T = x; def pick[T](x: T, a: Int, b: Int, c: Int): T = x; def run({receiver}): Int = {call} }}"
+        );
+        let (parsed, mut store, packages, defs, index, source) = parse_and_name(&text);
+        let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+        let expected = method_symbol(&parsed, &store, &index, source, "pick");
+        let TreeKind::Apply(call) = &parsed.ast.get(rhs).kind else {
+            panic!()
+        };
+        let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+        let ctx = typer.expression_context_for(run).unwrap();
+        let result = typer.type_expression(rhs, ctx).unwrap();
+        assert_eq!(typer.typed_ast().get(result).ty, defs.int);
+        let callee = typer
+            .source_typed_index()
+            .get(source, call.function)
+            .unwrap();
+        let evidence = typer
+            .source_typed_index()
+            .method_instantiation(callee)
+            .unwrap();
+        assert_eq!(evidence.origin, dotty_core::TypeArgumentOrigin::Explicit);
+        assert_eq!(&*evidence.arguments, &[defs.int]);
+        let Type::TermRef {
+            target: TermRefTarget::Symbol(method),
+            ..
+        } = typer
+            .store()
+            .types
+            .get(typer.typed_ast().get(evidence.function).ty)
+        else {
+            panic!()
+        };
+        assert_eq!(*method, expected);
+        let TreeKind::TypeApply(app) = &typer.typed_ast().get(callee).kind else {
+            panic!()
+        };
+        assert_eq!(app.function, evidence.function);
+        assert_eq!(typer.typed_ast().get(callee).ty, evidence.callable);
+    }
+}
+
+#[test]
+fn rejected_and_injected_failed_explicit_overloads_restore_then_retry() {
+    let (parsed, mut store, packages, defs, index, source) = parse_and_name(
+        "class C { def pick[T](x: T, y: Boolean): T = x; def pick[T](x: T, y: Int): T = x; def bad(): Int = pick[Int](7, new C()); def good(): Int = pick[Int](7, true) }",
+    );
+    let (bad, bad_rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "bad");
+    let (good, good_rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "good");
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let bad_ctx = typer.expression_context_for(bad).unwrap();
+    // Complete candidates before measuring the failed expression transaction.
+    let TreeKind::Apply(call) = &parsed.ast.get(bad_rhs).kind else {
+        panic!()
+    };
+    typer
+        .explicit_type_application_candidates(call.function, bad_ctx)
+        .unwrap();
+    let before = typer.store().checkpoint();
+    let mappings = format!("{:?}", typer.source_typed_index());
+    assert!(
+        matches!(typer.type_expression(bad_rhs,bad_ctx),Err(TyperError::OverloadApplicationNoApplicable {candidates,..}) if candidates.len()==2 && candidates.iter().all(|(_,r)|matches!(r,OverloadRejection::ArgumentNonConformance {argument_index:1,..})))
+    );
+    assert_eq!(typer.store().checkpoint(), before);
+    assert_eq!(format!("{:?}", typer.source_typed_index()), mappings);
+    let good_ctx = typer.expression_context_for(good).unwrap();
+    let before = typer.store().checkpoint();
+    typer.inject_failure_after_outermost_success = true;
+    assert!(typer.type_expression(good_rhs, good_ctx).is_err());
+    assert_eq!(typer.store().checkpoint(), before);
+    assert!(typer.source_typed_index().get(source, good_rhs).is_none());
+    let result = typer.type_expression(good_rhs, good_ctx).unwrap();
+    assert_eq!(typer.typed_ast().get(result).ty, defs.int);
+}
+
+#[test]
+fn explicit_overload_no_applicable_retains_type_arity_and_bound_rejections() {
+    let (parsed, mut store, packages, defs, index, source) = parse_and_name(
+        "class C { def pick[T <: Boolean](x: T): T = x; def pick[A, B](x: A): A = x; def pick(x: Int): Int = x; def run(): Int = pick[Int](7) }",
+    );
+    let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let ctx = typer.expression_context_for(run).unwrap();
+    let Err(TyperError::OverloadApplicationNoApplicable { candidates, .. }) =
+        typer.type_expression(rhs, ctx)
+    else {
+        panic!()
+    };
+    assert_eq!(candidates.len(), 3);
+    assert!(candidates.iter().any(|(_, r)| matches!(
+        r,
+        OverloadRejection::TypeArgumentBoundViolation {
+            parameter_index: 0,
+            side: TypeArgumentBoundSide::Upper
+        }
+    )));
+    assert!(candidates.iter().any(|(_, r)| *r
+        == OverloadRejection::TypeArgumentArityMismatch {
+            expected: 2,
+            actual: 1
+        }));
+    assert!(
+        candidates
+            .iter()
+            .any(|(_, r)| *r == OverloadRejection::NotPolymorphic)
+    );
+}

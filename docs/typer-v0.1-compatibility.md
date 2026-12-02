@@ -2737,7 +2737,7 @@ They cover nested applications, shadowing, bounds, decoy same-named declarations
 explicit and inferred calls, typed failure controls, source order and revision
 replacement after releasing the session arenas. LSP protocol tests exercise the
 same values through hover, definition and references in UTF-8/UTF-16 with emoji,
-CRLF and edits. Explicit overloaded type applications retain the existing typed
+CRLF and edits. Standalone overloaded type applications without a value call retain the typed
 `OverloadedTypeApplicationDeferred` error and supply no speculative references;
 selected inferred overloads retain their existing checked evidence. Generic JVM
 emission is outside this occurrence-index contract.

@@ -1958,8 +1958,8 @@ and primary allocations. Each annotation is captured atomically with a 64-level,
 256-node traversal budget and the existing owned-type projection limits. Qualified,
 aliased, higher-kinded or other unsupported syntax contributes no partial prefix.
 Inferred arguments have no source tokens. Deferred or failed calls, including the
-current `OverloadedTypeApplicationDeferred` boundary for explicit overloaded type
-applications, do not produce checked argument references. This does not change
+`OverloadedTypeApplicationDeferred` boundary for standalone overloaded type
+applications without a value call, do not produce checked argument references. This does not change
 the typer's supported language subset.
 
 [`ResolvedMemberIndex::symbol_at`] and [`ResolvedMemberIndex::references_to`] use

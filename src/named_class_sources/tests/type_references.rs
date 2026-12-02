@@ -296,7 +296,7 @@ fn explicit_lower_and_upper_bounds_keep_their_roles_and_builtin_data() {
 
 #[test]
 fn explicit_call_type_arguments_use_committed_instantiations_and_selected_overloads() {
-    let text = "class Use { def id[U](x: U): U = x; def pick[U](x: U): U = x; def pick(x: Boolean): Boolean = x; def make(i: Item): Box[Item] = new Box[Item](i); def call(i: Item): Item = id[Item](i); def over(i: Item): Item = pick(i); def via[V](x: V): V = id[V](x); def number(): Int = id[Int](7); def nested(i: Item): Box[Item] = id[Box[Item]](new Box[Item](i)); def bad(i: Item): Item = id[Item](true); def badOver(i: Item): Item = pick[Item](i) }";
+    let text = "class Use { def id[U](x: U): U = x; def pick[U](x: U): U = x; def pick(x: Boolean): Boolean = x; def make(i: Item): Box[Item] = new Box[Item](i); def call(i: Item): Item = id[Item](i); def over(i: Item): Item = pick(i); def via[V](x: V): V = id[V](x); def number(): Int = id[Int](7); def nested(i: Item): Box[Item] = id[Box[Item]](new Box[Item](i)); def bad(i: Item): Item = id[Item](true); def badOver(i: Item): Item = pick[Item](true) }";
     for reverse in [false, true] {
         let mut store = SemanticStore::new();
         let defs = Definitions::bootstrap(&mut store);
@@ -338,19 +338,31 @@ fn explicit_call_type_arguments_use_committed_instantiations_and_selected_overlo
         assert!(report.failures.is_empty());
         let mut bodies = crate::CheckedClassBodies::default();
         let mut failures = 0;
-        let mut deferred = 0;
+        let mut rejected = 0;
         for class in headers.ready {
             let (body, report) =
                 work.check(class, &mut store, defs, &packages, &mut arena, NoResolver);
             if !report.errors.is_empty() {
                 eprintln!("{report:?}");
             }
-            deferred+=report.errors.iter().filter(|e|matches!(e,crate::ClassBodyError::Member {error:crate::typer::TyperError::OverloadedTypeApplicationDeferred {..},..})).count();
+            rejected += report
+                .errors
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        crate::ClassBodyError::Member {
+                            error: crate::typer::TyperError::OverloadApplicationNoApplicable { .. },
+                            ..
+                        }
+                    )
+                })
+                .count();
             failures += report.errors.len();
             bodies.record(body).unwrap();
         }
         assert_eq!(failures, 2);
-        assert_eq!(deferred, 1);
+        assert_eq!(rejected, 1);
         let index = ResolvedMemberIndex::build(&sources, &bodies, &arena, &store);
         let over = (text.find("= pick(i)").unwrap() + 2) as u32;
         let selected = index.call_instantiation_at(caller.source(), over).unwrap();
