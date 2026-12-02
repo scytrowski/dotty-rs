@@ -207,3 +207,8 @@ clause accepts named arguments. The existing named binding retains written-to-fo
 order and the original authenticated TypeApply instantiation. Argument labels
 use declaration names after type substitution; invalid labels, duplicates and
 value mismatches retain typed errors and follow expression rollback.
+
+Single-method named calls can also infer the leading type arguments. Constraints
+use formal slots while operand types remain in written order. The inferred
+TypeApply and instantiation are retained alongside the same named permutation;
+bounds and inference failures remain typed and roll back the expression.

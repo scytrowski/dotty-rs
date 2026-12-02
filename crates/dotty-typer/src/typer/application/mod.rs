@@ -971,9 +971,13 @@ impl SourceTyper<'_> {
             self.bind_named_arguments(application_kind, callable, &argument_trees, tree_index)?;
         let mut inferred_witnesses = HashMap::new();
         let mut instantiation = None;
+        let named_signature = match self.store.types.try_get(callable) {
+            Some(Type::Poly(poly)) => poly.result,
+            _ => callable,
+        };
         if application_kind == ApplyKind::Regular
             && named.is_some()
-            && (!self.strict_ordinary_clause(callable)
+            && (!self.strict_ordinary_clause(named_signature)
                 || !self.direct_named_method(function, callable))
         {
             return Err(TyperError::UnsupportedExpression {
