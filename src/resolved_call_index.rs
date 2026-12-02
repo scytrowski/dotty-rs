@@ -26,6 +26,7 @@ struct IndexedFile {
     parameter_uses: Vec<(SourceSpan, usize)>,
     argument_labels: Vec<(SourceSpan, ParameterDeclaration)>,
     construction_arguments: HashMap<u32, crate::ResolvedConstructionArguments>,
+    construction_lists: HashMap<u32, u32>,
     calls: Vec<ResolvedSourceCall>,
     resolved_arguments: HashMap<u32, crate::ResolvedCallArguments>,
     first_arguments: HashMap<u32, u32>,
@@ -262,15 +263,17 @@ impl ResolvedMemberIndex {
         for (file, navigation, class_declarations, field_declarations, parameters) in valid_files {
             let mut argument_labels = Vec::new();
             let mut construction_arguments = HashMap::new();
+            let mut construction_lists = HashMap::new();
             let mut capture_constructor =
                 |root,
                  name,
                  bindings: &crate::core::SourceTypedIndex,
                  usage,
                  expected: Option<SymbolId>| {
-                    let (class, constructor) = crate::source_construction::selected_constructor(
-                        file, root, bindings, typed_ast, store,
-                    )?;
+                    let (class, constructor, instantiation) =
+                        crate::source_construction::selected_constructor(
+                            file, root, bindings, typed_ast, store,
+                        )?;
                     let (_, declaration) = sources.class(class)?;
                     if declaration.constructor != constructor
                         || expected.is_some_and(|parent| class != parent)
@@ -294,12 +297,15 @@ impl ResolvedMemberIndex {
                             .get(&constructor)
                             .map_or(&[], Vec::as_slice),
                         store,
+                        instantiation,
                     ) {
                         argument_labels.extend(arguments.written.iter().filter_map(|arg| {
                             let span =
                                 SourceSpan::new(file.source(), Span::without_point(arg.label?));
                             Some((span, ParameterDeclaration::Constructor(arg.parameter)))
                         }));
+                        construction_lists
+                            .insert(construction.origin.span().range().start(), start);
                         construction_arguments.insert(start, arguments);
                     }
                     Some(construction)
@@ -568,12 +574,38 @@ impl ResolvedMemberIndex {
                         })
                         .map(|class| (class.constructor, class.constructor)),
                 )
-                .chain(parameters.iter().map(|p| {
+                .chain(parameters.iter().filter_map(|p| {
                     let formal = match p {
+                        ParameterDeclaration::Constructor(p)
+                            if p.kind != crate::ConstructorParameterKind::Plain =>
+                        {
+                            // A public constructor field has a class-owned
+                            // declaration type, distinct from its executable
+                            // constructor formal's type-parameter identities.
+                            match store.symbols.info(p.parameter) {
+                                crate::core::SymbolInfo::Complete(_) => p.parameter,
+                                _ => {
+                                    let crate::core::SymbolInfo::Complete(ty) =
+                                        store.symbols.info(p.constructor)
+                                    else {
+                                        return None;
+                                    };
+                                    if matches!(
+                                        store.types.try_get(*ty),
+                                        Some(crate::core::Type::Poly(_))
+                                    ) {
+                                        return None;
+                                    }
+                                    // Preserve the established monomorphic view
+                                    // before separate field completion.
+                                    p.formal
+                                }
+                            }
+                        }
                         ParameterDeclaration::Constructor(p) => p.formal,
                         ParameterDeclaration::Method(p) => p.parameter,
                     };
-                    (p.symbol(), formal)
+                    Some((p.symbol(), formal))
                 }));
             index
                 .signatures
@@ -588,6 +620,7 @@ impl ResolvedMemberIndex {
                     method_types,
                     constructions,
                     construction_arguments,
+                    construction_lists,
                     parents,
                     class_declarations,
                     locals,
@@ -705,6 +738,8 @@ impl ResolvedMemberIndex {
     }
 
     /// Returns the selected primary signature for [`Self::primary_constructor_arguments_at`].
+    /// Generic allocations retain the typer's concrete substitution; original
+    /// declaration queries keep their original parameter types.
     /// Parameters follow declaration order. The active parameter is the formal ordinal
     /// of the operand at the cursor, including for reordered parent arguments.
     pub fn primary_constructor_signature_at(
@@ -730,7 +765,11 @@ impl ResolvedMemberIndex {
         if clause.kind != crate::core::MethodKind::Plain {
             return None;
         }
-        let parameters = &clause.parameters;
+        let (parameters, instance) = if let Some(view) = &args.instantiation {
+            (&*view.parameters, &view.instance)
+        } else {
+            (&*clause.parameters, result)
+        };
         let active_parameter = if args.written.is_empty() {
             None
         } else {
@@ -738,7 +777,8 @@ impl ResolvedMemberIndex {
         };
         Some(crate::ResolvedConstructionSignature {
             construction: args.construction,
-            instance: result,
+            instantiation: args.instantiation.as_ref(),
+            instance,
             declarations: self
                 .constructor_formals
                 .get(&args.construction.constructor)
@@ -758,6 +798,28 @@ impl ResolvedMemberIndex {
         parents
             .get(i)
             .filter(|p| p.origin.span().range().contains(offset))
+    }
+
+    /// Returns the completed generic constructor substitution at its written
+    /// class-name token. Supports public source primary allocations with one
+    /// required plain value list and positional operands. Missing, rejected,
+    /// unfinished, unsupported or unauthenticated constructions return `None`.
+    /// Captures at most 256 type arguments and parameters, using the limits of
+    /// [`crate::SourceType::capture`]. No typing occurs during this query.
+    pub fn construction_instantiation_at(
+        &self,
+        source: SourceId,
+        offset: u32,
+    ) -> Option<&crate::ResolvedConstructionInstantiation> {
+        let site = self.construction_at(source, offset)?;
+        let file = self.files.get(&source)?;
+        let list = file
+            .construction_lists
+            .get(&site.origin.span().range().start())?;
+        file.construction_arguments
+            .get(list)?
+            .instantiation
+            .as_ref()
     }
 
     /// Returns the typer's completed type substitution at a written source

@@ -1784,3 +1784,85 @@ call in a new revision switches to `call_signature_at`; concrete signature types
 agree for the supported completed call. The original declaration remains
 queryable with its class type parameters. Owned names and structural types can
 outlive the disposable store, but IDs must not be compared between revisions.
+
+## Retain concrete generic constructor signatures across files
+
+Name all providers in one semantic session, complete headers and member
+signatures, then retain the checked construction index. A generic use keeps
+its original class/constructor/formal identities alongside its own concrete
+substitution. Explicit arguments and inference from complete operands work
+across source units, independently of their input order.
+
+```rust
+use dotty::{parse_source, ClassHeaderBindings, ClassHeaderPhase, MemberSignaturePhase,
+    NamedClassSources, CheckedClassBodies, ResolvedMemberIndex, SourceTypeKind};
+use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore,
+    SourceId, TypeArgumentOrigin};
+
+let provider = SourceId::from_index(7);
+let caller = SourceId::from_index(2);
+let text = "class Use { def make(): Box[Int] = new Box[Int](7); def read(): Int = new Box(8).value }";
+let index = {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let mut units = Vec::new();
+    for (source, filename, input) in [(caller, "Use.scala", text),
+        (provider, "Box.scala", "class Box[T](val value: T)")] {
+        let parsed = parse_source(source, input, Default::default()).unwrap().bind(&mut store.names);
+        assert!(parsed.diagnostics.is_empty());
+        units.push(parsed.name(filename, &mut store, &mut packages).unwrap().into_classes(&store).unwrap());
+    }
+    let sources = NamedClassSources::new(&units, &store).unwrap();
+    let mut arena = AstArena::new();
+    let mut bindings = ClassHeaderBindings::default();
+    let mut headers = ClassHeaderPhase::prepare(&sources, &mut store, defs, &packages,
+        &mut arena, &mut bindings);
+    headers.complete_all();
+    let headers = headers.finish();
+    assert!(headers.failures.is_empty() && headers.blockages.is_empty());
+    let selection = sources.member_signatures(headers.ready.iter().copied(), &store).unwrap();
+    let mut signatures = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+    signatures.complete_all(NoResolver);
+    let (report, work) = signatures.finish_with_body_work();
+    assert!(report.failures.is_empty() && report.blockages.is_empty());
+    let mut bodies = CheckedClassBodies::default();
+    for class in headers.ready {
+        let (body, report) = work.check(class, &mut store, defs, &packages, &mut arena, NoResolver);
+        assert!(report.errors.is_empty());
+        bodies.record(body).unwrap();
+    }
+    ResolvedMemberIndex::build_with_headers(&sources, &bodies, &bindings, &arena, &store)
+}; // All semantic and syntax arenas have been released.
+let name = text.find("new Box").unwrap() as u32 + 4;
+let view = index.construction_instantiation_at(caller, name).unwrap();
+assert_eq!(view.origin, TypeArgumentOrigin::Explicit);
+assert_eq!(view.type_arguments[0].as_named().unwrap().name.as_ref(), "Int");
+let cursor = text.find("(7)").unwrap() as u32 + 1;
+let help = index.construction_signature_at(caller, cursor).unwrap();
+assert_eq!(help.parameters[0].ty.as_named().unwrap().name.as_ref(), "Int");
+assert_eq!(help.declarations[0].target.source, provider);
+assert!(matches!(help.instance.kind, SourceTypeKind::Applied { .. }));
+```
+
+The retained view supports public source primary constructors with one ordinary
+list of required parameters, including public `val`/`var` declarations, and
+positional value operands for generic allocations. `symbol_info_at` keeps original declaration
+parameter types. Each construction query uses exact source-to-typed callee and
+allocation bindings; missing or foreign evidence supplies no generic result.
+Names and structural types are owned, while IDs and byte ranges still belong
+only to the originating session and source revision.
+
+For an unfinished `new Box[Int](`, use
+[`IncompleteCallIndex::primary_constructor_at`]. Its concrete parameters,
+instance, original binder, callable and explicit arguments come from the typer's
+prefix inspection. Complete preceding operands constrain every parameter slot.
+An open raw `new Box(` does not infer a type argument from the unfinished list.
+No provisional construction becomes a checked definition/reference target.
+
+Value, bound and written type-arity errors remain typed `TyperError` variants.
+Their source ranges are resolved only against the original tree; message
+wording and protocol encoding belong to the client. This contract does not add
+generic JVM erasure, expected-type constructor inference, auxiliary-constructor
+selection, defaults, multiple value lists or named generic operands to these
+construction queries.

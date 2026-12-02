@@ -768,12 +768,35 @@ where
                     }),
                 )
             };
-            if let Some(name) = self.member_names.parent_name(parent) {
+            if let Some(name) = self
+                .member_names
+                .parent_name(parent)
+                .or_else(|| self.generic_allocation_name(application))
+            {
                 self.member_names.constructions.push((application, name));
                 self.mark_constructor_list(application, crate::ConstructorSyntax::Allocation(name));
             }
             application
         }
+    }
+
+    // Preserve only the unqualified constructor token; type arguments remain
+    // independent syntax. This records provenance, not constructor resolution.
+    fn generic_allocation_name(&self, application: TreeId<Untyped>) -> Option<TextRange> {
+        let TreeKind::Apply(call) = &self.ast.get(application).kind else {
+            return None;
+        };
+        let TreeKind::Select(select) = &self.ast.get(call.function).kind else {
+            return None;
+        };
+        let TreeKind::New(new) = &self.ast.get(select.qualifier).kind else {
+            return None;
+        };
+        let TreeKind::AppliedTypeTree(applied) = &self.ast.get(new.tpt).kind else {
+            return None;
+        };
+        let name = self.ast.get(applied.tpt);
+        matches!(name.kind, TreeKind::Ident(_)).then_some(name.position?.span().range())
     }
 
     fn consume_new_parent_separator(&mut self) -> bool {

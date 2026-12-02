@@ -138,3 +138,25 @@ extraction. Original declaration signatures are not rewritten.
 Repeated widening of an exact reference reuses its projection while the
 canonical declaration signature is unchanged. This preserves the identity of
 receiver-adapted polymorphic binders already used by method instantiation.
+
+## Generic primary allocations across source units
+
+With canonical source constructor metadata and completed signatures, explicit
+`new Box[Int](7)` and the existing operand-driven inference for `new Box(7)`
+work when the provider is in another file. The driver uses its own source AST
+and the shared class/constructor relation; it never indexes a foreign source
+arena. `SourceTypedIndex::constructor_instantiation` retains the exact callee,
+allocation, original Poly binder, ordered arguments, concrete callable and
+explicit/inferred origin. Enclosing failures roll back that evidence.
+The allocation type and the substituted result may be equivalent without
+sharing a `TypeId`. Type-only discovery has no source site; at a written explicit
+`New`, an arity mismatch retains its counts in the positioned
+`ConstructorTypeArgumentArityMismatch` error instead.
+
+`SourceTyper::type_application_function` also inspects a unique public primary
+constructor with one required ordinary clause and already known owner arguments.
+It ignores current operands and does not commit the current application. Generic
+constructor evidence supplies the concrete callable; widening the constructor
+TermRef alone is insufficient. Raw generic unfinished operands cannot establish
+an instantiation. This remains a bounded frontend contract; it does not add
+backend generic erasure or expected-type constructor inference.

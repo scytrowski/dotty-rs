@@ -108,6 +108,11 @@ impl SourceTyper<'_> {
     /// require this driver's arena. Widen its type to inspect the remaining callable.
     /// Generic arguments must be explicit or inferable from completed applications;
     /// this does not perform inference from the unfinished operands.
+    /// A unique public source primary constructor with one required ordinary
+    /// clause is supported when its owner arguments are already known. Generic
+    /// constructors retain their substitution in `constructor_instantiation`;
+    /// widening their TermRef alone does not provide that concrete callable.
+    /// Raw generic construction without known arguments is rejected.
     ///
     /// Failed prefix typing returns the original [`TyperError`] and restores typed
     /// and semantic state. Successful allocations remain in this session, following
@@ -127,8 +132,9 @@ impl SourceTyper<'_> {
                 source: self.source,
                 tree_index: application.index(),
             })?;
+        let source = self.source;
         let unsupported = || TyperError::UnsupportedExpression {
-            source: self.source,
+            source,
             tree_index: application.index(),
             expression_kind: "application function outside the bounded source spine",
         };
@@ -142,11 +148,32 @@ impl SourceTyper<'_> {
         }
         let function = call.function;
         let using = call.kind == ApplyKind::Using;
+        let application_kind = call.kind;
         let method_scope = self.enclosing_method_type_scope(context)?;
         if let Some(scope) = method_scope {
             self.active_local_type_scopes.push(scope);
         }
         let result = self.run_expression_transaction(|typer, journal, mappings| {
+            if let Some(TreeKind::Select(select)) = typer.arena.try_get(function).map(|n| &n.kind)
+                && matches!(typer.arena.try_get(select.qualifier).map(|n| &n.kind), Some(TreeKind::New(_)))
+                && typer.store.names.resolve(select.name.text()) == "<init>"
+            {
+                // Type only an explicit receiver. A raw generic New cannot
+                // infer its arguments from this deliberately unchecked list.
+                let qualifier = typer.type_expression_inner(select.qualifier, context, journal, mappings)?;
+                let instance = typer.typed_arena.get(qualifier).ty;
+                let candidates = typer.constructors_of_inner(instance,journal)?;
+                let supported = matches!(candidates.as_slice(), [candidate]
+                    if typer.store.source_primary_constructor(candidate.owner).is_some_and(|p| p.constructor == candidate.symbol)
+                        && typer.store.symbols.required_primary_clause(candidate.symbol).is_some()
+                        && typer.store.symbols.get(candidate.symbol).visibility == dotty_core::Visibility::Public);
+                if !supported || application_kind != ApplyKind::Regular { return Err(unsupported()); }
+                let resolved = typer.resolve_constructor_application_function(ApplicationRequest {
+                    function_tree:function, argument_trees:&[], following_using:None,
+                    application_kind, context, tree_index:application.index(),
+                }, journal, mappings)?;
+                return resolved.map(|(function,_,_)| function).ok_or_else(unsupported);
+            }
             let typed = typer.type_expression_with_following_using(
                 function,
                 context,

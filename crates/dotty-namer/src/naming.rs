@@ -2891,9 +2891,8 @@ impl Namer<'_> {
         let mut private_local_parameters = Vec::new();
         use dotty_core::ast::ConstructorParameterKind;
         use dotty_core::symbols::RequiredPrimaryClause;
-        let mut primary_clause = (constructor.type_params.is_empty()
-            && constructor.value_param_clauses.len() == 1)
-            .then_some(RequiredPrimaryClause::Plain);
+        let mut primary_clause =
+            (constructor.value_param_clauses.len() == 1).then_some(RequiredPrimaryClause::Plain);
         let mut class_parameters = Vec::with_capacity(constructor.type_params.len());
         for parameter_tree in &constructor.type_params {
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {
@@ -3067,6 +3066,7 @@ impl Namer<'_> {
                 .record_declaration_context(parameter, constructor_context)?;
         }
 
+        let mut constructor_type_parameters = Vec::new();
         for parameter_tree in &constructor.type_params {
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                 return Err(NamerError::MalformedAstShape {
@@ -3087,8 +3087,26 @@ impl Namer<'_> {
                 constructor_scope,
                 spec,
             )?;
+            constructor_type_parameters.push(parameter);
             self.index
                 .record_declaration_context(parameter, constructor_context)?;
+        }
+        if matches!(
+            self.store.symbols.get(symbol).kind,
+            SymbolKind::Class | SymbolKind::Trait
+        ) {
+            self.store
+                .record_source_primary_constructor(
+                    symbol,
+                    dotty_core::SourcePrimaryConstructor {
+                        constructor: constructor_symbol,
+                        type_parameters: constructor_type_parameters.into_boxed_slice(),
+                    },
+                )
+                .map_err(|_| NamerError::MalformedAstShape {
+                    tree_index: template.constructor.index(),
+                    expected: "canonical ordered source primary constructor",
+                })?;
         }
         for clause in &constructor.value_param_clauses {
             for parameter_tree in clause {
@@ -6975,6 +6993,28 @@ mod tests {
                 ][..]
             )
         );
+        let primary = store.source_primary_constructor(class).unwrap();
+        let Some(SourceDefinition::Canonical { tree, .. }) =
+            index.definition_of(primary.constructor)
+        else {
+            panic!("canonical constructor")
+        };
+        let TreeKind::DefDef(constructor) = &arena.get(tree).kind else {
+            panic!("constructor")
+        };
+        assert_eq!(constructor.type_params, [first, second]);
+        assert_eq!(
+            primary.type_parameters.as_ref(),
+            &[first, second].map(|tree| index
+                .derived_symbol_at(primary.constructor, source, tree)
+                .unwrap())
+        );
+        for &parameter in &primary.type_parameters {
+            assert_eq!(
+                store.symbols.get(parameter).owner,
+                Some(primary.constructor)
+            );
+        }
     }
 
     #[test]

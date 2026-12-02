@@ -39,6 +39,8 @@ pub struct ResolvedSourceConstruction {
 pub struct ResolvedConstructionArguments {
     /// Invocation site and selected primary constructor.
     pub construction: ResolvedSourceConstruction,
+    /// Completed generic substitution for this invocation; absent for a monomorphic constructor.
+    pub instantiation: Option<ResolvedConstructionInstantiation>,
     /// Supplied arguments in source order, paired with constructor-owned formals
     /// and their class-owned source declarations.
     pub written: Box<[crate::ResolvedWrittenArgument<crate::SourceConstructorParameter>]>,
@@ -50,6 +52,8 @@ pub struct ResolvedConstructionArguments {
 pub struct ResolvedConstructionSignature<'a> {
     /// Written invocation and canonical identities.
     pub construction: ResolvedSourceConstruction,
+    /// Original binder and concrete types for this generic invocation.
+    pub instantiation: Option<&'a ResolvedConstructionInstantiation>,
     /// Constructed source class, including its semantic name.
     pub instance: &'a crate::SourceType,
     /// Strict formal parameters in declaration order.
@@ -60,6 +64,63 @@ pub struct ResolvedConstructionSignature<'a> {
     pub active_parameter: Option<usize>,
 }
 
+/// Owned concrete signature of a checked generic primary constructor use.
+/// Declaration symbols remain unchanged; each use keeps its own substituted
+/// parameter and result types. Names and structural types survive arena release.
+/// IDs and ranges belong only to the original semantic session and revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedConstructionInstantiation {
+    /// Exact invocation and canonical class and constructor identities.
+    pub construction: ResolvedSourceConstruction,
+    /// Original constructor Poly binder.
+    pub binder: crate::core::TypeId,
+    /// Exact substituted callable used by the typer.
+    pub callable: crate::core::TypeId,
+    /// Whether arguments were supplied explicitly or inferred from complete operands.
+    pub origin: crate::core::TypeArgumentOrigin,
+    /// Completed type arguments in declaration order.
+    pub type_arguments: Box<[crate::SourceType]>,
+    /// Required formals after substitution, in declaration order.
+    pub parameters: Box<[crate::SourceSignatureParameter]>,
+    /// Exact allocation instance type, including concrete type arguments.
+    pub instance: crate::SourceType,
+}
+
+impl ResolvedConstructionInstantiation {
+    fn capture(
+        construction: ResolvedSourceConstruction,
+        evidence: &crate::core::ConstructorInstantiation,
+        store: &SemanticStore,
+    ) -> Option<Self> {
+        if evidence.arguments.len() > 256 {
+            return None;
+        }
+        let type_arguments = evidence
+            .arguments
+            .iter()
+            .map(|&ty| crate::SourceType::capture(store, ty).ok())
+            .collect::<Option<_>>()?;
+        let (clauses, _) = crate::source_symbol_info::capture_clauses(
+            store,
+            construction.constructor,
+            evidence.callable,
+        )?;
+        let [clause] = <[_; 1]>::try_from(clauses.into_vec()).ok()?;
+        if clause.kind != crate::core::MethodKind::Plain {
+            return None;
+        }
+        Some(Self {
+            construction,
+            binder: evidence.binder,
+            callable: evidence.callable,
+            origin: evidence.origin,
+            type_arguments,
+            parameters: clause.parameters,
+            instance: crate::SourceType::capture(store, evidence.instance).ok()?,
+        })
+    }
+}
+
 impl ResolvedConstructionArguments {
     pub(crate) fn capture(
         construction: ResolvedSourceConstruction,
@@ -68,6 +129,7 @@ impl ResolvedConstructionArguments {
         bindings: &SourceTypedIndex,
         formals: &[crate::SourceConstructorParameter],
         store: &SemanticStore,
+        evidence: Option<&crate::core::ConstructorInstantiation>,
     ) -> Option<(u32, Self)> {
         let constructor = store.symbols.get(construction.constructor);
         if store
@@ -91,25 +153,41 @@ impl ResolvedConstructionArguments {
         if list.application != root || !list.regular || list.arguments.len() != formals.len() {
             return None;
         }
+        let instantiation = match evidence {
+            Some(evidence) => {
+                let view =
+                    ResolvedConstructionInstantiation::capture(construction, evidence, store)?;
+                if view.parameters.len() != formals.len() {
+                    return None;
+                }
+                Some(view)
+            }
+            None => None,
+        };
         let binding = bindings.named_call(bindings.get(file.source(), root)?);
         let written = crate::source_call_bindings::written_arguments(list, formals, binding)?;
         Some((
             list.range.start(),
             Self {
                 construction,
+                instantiation,
                 written,
             },
         ))
     }
 }
 
-pub(crate) fn selected_constructor(
+pub(crate) fn selected_constructor<'a>(
     file: &NamedClassSource,
     root: TreeId<Untyped>,
-    bindings: &SourceTypedIndex,
+    bindings: &'a SourceTypedIndex,
     typed: &AstArena<Typed>,
     store: &SemanticStore,
-) -> Option<(SymbolId, SymbolId)> {
+) -> Option<(
+    SymbolId,
+    SymbolId,
+    Option<&'a crate::core::ConstructorInstantiation>,
+)> {
     let mapped = |tree| bindings.get(file.source(), tree);
     let TreeKind::Apply(source_call) = &file.ast().try_get(root)?.kind else {
         return None;
@@ -144,20 +222,61 @@ pub(crate) fn selected_constructor(
     if !matches!(receiver.kind, TreeKind::New(_)) {
         return None;
     }
-    let class_of = |ty| match store.types.try_get(ty)? {
-        Type::TypeRef {
-            target: TypeRefTarget::Symbol(id),
-            ..
-        } => Some(*id),
-        _ => None,
-    };
-    let class = class_of(application.ty)?;
+    let (class, arguments) = class_arguments(application.ty, store)?;
+    let (receiver_class, receiver_arguments) = class_arguments(receiver.ty, store)?;
     let Type::TermRef {
+        prefix,
         target: TermRefTarget::Symbol(constructor),
-        ..
     } = store.types.try_get(selection.ty)?
     else {
         return None;
     };
-    (class_of(receiver.ty)? == class).then_some((class, *constructor))
+    if class != receiver_class || arguments != receiver_arguments || *prefix != receiver.ty {
+        return None;
+    }
+    let evidence = if arguments.is_empty() {
+        None
+    } else {
+        let evidence = bindings.constructor_instantiation(call.function)?;
+        let primary = store.source_primary_constructor(class)?;
+        let Type::Poly(poly) = store.types.try_get(evidence.binder)? else {
+            return None;
+        };
+        let Type::Method(method) = store.types.try_get(evidence.callable)? else {
+            return None;
+        };
+        if evidence.constructor != *constructor
+            || evidence.allocation != select.qualifier
+            || evidence.instance != receiver.ty
+            || primary.constructor != *constructor
+            || primary.type_parameters.len() != arguments.len()
+            || poly.params.len() != arguments.len()
+            || evidence.arguments.as_ref() != arguments
+            || store.symbols.info(*constructor)
+                != &crate::core::SymbolInfo::Complete(evidence.binder)
+            || method.result != application.ty
+            || method.kind != crate::core::MethodKind::Plain
+        {
+            return None;
+        }
+        Some(evidence)
+    };
+    Some((class, *constructor, evidence))
+}
+
+fn class_arguments(
+    ty: crate::core::TypeId,
+    store: &SemanticStore,
+) -> Option<(SymbolId, &[crate::core::TypeId])> {
+    let (tycon, args) = match store.types.try_get(ty)? {
+        Type::Applied { tycon, args } => (*tycon, args.as_slice()),
+        _ => (ty, &[][..]),
+    };
+    match store.types.try_get(tycon)? {
+        Type::TypeRef {
+            target: TypeRefTarget::Symbol(class),
+            ..
+        } => Some((*class, args)),
+        _ => None,
+    }
 }

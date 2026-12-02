@@ -378,7 +378,11 @@ impl IncompleteCallIndex {
     /// an unfinished `new C(` inside a method or a direct `extends C(` header.
     /// Parent operands are inspected in the uninitialized child constructor context.
     /// Requires a public constructor with
-    /// a single required parameter list and simple named types in this revision.
+    /// a single required parameter list and supported structural types in this revision.
+    /// Generic allocations require explicit owner arguments and positional operands;
+    /// parameters and instance retain the typer's concrete substitution. Raw generic
+    /// construction does not infer from unfinished operands. No candidate certifies
+    /// the unfinished application or creates committed navigation.
     /// Completed operands constrain the prefix up to the cursor. Named labels
     /// select their declared ordinal, including before a value has been entered.
     pub fn primary_constructor_at(

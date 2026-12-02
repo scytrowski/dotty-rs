@@ -59,3 +59,11 @@ shared store, in declaration order with their declared variance. These canonical
 records survive release of the source AST and support other source units;
 bounds and member signatures still require typing. Failed naming rolls back
 these registrations together with its other allocations.
+
+For each source class or trait, naming publishes its exact primary constructor
+and ordered constructor-owned type parameters in
+`SemanticStore::source_primary_constructor`. The class-owned parameters remain
+in `source_class_type_parameters`; the two lists correspond by ordinal. Both
+registrations participate in naming rollback and avoid cross-file dependence on
+AST slots or scope iteration order. Required primary value-clause metadata is
+independent of polymorphism; clients must still validate supported instantiation.

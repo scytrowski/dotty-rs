@@ -2636,6 +2636,53 @@ uses declaration slots. Strict operands that move are evaluated once in written
 order, before the constructor invocation. The committed typed root retains the
 written-to-formal permutation, including when evaluation requires a block.
 
+### Generic primary construction across files
+
+Naming publishes the exact source primary constructor and its ordered,
+constructor-owned type parameters in the canonical semantic store. Constructor
+lookup can use this evidence without consulting another file's AST. Explicit
+allocations such as `new Box[Int](7)` use the original constructor Poly binder,
+retain bound and value-argument checks, and work independently of input order.
+Constructor bound diagnostics locate a written type argument when that exact
+source application is available; inferred-bound failures locate the call.
+Missing or inconsistent source trees never manufacture a location.
+Written explicit target-arity failures retain the canonical constructor and
+counts in `ConstructorTypeArgumentArityMismatch` at the source `New` type;
+type-only discovery retains `ConstructorTargetGenericArityMismatch` without
+inventing a location.
+
+Raw `new Box(7)` also uses the existing operand-driven inference across files.
+`SourceTypedIndex::constructor_instantiation` retains the exact primary callee,
+allocation, original Poly binder, ordered arguments, substituted callable and
+explicit/inferred origin. Failed enclosing expressions roll this evidence back.
+The allocation and substituted result are equivalent types, not necessarily
+identical arena IDs. Expected-type inference remains outside this contract.
+
+For one public required ordinary primary value clause, the retained facade
+accepts applied instance types only with exact constructor substitution evidence.
+`construction_instantiation_at` exposes copied type arguments, their origin,
+concrete parameters and the instance; `construction_signature_at` shares that
+view and canonical class-owned declarations and constructor-owned formals.
+Missing or foreign callee/allocation evidence contributes no generic navigation.
+Constructor-field declaration queries retain the completed class-owned field
+type, not the constructor formal's separately owned type parameters. Until that
+canonical generic field type is complete, declaration information is unavailable.
+
+The parser records the unqualified allocation token separately from explicit
+type arguments. `RequiredPrimaryClause` describes value shape independently of
+polymorphism; it does not itself authorize named generic arguments or JVM emission.
+
+Unfinished explicit `new Box[Int](` reuses `type_application_function` to
+instantiate a unique public primary constructor without checking the current
+operands. Provisional constructor views expose the original binder, concrete
+callable, ordered arguments and origin. Complete operands constrain all formal
+positions; raw generic unfinished calls, named generic operands and unsupported
+constructor shapes contribute no candidate. An inspection never certifies the
+unfinished application or publishes it as a committed reference.
+
+
+
+
 ### Generic source receivers across files
 
 Naming records ordered class type parameters and declared variance in the
@@ -2646,3 +2693,15 @@ fields, methods and parent views without rewriting declaration signatures;
 raw source generic receivers remain explicitly unsupported. This applies to
 the existing bounded source generic subset, not arbitrary higher-kinded or
 binary generic instantiation.
+
+### Generic constructor client validation
+
+The standalone compiler-client test `generic_constructor_api` depends only on
+`dotty` and exercises explicit/inferred construction, concrete retained types,
+canonical formals, four provisional positions, typed value/bound/arity errors
+and repair in both file orders. The LSP stdio tests cover the corresponding
+protocol behavior, edits, UTF-8/UTF-16, emoji and CRLF. The pinned Scala 3.9.0
+compiler at revision `777528f19a58e794c9954a42f433373472ec57f8`
+accepts the two-file Box/Four/Limited positive cases in both source orders and
+rejects wrong value, bound and type-arity controls. This evidence concerns the
+source frontend; generic JVM class emission is outside this increment.

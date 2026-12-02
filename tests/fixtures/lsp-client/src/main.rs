@@ -555,8 +555,26 @@ fn render_semantic(report: &dotty::SemanticDiagnostic) -> SourceDiagnostic {
                     "Cannot assign to an immutable value"
                 }
                 TyperError::DuplicateNamedArgument { .. } => "Parameter supplied twice",
-                TyperError::ExplicitTypeArgumentBoundViolation { .. } => {
+                TyperError::ExplicitTypeArgumentBoundViolation { .. }
+                | TyperError::ConstructorTypeArgumentBoundViolation { .. } => {
                     "Type argument violates its declared bound"
+                }
+                TyperError::ConstructorTypeArgumentArityMismatch {
+                    expected, actual, ..
+                } => {
+                    return SourceDiagnostic {
+                        code: error.code(),
+                        location: error.location(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!(
+                            "Expected {expected} constructor type {}, got {actual}",
+                            if *expected == 1 {
+                                "argument"
+                            } else {
+                                "arguments"
+                            }
+                        ),
+                    };
                 }
                 TyperError::OverloadApplicationNoApplicable { .. } => {
                     "No overload accepts these arguments"
