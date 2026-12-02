@@ -1970,3 +1970,18 @@ references; a failed signature supplies none. Recovered unfinished calls retain
 only authenticated signatures and independent successful bodies. Rebuild the
 index after an edit; copied names and structure outlive arenas, but IDs and byte
 ranges cannot be compared between sessions or source revisions.
+
+
+## Explicit type arguments on unfinished overloads
+
+`IncompleteCallIndex` uses `typer::SourceTyper::explicit_type_application_candidates`
+to prepare every accessible source overload after the written type arguments.
+The facade copies the exact receiver-adapted binder, substituted clauses, result
+and explicit arguments into each provisional candidate. It performs no method
+substitution itself and creates no checked `MethodInstantiation` for a candidate.
+A completed value prefix filters candidates at the cursor; four-parameter
+methods can remain tied through the second formal and separate at the third.
+Earlier cursor positions keep all compatible alternatives. Invalid type arity,
+bounds or completed operands remove candidates. A completed first clause can
+continue into the existing later/plain/contextual clause inspection path.
+Even one surviving candidate remains provisional until body checking commits.
