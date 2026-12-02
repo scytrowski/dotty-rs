@@ -252,14 +252,19 @@ pub fn emit_paired_jvm_tasty_class(
 /// without conversion instructions or extra stack usage. Int masks retain eager
 /// operand evaluation and canonical Int identity, including in conditions. Both arms preserve
 /// the callee's canonical category; widening, boxing, local returns and general
-/// Block/Match/local/nested-call arguments remain excluded.
+/// Block/local/nested-call arguments and other Match shapes remain excluded.
+/// Exhaustive Boolean match arguments support exactly two unguarded literal
+/// cases covering true and false in either order, with bounded selectors/bodies
+/// and nested matches. MATCH and ordered CASEDEF nodes remain in TASTy; the JVM
+/// audit checks selector temporary slots, their reuse and exact stack/local bounds.
+/// Guards, binders, alternatives and wildcards in arguments remain unsupported.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val mask: Int = 255;
-///       def send(x: Double,target: Sink): Double = target.accept(((if ((mask & 1) != 0) (x: Double) else -0.0d): Double))}";
+///       def send(x: Double,target: Sink): Double = target.accept((((mask & 1) != 0) match {case true => (x: Double); case false => -0.0d}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Exhaustive Boolean literal matches in primitive sibling-call arguments follow
+[the Boolean match argument contract](jvm-boolean-match-call-arguments.md).
+
 Canonical Int bitwise conjunction in direct sibling call arguments follows
 [the mask argument contract](jvm-int-mask-call-arguments.md).
 
