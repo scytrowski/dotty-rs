@@ -23,7 +23,8 @@ enum ErrorSite {
 ///   bound violation on explicit types identifies the type argument. For inferred
 ///   types a bound violation identifies the call, and a conflicting named contextual
 ///   argument identifies its value. Failed or ambiguous overload
-///   selection identifies the whole call. A deferred explicit overloaded type
+///   selection, including a candidate with unsupported inference, identifies
+///   the whole call. A deferred explicit overloaded type
 ///   application identifies its written function and type arguments.
 /// - Constructor bound violations identify the written type argument, or the
 ///   whole call when the constructor arguments were inferred.
@@ -63,6 +64,9 @@ pub fn typer_error_span_with<'a>(
             source, tree_index, ..
         }
         | TyperError::AmbiguousOverloadApplication {
+            source, tree_index, ..
+        }
+        | TyperError::OverloadResolutionRequiresUnsupportedCandidate {
             source, tree_index, ..
         }
         | TyperError::ExpectedExpressionTypeMismatch {
@@ -312,6 +316,48 @@ mod tests {
             assert_eq!(report.source(), Some(source));
             assert_eq!(report.location(), None);
         }
+        ast.get_mut(tree).position = None;
+        assert_eq!(typer_error_span(&error(), &ast), None);
+    }
+
+    #[test]
+    fn unsupported_overload_keeps_its_typed_candidate_and_authenticated_call_span() {
+        let source = SourceId::from_index(7);
+        let text = "class C { def run(): Int = o.pick(y = 2, x = 1) }";
+        let mut store = SemanticStore::new();
+        let mut ast = parse_ast(text, source, &mut store);
+        let foreign = parse_ast(text, SourceId::from_index(8), &mut store);
+        let tree = ast
+            .iter()
+            .find(|(_, n)| matches!(n.kind, TreeKind::Apply(_)))
+            .unwrap()
+            .0;
+        let candidate = Definitions::bootstrap(&mut store).any_class;
+        let error = || TyperError::OverloadResolutionRequiresUnsupportedCandidate {
+            source,
+            tree_index: tree.index(),
+            candidate,
+        };
+        let report = crate::ReportedTyperError::from_typer(error(), |_| Some(&ast));
+        assert!(
+            matches!(report.error(), TyperError::OverloadResolutionRequiresUnsupportedCandidate { source: s, tree_index, candidate: c } if *s == source && *tree_index == tree.index() && *c == candidate)
+        );
+        let range = report.location().unwrap().span().range();
+        assert_eq!(
+            &text[range.start() as usize..range.end() as usize],
+            "o.pick(y = 2, x = 1)"
+        );
+        for available in [None, Some(&foreign)] {
+            let report = crate::ReportedTyperError::from_typer(error(), |_| available);
+            assert_eq!(report.source(), Some(source));
+            assert_eq!(report.location(), None);
+        }
+        let outside = TyperError::OverloadResolutionRequiresUnsupportedCandidate {
+            source,
+            tree_index: u32::MAX,
+            candidate,
+        };
+        assert_eq!(typer_error_span(&outside, &ast), None);
         ast.get_mut(tree).position = None;
         assert_eq!(typer_error_span(&error(), &ast), None);
     }

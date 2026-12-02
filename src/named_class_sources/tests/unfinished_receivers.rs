@@ -497,3 +497,43 @@ fn a_completed_explicit_overload_prefix_keeps_later_and_contextual_clauses() {
         }
     }
 }
+
+#[test]
+fn named_generic_prefixes_keep_all_formal_slots() {
+    let provider = "class Box[R] { def choose[T](value: R, result: T, flag: Boolean, last: Int): T = result; def choose[T](value: R, result: T, count: Int, last: Int): T = result }";
+    for reverse in [false, true] {
+        for (prefix, formal, candidates) in [
+            ("b.choose[Boolean](last = ", 3, 2),
+            ("b.choose[Boolean](last = 2, flag = ", 2, 1),
+            ("b.choose[Boolean](last = 2, flag = true, result = ", 1, 1),
+            (
+                "b.choose[Boolean](last = 2, flag = true, result = true, value = ",
+                0,
+                1,
+            ),
+        ] {
+            let (index, text) = probe(provider, prefix, "Box[Int]", reverse);
+            let help = index
+                .at(
+                    SourceId::from_index(2),
+                    (text.find(prefix).unwrap() + prefix.len()) as u32,
+                )
+                .unwrap();
+            assert_eq!(help.candidates.len(), candidates, "{prefix}");
+            for candidate in &help.candidates {
+                assert_eq!(candidate.active_parameter, Some(formal), "{prefix}");
+                assert_eq!(candidate.parameters.len(), 4);
+                assert_eq!(&*candidate.parameters[0].ty.as_named().unwrap().name, "Int");
+                assert_eq!(
+                    &*candidate.parameters[1].ty.as_named().unwrap().name,
+                    "Boolean"
+                );
+                assert_eq!(&*candidate.result.as_named().unwrap().name, "Boolean");
+                assert_eq!(
+                    candidate.type_argument_origin,
+                    Some(crate::core::TypeArgumentOrigin::Explicit)
+                );
+            }
+        }
+    }
+}
