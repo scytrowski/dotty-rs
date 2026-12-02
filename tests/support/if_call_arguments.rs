@@ -1,7 +1,7 @@
 use dotty::core::SourceId;
 
 const SOURCE_ID: SourceId = SourceId::from_index(2516);
-const TYPES: [(&str, &str, u16); 5] = [
+pub(super) const TYPES: [(&str, &str, u16); 5] = [
     ("Int", "I", 1),
     ("Boolean", "Z", 1),
     ("Long", "J", 2),
@@ -59,7 +59,7 @@ const EXCEPTIONS: [&str; 8] = [
     "if (x != 0 && 100 / x > 0) 7 else 9",
 ];
 
-fn source(ty: &str, expression: &str, injected: bool, style: usize) -> String {
+pub(super) fn source(ty: &str, expression: &str, injected: bool, style: usize) -> String {
     let (ctor, alias, recv) = if injected {
         (
             "(target: Target)",
