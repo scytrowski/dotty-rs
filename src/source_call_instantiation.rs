@@ -3,7 +3,10 @@ use crate::core::{MethodInstantiation, SemanticStore, TypeArgumentOrigin, TypeId
 use crate::{ResolvedSourceCall, SourceSignatureClause, SourceType};
 
 /// The selected source method's signature after its leading type arguments were
-/// substituted by the typer. Each written call retains its own view, even when
+/// substituted by the typer, including explicit overloaded value calls. The
+/// selected declaration and receiver-adapted binder come from authenticated
+/// source-to-typed bindings; this view performs no overload selection.
+/// Each written call retains its own view, even when
 /// another call selects the same method with different types. Names and types
 /// remain readable after the analysis arenas are released. IDs and source ranges
 /// belong to the originating session and source revision.
