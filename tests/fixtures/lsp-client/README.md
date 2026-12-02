@@ -319,6 +319,16 @@ provisional allocations contribute no committed definition or references.
 Constructor diagnostic wording belongs to this fixture, not the semantic ADT.
 
 
+Field and ordinary method-local value annotations use the same typed occurrence
+API as method signatures. The stdio regression changes `Box[Item]` to
+`Box[Other]` on a field and local variable, checks hover/definition/reference
+updates, introduces a missing local type, repairs it, and then rejects the field
+initializer while retaining its completed annotation. It runs in both URI orders
+and negotiated encodings with CRLF and non-BMP text. A second regression follows
+a local `T` annotation to the shadowing method's type parameter and keeps its
+references distinct from the class parameter. Message rendering and protocol
+position conversion stay in this fixture.
+
 Written unqualified types now use `ResolvedMemberIndex::type_reference_at`.
 Hover formats the retained applied type (`class Box[Item]`) without repeating
 resolution. Type parameters use `type_parameter_at` for canonical ownership,

@@ -2733,8 +2733,9 @@ The facade's `ResolvedMemberIndex::type_reference_at` projects canonical symbols
 owners, exact token ranges, optional source targets, typed roles and owned
 `SourceType` values from completed signatures and committed call evidence.
 The supported syntax is unqualified named/nested applied types in method and
-single ordinary primary-constructor parameter signatures and method results,
-explicit class/method type parameter bounds, and explicit checked method or
+single ordinary primary-constructor parameter signatures, method results,
+completed class-body field annotations and committed ordinary method-local
+annotations, explicit class/method type parameter bounds, and explicit checked method or
 primary-allocation type arguments. This is a read-only projection of existing
 typing, not additional language acceptance. Unsupported annotations publish no
 partial prefix; each walk is limited to 64 levels and 256 syntax nodes alongside
@@ -2751,6 +2752,33 @@ bodies preserve completed signature occurrences; failed signatures and deferred
 or failed applications contribute none. Recovered provisional arguments do not
 become committed reference sites. Clients rebuild after edits and keep IDs and
 byte ranges scoped to one semantic session and revision.
+
+Completed class-body field signatures and ordinary committed method-local
+`val`/`var` annotations also supply occurrences. `TypeReferenceRole::Field`
+retains the declaring class/field and `Local` retains the method/local identity.
+The same bounded annotation walk projects simple and nested applied types;
+there is no new name resolution or inference. Explicit field types survive
+initializer failures. Local annotations require an exact retained source/typed
+binding and matching typed declaration; rolling back the member removes all
+its local occurrences. Missing bodies or typed roots yield no local projection.
+Qualified nested syntax contributes no partial annotation, even when typing
+accepts the underlying program. Inferred placeholders and pattern binders,
+field-initializer locals and local-method declarations remain outside this view.
+
+These queries do not extend generic field-initializer conformance. The canonical
+class-parameter annotation can remain available when comparing the constructor's
+copy of that parameter reports `ExpectedExpressionConformanceUnsupported`.
+The generic shadowing regression observes this typed boundary while verifying
+that an independent generic method still commits its local annotation.
+
+The focused Scala 3.9.0 check used revision
+`777528f19a58e794c9954a42f433373472ec57f8` and manifest-verified compiler
+artifacts. Both file orders accepted nested value annotations, the shadowed
+class/method parameter example, and qualified nested annotations. Both rejected
+a wrong field initializer and a missing local type. Scala acceptance does not
+turn the explicitly documented Rust typing/projection boundaries into successes.
+The standalone `value_annotation_api` tests additionally keep owned snapshots
+across type edits, failed members and repair, with a same-named decoy declaration.
 
 The standalone `type_reference_api` compiler-client tests depend only on `dotty`.
 They cover nested applications, shadowing, bounds, decoy same-named declarations,
