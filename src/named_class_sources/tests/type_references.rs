@@ -293,3 +293,118 @@ fn explicit_lower_and_upper_bounds_keep_their_roles_and_builtin_data() {
         assert!(reference.target.is_none());
     }
 }
+
+#[test]
+fn explicit_call_type_arguments_use_committed_instantiations_and_selected_overloads() {
+    let text = "class Use { def id[U](x: U): U = x; def pick[U](x: U): U = x; def pick(x: Boolean): Boolean = x; def make(i: Item): Box[Item] = new Box[Item](i); def call(i: Item): Item = id[Item](i); def over(i: Item): Item = pick(i); def via[V](x: V): V = id[V](x); def number(): Int = id[Int](7); def nested(i: Item): Box[Item] = id[Box[Item]](new Box[Item](i)); def bad(i: Item): Item = id[Item](true); def badOver(i: Item): Item = pick[Item](i) }";
+    for reverse in [false, true] {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let provider = named(
+            7,
+            "class Item; class Box[T](val value: T)",
+            &mut store,
+            &mut packages,
+        );
+        let caller = named(2, text, &mut store, &mut packages);
+        let sources = NamedClassSources::new(
+            if reverse {
+                [&caller, &provider]
+            } else {
+                [&provider, &caller]
+            },
+            &store,
+        )
+        .unwrap();
+        let mut arena = AstArena::new();
+        let mut bindings = ClassHeaderBindings::default();
+        let mut headers = crate::ClassHeaderPhase::prepare(
+            &sources,
+            &mut store,
+            defs,
+            &packages,
+            &mut arena,
+            &mut bindings,
+        );
+        headers.complete_all();
+        let headers = headers.finish();
+        let selection = sources
+            .member_signatures(headers.ready.iter().copied(), &store)
+            .unwrap();
+        let mut phase = crate::MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+        phase.complete_all(NoResolver);
+        let (report, work) = phase.finish_with_body_work();
+        assert!(report.failures.is_empty());
+        let mut bodies = crate::CheckedClassBodies::default();
+        let mut failures = 0;
+        let mut deferred = 0;
+        for class in headers.ready {
+            let (body, report) =
+                work.check(class, &mut store, defs, &packages, &mut arena, NoResolver);
+            if !report.errors.is_empty() {
+                eprintln!("{report:?}");
+            }
+            deferred+=report.errors.iter().filter(|e|matches!(e,crate::ClassBodyError::Member {error:crate::typer::TyperError::OverloadedTypeApplicationDeferred {..},..})).count();
+            failures += report.errors.len();
+            bodies.record(body).unwrap();
+        }
+        assert_eq!(failures, 2);
+        assert_eq!(deferred, 1);
+        let index = ResolvedMemberIndex::build(&sources, &bodies, &arena, &store);
+        let over = (text.find("= pick(i)").unwrap() + 2) as u32;
+        let selected = index.call_instantiation_at(caller.source(), over).unwrap();
+        assert_eq!(selected.origin, crate::core::TypeArgumentOrigin::Inferred);
+        assert_eq!(
+            selected.call.method,
+            caller.classes()[0].methods().nth(1).unwrap().symbol
+        );
+        assert!(index.type_reference_at(caller.source(), over + 5).is_none());
+        let bad = text.find("def bad").unwrap();
+        for token in ["id[Item]", "pick[Item]"] {
+            for (at, _) in text.match_indices(token) {
+                let selected = index
+                    .type_reference_at(caller.source(), (at + token.find('[').unwrap() + 1) as u32);
+                assert_eq!(selected.is_some(), at < bad);
+                if let Some(reference) = selected {
+                    let call = index.call_at(caller.source(), at as u32).unwrap();
+                    assert!(
+                        matches!(reference.role,TypeReferenceRole::MethodTypeArgument {method,ordinal:0} if method==call.method)
+                    );
+                    assert_eq!(reference.symbol, provider.classes()[0].symbol);
+                }
+            }
+        }
+        let at = text.find("id[V]").unwrap() + 3;
+        let reference = index.type_reference_at(caller.source(), at as u32).unwrap();
+        let parameter = index.type_parameter_at(caller.source(), at as u32).unwrap();
+        assert_eq!(reference.owner, Some(parameter.owner));
+        assert_eq!(&*parameter.name, "V");
+        let at = text.find("id[Int]").unwrap() + 3;
+        assert!(
+            index
+                .type_reference_at(caller.source(), at as u32)
+                .unwrap()
+                .target
+                .is_none()
+        );
+        for (at, _) in text.match_indices("new Box[Item]") {
+            let class = index
+                .type_reference_at(caller.source(), (at + 4) as u32)
+                .unwrap();
+            assert!(matches!(class.role, TypeReferenceRole::Construction { .. }));
+            assert!(matches!(
+                class.ty.kind,
+                crate::SourceTypeKind::Applied { .. }
+            ));
+            let arg = index
+                .type_reference_at(caller.source(), (at + 8) as u32)
+                .unwrap();
+            assert!(matches!(
+                arg.role,
+                TypeReferenceRole::ConstructorTypeArgument { ordinal: 0, .. }
+            ));
+            assert_eq!(arg.symbol, provider.classes()[0].symbol);
+        }
+    }
+}

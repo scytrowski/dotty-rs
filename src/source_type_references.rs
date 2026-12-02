@@ -8,7 +8,7 @@ use crate::core::{
 use crate::source_declarations::canonical_symbol;
 use crate::{NamedClassSource, SourceMemberTarget, SourceType};
 
-/// The written declaration position containing a type reference. Nested type
+/// The written source context containing a type reference. Nested type
 /// arguments keep the role of their containing annotation. All IDs belong to
 /// the originating semantic session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +44,25 @@ pub enum TypeReferenceRole {
         /// Canonical parameter declaring the bound.
         parameter: SymbolId,
     },
+    /// A written argument of an authenticated explicit method type application.
+    MethodTypeArgument {
+        /// Selected method overload; this does not change the referenced symbol's owner.
+        method: SymbolId,
+        /// Zero-based argument in the selected method's original binder order.
+        ordinal: usize,
+    },
+    /// A written argument of an authenticated explicit primary allocation.
+    ConstructorTypeArgument {
+        /// Selected primary constructor.
+        constructor: SymbolId,
+        /// Zero-based owner type argument.
+        ordinal: usize,
+    },
+    /// Class-name token of an authenticated explicit generic allocation.
+    Construction {
+        /// Selected primary constructor.
+        constructor: SymbolId,
+    },
 }
 
 /// A written type-name token paired with its completed semantic type. This is
@@ -65,7 +84,7 @@ pub struct ResolvedTypeReference {
     /// Source declaration within the selected files, when available. Builtins
     /// can have a type without a local navigation target.
     pub target: Option<SourceMemberTarget>,
-    /// Position in the declaration containing this occurrence.
+    /// Position in the signature, bound or checked application containing this occurrence.
     pub role: TypeReferenceRole,
     /// Type denoted by this syntax. For an applied constructor token this is
     /// the complete application, while each argument has its own occurrence.
@@ -316,4 +335,119 @@ impl Walk<'_> {
             _ => None,
         }
     }
+}
+
+pub(crate) fn method_arguments(
+    file: &NamedClassSource,
+    targets: &HashMap<SymbolId, SourceMemberTarget>,
+    store: &SemanticStore,
+    parameters: &crate::source_type_parameters::TypeParameters,
+    root: TreeId<Untyped>,
+    method: SymbolId,
+    evidence: &crate::core::MethodInstantiation,
+) -> Vec<ResolvedTypeReference> {
+    if evidence.origin != crate::core::TypeArgumentOrigin::Explicit {
+        return Vec::new();
+    }
+    let Some(chain) =
+        crate::core::ast::SourceApplicationChain::capture(file.ast(), file.source(), root)
+    else {
+        return Vec::new();
+    };
+    let Some(TreeKind::TypeApply(application)) =
+        file.ast().try_get(chain.function()).map(|n| &n.kind)
+    else {
+        return Vec::new();
+    };
+    if application.args.len() != evidence.arguments.len() {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    for (ordinal, (&tree, &ty)) in application.args.iter().zip(&evidence.arguments).enumerate() {
+        let Some(references) = capture_annotation(
+            file,
+            targets,
+            store,
+            tree,
+            ty,
+            TypeReferenceRole::MethodTypeArgument { method, ordinal },
+            parameters,
+        ) else {
+            return Vec::new();
+        };
+        result.extend(references);
+    }
+    result
+}
+
+pub(crate) fn constructor_arguments(
+    file: &NamedClassSource,
+    targets: &HashMap<SymbolId, SourceMemberTarget>,
+    store: &SemanticStore,
+    parameters: &crate::source_type_parameters::TypeParameters,
+    root: TreeId<Untyped>,
+    evidence: &crate::core::ConstructorInstantiation,
+) -> Vec<ResolvedTypeReference> {
+    if evidence.origin != crate::core::TypeArgumentOrigin::Explicit {
+        return Vec::new();
+    }
+    let Some(TreeKind::Apply(call)) = file.ast().try_get(root).map(|n| &n.kind) else {
+        return Vec::new();
+    };
+    let Some(TreeKind::Select(select)) = file.ast().try_get(call.function).map(|n| &n.kind) else {
+        return Vec::new();
+    };
+    let Some(TreeKind::New(new)) = file.ast().try_get(select.qualifier).map(|n| &n.kind) else {
+        return Vec::new();
+    };
+    let Some(TreeKind::AppliedTypeTree(application)) = file.ast().try_get(new.tpt).map(|n| &n.kind)
+    else {
+        return Vec::new();
+    };
+    if application.args.len() != evidence.arguments.len() {
+        return Vec::new();
+    }
+    let Some(mut references) = capture_annotation(
+        file,
+        targets,
+        store,
+        new.tpt,
+        evidence.instance,
+        TypeReferenceRole::Construction {
+            constructor: evidence.constructor,
+        },
+        parameters,
+    ) else {
+        return Vec::new();
+    };
+    let ranges: Option<Vec<_>> = application
+        .args
+        .iter()
+        .map(|&tree| {
+            file.ast()
+                .try_get(tree)?
+                .position
+                .filter(|p| p.source() == file.source())
+                .map(|p| p.span().range())
+        })
+        .collect();
+    let Some(ranges) = ranges else {
+        return Vec::new();
+    };
+    // Both syntax arguments and captured occurrences are in written order.
+    let mut ordinal = 0;
+    for reference in &mut references {
+        let at = reference.origin.span().range().start();
+        while ordinal < ranges.len() && ranges[ordinal].end() <= at {
+            ordinal += 1;
+        }
+        if ranges.get(ordinal).is_some_and(|range| range.contains(at)) {
+            reference.role = TypeReferenceRole::ConstructorTypeArgument {
+                constructor: evidence.constructor,
+                ordinal,
+            };
+        }
+    }
+
+    references
 }

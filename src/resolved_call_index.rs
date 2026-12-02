@@ -274,6 +274,20 @@ impl ResolvedMemberIndex {
                 .map(|(&id, &target)| (id, target)),
         );
         for (file, navigation, class_declarations, field_declarations, parameters) in valid_files {
+            let mut type_references = crate::source_type_references::signature_references(
+                file,
+                &targets,
+                store,
+                &type_parameters,
+            );
+            let mut type_parameter_declarations = type_parameters
+                .files
+                .get(&file.source())
+                .cloned()
+                .unwrap_or_default();
+            type_parameter_declarations.sort_unstable_by_key(|(_, t)| t.name.start());
+            type_references.extend(type_parameters.bounds(file, &targets, store));
+            type_references.sort_unstable_by_key(|r| r.origin.span().range().start());
             let mut argument_labels = Vec::new();
             let mut construction_arguments = HashMap::new();
             let mut construction_lists = HashMap::new();
@@ -300,6 +314,20 @@ impl ResolvedMemberIndex {
                         origin: SourceSpan::new(file.source(), Span::without_point(name)),
                         target: *targets.get(&class)?,
                     };
+                    if usage == crate::SourceConstructorUse::Allocation
+                        && let Some(evidence) = instantiation
+                    {
+                        type_references.extend(
+                            crate::source_type_references::constructor_arguments(
+                                file,
+                                &targets,
+                                store,
+                                &type_parameters,
+                                root,
+                                evidence,
+                            ),
+                        );
+                    }
                     if let Some((start, arguments)) = crate::ResolvedConstructionArguments::capture(
                         construction,
                         file,
@@ -370,20 +398,6 @@ impl ResolvedMemberIndex {
                     )
                 })
                 .collect::<Vec<_>>();
-            let mut type_references = crate::source_type_references::signature_references(
-                file,
-                &targets,
-                store,
-                &type_parameters,
-            );
-            let mut type_parameter_declarations = type_parameters
-                .files
-                .get(&file.source())
-                .cloned()
-                .unwrap_or_default();
-            type_parameter_declarations.sort_unstable_by_key(|(_, t)| t.name.start());
-            type_references.extend(type_parameters.bounds(file, &targets, store));
-            type_references.sort_unstable_by_key(|r| r.origin.span().range().start());
             let constructor_types =
                 crate::source_signature_types::constructor_types(&type_references);
             let method_types = crate::source_signature_types::method_types(&type_references);
@@ -462,6 +476,15 @@ impl ResolvedMemberIndex {
                     && let Some(view) =
                         crate::ResolvedCallInstantiation::capture(call, evidence, store)
                 {
+                    type_references.extend(crate::source_type_references::method_arguments(
+                        file,
+                        &targets,
+                        store,
+                        &type_parameters,
+                        tree,
+                        call.method,
+                        evidence,
+                    ));
                     instantiations.insert(call.origin.span().range().start(), view);
                 }
                 let Some(arguments) = crate::ResolvedCallArguments::capture(
@@ -639,6 +662,7 @@ impl ResolvedMemberIndex {
                 .extend(symbols.filter_map(|(symbol, formal)| {
                     Some((symbol, crate::SourceSymbolInfo::capture(store, formal)?))
                 }));
+            type_references.sort_unstable_by_key(|r| r.origin.span().range().start());
             index.files.insert(
                 file.source(),
                 IndexedFile {
@@ -700,7 +724,9 @@ impl ResolvedMemberIndex {
     }
 
     /// Returns typed data for a written type-name token in a completed method
-    /// or single ordinary primary-constructor signature. The half-open UTF-8
+    /// or single ordinary primary-constructor signature, bound, or authenticated
+    /// explicit source call type arguments. Inferred arguments have no written
+    /// occurrence. Deferred/failed applications supply none. The half-open UTF-8
     /// token range belongs to this revision. Inferred result placeholders,
     /// incomplete signatures and unsupported syntax yield `None`. Unqualified
     /// applied types are walked with a 64-level and 256-node limit per annotation;
