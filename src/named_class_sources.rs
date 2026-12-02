@@ -529,6 +529,7 @@ mod tests {
     mod constructions;
     mod constructor_parameters;
     mod constructor_types;
+    mod explicit_overloads;
     mod field_access;
     mod generic_calls;
     mod generic_constructors;

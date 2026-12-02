@@ -39,7 +39,8 @@ pub struct CallSignatureCandidate {
     /// method this is the exact binder authenticated by known type arguments.
     /// All IDs belong to this disposable semantic revision, not another analysis.
     pub receiver_ty: TypeId,
-    /// Known type arguments in binder order, copied from the typer's evidence.
+    /// Known type arguments in binder order, copied from checked evidence or
+    /// the typer's provisional explicit candidate preparation.
     /// Empty for a monomorphic method. No argument is inferred from an unfinished
     /// clause; inference must already have succeeded in a completed prefix.
     pub type_arguments: Box<[SourceType]>,
@@ -135,7 +136,9 @@ impl IncompleteCallIndex {
     /// with known value clauses and supported owned parameter/result types are
     /// supported for unqualified calls and explicit receivers. Generic methods
     /// require explicit type arguments or inference in a completed earlier clause.
-    /// The full substituted signature and its original binder are retained.
+    /// Explicit arguments can prepare several overload candidates; written value
+    /// prefixes filter them without selecting a checked callee. The full
+    /// substituted signature and its original binder are retained.
     /// The written
     /// arguments and any receiver are typed in their lexical
     /// context, including inside the initializer of an ordinary local `val` or
@@ -593,10 +596,31 @@ fn prefix_candidates(
     Some(found)
 }
 
+enum CandidateSubstitution<'a> {
+    Checked(&'a crate::core::MethodInstantiation),
+    Explicit(&'a crate::typer::ExplicitTypeApplicationCandidate),
+}
+
 fn candidate_signature(
     method: SymbolId,
     receiver_ty: Option<TypeId>,
     instantiation: Option<&crate::core::MethodInstantiation>,
+    all: &NamedClassSources<'_>,
+    store: &SemanticStore,
+) -> Option<Arc<CallSignatureCandidate>> {
+    capture_candidate_signature(
+        method,
+        receiver_ty,
+        instantiation.map(CandidateSubstitution::Checked),
+        all,
+        store,
+    )
+}
+
+fn capture_candidate_signature(
+    method: SymbolId,
+    receiver_ty: Option<TypeId>,
+    instantiation: Option<CandidateSubstitution<'_>>,
     all: &NamedClassSources<'_>,
     store: &SemanticStore,
 ) -> Option<Arc<CallSignatureCandidate>> {
@@ -622,26 +646,31 @@ fn candidate_signature(
     else {
         return None;
     };
-    let (ty, clauses, result, type_arguments, type_argument_origin) = match instantiation {
-        Some(evidence)
-            if evidence.binder == ty
+    let substitution = match instantiation {
+        Some(CandidateSubstitution::Checked(e)) => {
+            Some((e.binder, e.callable, e.arguments.as_ref(), e.origin))
+        }
+        Some(CandidateSubstitution::Explicit(e)) => Some((
+            e.receiver_type,
+            *e.callable.as_ref().ok()?,
+            e.arguments.as_ref(),
+            crate::core::TypeArgumentOrigin::Explicit,
+        )),
+        None => None,
+    };
+    let (ty, clauses, result, type_arguments, type_argument_origin) = match substitution {
+        Some((binder, callable, arguments, origin))
+            if binder == ty
                 && !type_parameters.is_empty()
-                && type_parameters.len() == evidence.arguments.len() =>
+                && type_parameters.len() == arguments.len() =>
         {
             let (clauses, result) =
-                crate::source_symbol_info::capture_clauses(store, method, evidence.callable)?;
-            let arguments = evidence
-                .arguments
+                crate::source_symbol_info::capture_clauses(store, method, callable)?;
+            let arguments = arguments
                 .iter()
                 .map(|&ty| SourceType::capture(store, ty).ok())
                 .collect::<Option<Box<[_]>>>()?;
-            (
-                evidence.callable,
-                clauses,
-                result,
-                arguments,
-                Some(evidence.origin),
-            )
+            (callable, clauses, result, arguments, Some(origin))
         }
         None if type_parameters.is_empty() => (ty, clauses, result, Box::default(), None),
         _ => return None,
@@ -671,30 +700,36 @@ fn explicit_candidates(
     let TreeKind::Apply(app) = &file.ast().get(tree).kind else {
         return None;
     };
-    let function = typer.type_application_function(tree, context).ok()?;
-    let (method, callable, evidence) = crate::source_call_bindings::checked_callee_with_bindings(
-        app.function,
-        function,
-        file.source(),
-        file.ast(),
-        typer.typed_ast(),
-        crate::source_call_bindings::CallBindings::live(typer),
-        typer.store(),
-    )?;
-    let receiver_ty = evidence.map_or(callable, |e| e.binder);
-    let signature = candidate_signature(method, Some(receiver_ty), evidence, all, typer.store())?;
-    let clause = signature.clauses.first()?;
-    if !clause_accepts(list, clause.kind) {
-        return None;
-    }
+    let candidates = typer
+        .explicit_type_application_candidates(app.function, context)
+        .ok()?;
     let types = written_types(typer, context, file, list, &app.args);
-    let prefix = PrefixMatch::new(list, &clause.parameters, &types, typer);
-    Some(vec![CandidatePrefix {
-        signature,
-        clause: 0,
-        prefix,
-        checked: None,
-    }])
+    let mut found = Vec::new();
+    for candidate in &candidates {
+        let Some(signature) = capture_candidate_signature(
+            candidate.method,
+            Some(candidate.receiver_type),
+            Some(CandidateSubstitution::Explicit(candidate)),
+            all,
+            typer.store(),
+        ) else {
+            continue;
+        };
+        let Some(clause) = signature.clauses.first() else {
+            continue;
+        };
+        if !clause_accepts(list, clause.kind) {
+            continue;
+        }
+        let prefix = PrefixMatch::new(list, &clause.parameters, &types, typer);
+        found.push(CandidatePrefix {
+            signature,
+            clause: 0,
+            prefix,
+            checked: None,
+        });
+    }
+    Some(found)
 }
 
 fn progressed_candidates(

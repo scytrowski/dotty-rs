@@ -4,8 +4,8 @@
 //! parse source, allocate declaration symbols, or load classpath entries.
 //! [`SourceTyper::type_expression`] builds typed AST nodes for literals, term
 //! identifiers, `this`, unique member selections, plain method applications,
-//! typed `New` nodes, explicit positional type applications for one
-//! polymorphic callee, source type ascriptions, assignments to mutable
+//! typed `New` nodes, explicit positional type applications for a unique
+//! polymorphic callee or a checked overload application, source type ascriptions, assignments to mutable
 //! references, ordinary `if` expressions with a bounded branch join,
 //! condition-bearing `while` expressions, and local `return` expressions in
 //! methods with explicit result types.
@@ -52,12 +52,12 @@ mod types;
 pub use source_type_index::SourceTypeIndex;
 pub use source_typed_index::{ConflictingTypedTree, SourceTypedIndex};
 pub use typer::{
-    ConstructorCandidate, ExpressionContext, ExpressionScopeId, FieldInitializerContextIssue,
-    MAX_MEMBER_LOOKUP_DEPTH, MAX_SOURCE_FUNCTION_ARITY, MAX_TYPE_RELATION_DEPTH,
-    MAX_TYPE_RELATION_VIEWS, MAX_UNION_RELATION_COMPARISONS, MemberCandidate, MemberLookupError,
-    NamedArgumentRejection, OverloadRejection, PatternKind, SignatureCompletion,
-    SourceFunctionFamily, SourceFunctionKind, SourceFunctionPurity, SourceTyper,
-    TypeArgumentBoundSide, TypeRelationError, TypedLocalBinding, TypedSourceOutput,
+    ConstructorCandidate, ExplicitTypeApplicationCandidate, ExpressionContext, ExpressionScopeId,
+    FieldInitializerContextIssue, MAX_MEMBER_LOOKUP_DEPTH, MAX_SOURCE_FUNCTION_ARITY,
+    MAX_TYPE_RELATION_DEPTH, MAX_TYPE_RELATION_VIEWS, MAX_UNION_RELATION_COMPARISONS,
+    MemberCandidate, MemberLookupError, NamedArgumentRejection, OverloadRejection, PatternKind,
+    SignatureCompletion, SourceFunctionFamily, SourceFunctionKind, SourceFunctionPurity,
+    SourceTyper, TypeArgumentBoundSide, TypeRelationError, TypedLocalBinding, TypedSourceOutput,
     TyperDiagnostic, TyperError, TyperWarning,
 };
 pub use types::{

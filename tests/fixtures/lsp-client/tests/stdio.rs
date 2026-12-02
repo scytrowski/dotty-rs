@@ -4184,3 +4184,203 @@ fn rejected_signatures_and_recovered_calls_publish_only_authenticated_type_refer
         client.shutdown();
     }
 }
+
+#[test]
+fn deferred_explicit_overload_is_a_located_document_diagnostic() {
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![]);
+        let text = "class C { def pick[T](x: T): T = x; def pick[T](x: T, y: T): T = x; def run(): Any = pick[Int] }";
+        client.open(A, text);
+        let message = loop {
+            let Message::Notification(n) = client.receive() else {
+                panic!("expected diagnostic")
+            };
+            if n.method == "textDocument/publishDiagnostics" && n.params["uri"] == A {
+                break n.params["diagnostics"].clone();
+            }
+        };
+        let diagnostics = message.as_array().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{message}");
+        let start = text.rfind("pick[Int]").unwrap();
+        assert_eq!(
+            diagnostics[0]["range"],
+            range(0, start, start + "pick[Int]".len())
+        );
+        assert_eq!(diagnostics[0]["severity"], 1);
+        assert!(
+            diagnostics[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("OverloadedTypeApplicationDeferred")
+        );
+    }
+}
+
+#[test]
+fn explicit_overload_help_navigation_and_references_refresh_through_edits() {
+    let methods = [
+        "class Ops[R] {",
+        " def choose[T](value: R, result: T, flag: Boolean, last: Int): T = result",
+        " def choose[T](value: R, result: T, flag: Int, last: Int): T = result",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let model = methods.join("\r\n");
+            let mut docs = [(provider, model.as_str()), (consumer, "class Use {}")];
+            docs.sort_by_key(|(uri, _)| *uri);
+            for (uri, text) in docs {
+                client.open(uri, text);
+            }
+            let line =
+                " def run(o: Ops[Int]): Boolean = /* 😀 */ o.choose[Boolean](7,true,false,2)";
+            let source = format!("class Use {{\r\n def good(): Int = 40\r\n{line}\r\n}}");
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &source);
+            client.diagnostics(consumer, 2, json!([]));
+            let name = token_column(enc, line, "choose");
+            let label = "def choose[Boolean](value: Int, result: Boolean, flag: Boolean, last: Int): Boolean";
+            assert_eq!(client.hover(consumer, 2, name)["contents"]["value"], label);
+            for (prefix, slot) in [
+                ("choose[Boolean](", 0),
+                ("choose[Boolean](7,", 1),
+                ("choose[Boolean](7,true,", 2),
+                ("choose[Boolean](7,true,false,", 3),
+            ] {
+                let help = client.signature_help(consumer, 2, name + prefix.len());
+                assert_eq!(help["activeParameter"], slot);
+                assert_eq!(help["signatures"][0]["label"], label);
+            }
+            let target = token_column(enc, methods[1], "choose");
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":consumer},"position":{"line":2,"character":name}}),
+            );
+            assert_eq!(definition[0]["targetUri"], provider);
+            assert_eq!(
+                definition[0]["targetSelectionRange"],
+                range(1, target, target + 6)
+            );
+            assert_eq!(
+                client
+                    .references(provider, 1, target, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let width = |s: &str| {
+                if enc == "utf-8" {
+                    s.len()
+                } else {
+                    s.encode_utf16().count()
+                }
+            };
+            let open = line.replace("false,2)", "");
+            client.edit(consumer, 3, range(2, 0, width(line)), &open);
+            let Message::Notification(n) = client.receive() else {
+                panic!()
+            };
+            assert_eq!(n.method, "textDocument/publishDiagnostics");
+            assert_eq!(n.params["uri"], consumer);
+            assert_eq!(n.params["version"], 3);
+            assert_eq!(
+                n.params["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|d| d["code"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                [
+                    "parser.expression.missing_argument",
+                    "parser.expected_token"
+                ]
+            );
+            let help = client.signature_help(consumer, 2, width(&open));
+            assert_eq!(help["activeParameter"], 2);
+            assert_eq!(help["signatures"].as_array().unwrap().len(), 2);
+            assert_eq!(client.hover(consumer, 2, name), Value::Null);
+            let other = line.replace("false,2)", "3,2)");
+            client.edit(consumer, 4, range(2, 0, width(&open)), &other);
+            client.diagnostics(consumer, 4, json!([]));
+            assert_eq!(
+                client.hover(consumer, 2, name)["contents"]["value"],
+                "def choose[Boolean](value: Int, result: Boolean, flag: Int, last: Int): Boolean"
+            );
+            assert_eq!(client.references(provider, 1, target, false), json!([]));
+            assert_eq!(
+                client
+                    .references(provider, 2, token_column(enc, methods[2], "choose"), false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let bad = line.replace("false,2)", "(),2)");
+            client.edit(consumer, 5, range(2, 0, width(&other)), &bad);
+            let expression = "o.choose[Boolean](7,true,(),2)";
+            let start = token_column(enc, &bad, expression);
+            client.diagnostics(consumer,5,json!([{"range":range(2,start,start+expression.len()),"severity":1,"source":"dotty","code":"typer.no_applicable_overload","message":"No overload accepts these arguments"}]));
+            assert_eq!(client.hover(consumer, 2, name), Value::Null);
+            assert_eq!(
+                client.hover(consumer, 1, 5)["contents"]["value"],
+                "def good(): Int"
+            );
+            client.edit(consumer, 6, range(2, 0, width(&bad)), line);
+            client.diagnostics(consumer, 6, json!([]));
+            assert_eq!(client.hover(consumer, 2, name)["contents"]["value"], label);
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn explicit_overload_type_arity_bounds_and_ambiguity_have_document_diagnostics_and_repair() {
+    let bounded = "class Ops { def pick[T <: Int](x: T, y: Boolean): T = x; def pick[T <: Int](x: T, y: Int): T = x }";
+    let tied = "class Ops { def pick[T](x: T, y: Int): T = x; def pick[T](x: Int, y: T): T = y }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, expression, repair, code, message) in [
+            (
+                bounded,
+                "o.pick[Boolean](true,true)",
+                "o.pick[Int](7,true)",
+                "typer.no_applicable_overload",
+                "No overload accepts these arguments",
+            ),
+            (
+                bounded,
+                "o.pick[Int,Boolean](missing,true)",
+                "o.pick[Int](7,true)",
+                "typer.no_applicable_overload",
+                "No overload accepts these arguments",
+            ),
+            (
+                tied,
+                "o.pick[Int](7,1)",
+                "o.pick[Boolean](true,1)",
+                "typer.ambiguous_overload",
+                "More than one overload accepts these arguments",
+            ),
+        ] {
+            let mut client = Client::start(enc, vec![A]);
+            client.open(A, provider);
+            let line = format!(" def run(o: Ops): Any = /* 😀 */ {expression}");
+            client.open(B, &format!("class Use {{\r\n{line}\r\n}}"));
+            let start = token_column(enc, &line, expression);
+            client.diagnostics(B,1,json!([{"range":range(1,start,start+expression.len()),"severity":1,"source":"dotty","code":code,"message":message}]));
+            assert_eq!(client.hover(B, 1, start + 2), Value::Null);
+            client.edit(B, 2, range(1, start, start + expression.len()), repair);
+            client.diagnostics(B, 2, json!([]));
+            assert!(
+                client.hover(B, 1, start + 2)["contents"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("def pick[")
+            );
+            client.shutdown();
+        }
+    }
+}

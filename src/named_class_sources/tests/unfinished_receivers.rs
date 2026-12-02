@@ -379,3 +379,121 @@ fn completed_prefixes_retain_receiver_and_method_types_in_later_and_contextual_l
         }
     }
 }
+
+#[test]
+fn explicit_generic_overloads_preserve_all_four_slots_and_narrow_on_the_third() {
+    let provider = "class Box[R] { def pick[T](a: R, b: T, flag: Boolean, last: R): T = b; def pick[T](a: R, b: T, n: Int, last: R): T = b }; class Leaf extends Box[Int]";
+    for reverse in [false, true] {
+        for receiver in ["Box[Int]", "Leaf"] {
+            for (third, selected) in [("false", 0), ("3", 1)] {
+                let expression = format!("b.pick[Boolean](7,true,{third},");
+                let (index, text) = probe(provider, &expression, receiver, reverse);
+                let start = text.find(&expression).unwrap();
+                for (prefix, slot, count) in [
+                    ("b.pick[Boolean](".len(), 0, 2),
+                    ("b.pick[Boolean](7,".len(), 1, 2),
+                    ("b.pick[Boolean](7,true,".len(), 2, 2),
+                    (expression.len(), 3, 1),
+                ] {
+                    let help = index
+                        .at(SourceId::from_index(2), (start + prefix) as u32)
+                        .unwrap();
+                    assert_eq!(help.candidates.len(), count);
+                    for candidate in &help.candidates {
+                        assert_eq!(candidate.active_parameter, Some(slot));
+                        assert_eq!(candidate.parameters.len(), 4);
+                        assert_eq!(&*candidate.parameters[0].ty.as_named().unwrap().name, "Int");
+                        assert_eq!(
+                            &*candidate.parameters[1].ty.as_named().unwrap().name,
+                            "Boolean"
+                        );
+                        assert_eq!(&*candidate.parameters[3].ty.as_named().unwrap().name, "Int");
+                        assert_eq!(&*candidate.result.as_named().unwrap().name, "Boolean");
+                        assert_eq!(
+                            candidate.type_argument_origin,
+                            Some(crate::core::TypeArgumentOrigin::Explicit)
+                        );
+                        assert_eq!(
+                            &*candidate.type_arguments[0].as_named().unwrap().name,
+                            "Boolean"
+                        );
+                        assert_ne!(candidate.receiver_ty, candidate.declaration_ty);
+                        assert_ne!(candidate.ty, candidate.receiver_ty);
+                    }
+                    if count == 1 {
+                        assert_eq!(
+                            help.candidates[0].target.name.start(),
+                            (provider.match_indices("def pick").nth(selected).unwrap().0 + 4)
+                                as u32
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn provisional_explicit_overloads_filter_type_arity_bounds_and_completed_value_prefixes() {
+    let provider = "class Box[R] { def pick[T <: R](a: T, b: R): R = b; def pick[T <: Boolean](a: T, b: Int): T = a }";
+    for reverse in [false, true] {
+        let expression = "b.pick[Boolean](";
+        let (index, text) = probe(provider, expression, "Box[Int]", reverse);
+        let help = index
+            .at(
+                SourceId::from_index(2),
+                (text.find(expression).unwrap() + expression.len()) as u32,
+            )
+            .unwrap();
+        assert_eq!(help.candidates.len(), 1);
+        assert_eq!(
+            &*help.candidates[0].result.as_named().unwrap().name,
+            "Boolean"
+        );
+        for expression in ["b.pick[Int,Boolean](", "b.pick[Boolean](7,"] {
+            let (index, text) = probe(provider, expression, "Box[Int]", reverse);
+            assert!(
+                index
+                    .at(
+                        SourceId::from_index(2),
+                        (text.find(expression).unwrap() + expression.len()) as u32
+                    )
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_completed_explicit_overload_prefix_keeps_later_and_contextual_clauses() {
+    let provider = "class Box[R] { def pick[T](a: R, b: T, flag: Boolean, last: Int)(next: T)(using n: Int): T = next; def pick[T](a: R, b: T, flag: Int, last: Int)(next: T)(using n: Int): T = next }";
+    for reverse in [false, true] {
+        for (expression, clause, expected) in [
+            ("b.pick[Boolean](7,true,false,2)(", 1, "Boolean"),
+            ("b.pick[Boolean](7,true,false,2)(true)(using ", 2, "Int"),
+        ] {
+            let (index, text) = probe(provider, expression, "Box[Int]", reverse);
+            let help = index
+                .at(
+                    SourceId::from_index(2),
+                    (text.find(expression).unwrap() + expression.len()) as u32,
+                )
+                .unwrap();
+            let [candidate] = &*help.candidates else {
+                panic!()
+            };
+            assert_eq!(candidate.active_clause, clause);
+            assert_eq!(candidate.active_parameter, Some(0));
+            assert_eq!(candidate.clauses.len(), 3);
+            assert_eq!(
+                &*candidate.parameters[0].ty.as_named().unwrap().name,
+                expected
+            );
+            assert_eq!(&*candidate.result.as_named().unwrap().name, "Boolean");
+            assert_eq!(
+                candidate.type_argument_origin,
+                Some(crate::core::TypeArgumentOrigin::Explicit)
+            );
+        }
+    }
+}

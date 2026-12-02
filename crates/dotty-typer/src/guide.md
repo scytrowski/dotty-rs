@@ -160,3 +160,44 @@ constructor evidence supplies the concrete callable; widening the constructor
 TermRef alone is insufficient. Raw generic unfinished operands cannot establish
 an instantiation. This remains a bounded frontend contract; it does not add
 backend generic erasure or expected-type constructor inference.
+
+
+## Inspect explicit method type applications
+
+`SourceTyper::explicit_type_application_candidates` accepts the original
+`TypeApply` and its same-session lexical context. It projects the written type
+arguments once, then checks each accessible method's receiver-adapted leading
+Poly binder. `ExplicitTypeApplicationCandidate` retains the canonical method,
+receiver type, ordered argument IDs and either the substituted callable or a
+typed `OverloadRejection`. Monomorphic candidates, type-arity mismatches and
+bound violations are independently observable. Unsupported bound checks fail
+conservatively instead of eliminating a possibly competing method.
+
+This inspection does not check value operands, choose a winner or record a
+checked callee/type-application mapping. Use a disposable method inspection
+driver for recovered input and copy the returned types before releasing its
+store. Successful inspection can retain semantic allocations and checked
+receiver expressions; failures follow the ordinary expression rollback
+contract. The supported reference shapes are bare names and stable selected
+receivers, including generic source receivers. It does not perform eta expansion
+of overloaded method values.
+
+
+A complete positional value application uses the same prepared candidates and
+the existing applicability/specificity ranking. The selected typed reference,
+explicit `TypeApply` and `MethodInstantiation` retain the original method,
+receiver-adapted binder, ordered arguments, concrete callable and `Explicit`
+origin. Value operands are typed once for the overload set. Failure rolls back
+all call mappings and instantiation evidence; retries use the same session.
+Named explicit overloaded applications remain explicitly unsupported. Standalone
+overloaded type applications without value operands retain
+`OverloadedTypeApplicationDeferred` rather than choosing an eta-expanded value.
+
+
+Applicable overrides are filtered after explicit instantiation using the existing
+owner/type checks. Rejected methods cannot hide applicable inherited methods:
+a monomorphic child overload does not erase the generic base selected by `[Int]`.
+The shared preparation also prevents a generic override from contributing a
+second provisional row for its overridden base declaration. Written argument
+IDs are shared between candidate records; checked evidence boxes only the
+selected argument list.

@@ -23,7 +23,8 @@ enum ErrorSite {
 ///   bound violation on explicit types identifies the type argument. For inferred
 ///   types a bound violation identifies the call, and a conflicting named contextual
 ///   argument identifies its value. Failed or ambiguous overload
-///   selection identifies the whole call.
+///   selection identifies the whole call. A deferred explicit overloaded type
+///   application identifies its written function and type arguments.
 /// - Constructor bound violations identify the written type argument, or the
 ///   whole call when the constructor arguments were inferred.
 /// - Expected expression type mismatches identify the checked expression.
@@ -97,7 +98,10 @@ pub fn typer_error_span_with<'a>(
         | TyperError::MemberNotFound {
             source, tree_index, ..
         } => (source, tree_index, ErrorSite::Tree),
-        TyperError::ExplicitTypeApplicationArityMismatch {
+        TyperError::OverloadedTypeApplicationDeferred {
+            source, tree_index, ..
+        }
+        | TyperError::ExplicitTypeApplicationArityMismatch {
             source, tree_index, ..
         } => (
             source,
@@ -276,6 +280,40 @@ mod tests {
         .into_session(&mut store.names);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         parsed.ast
+    }
+
+    #[test]
+    fn deferred_overloaded_type_application_keeps_exact_site_and_original_error() {
+        let source = SourceId::from_index(7);
+        let text = "class C { def run(): Int = o.pick[Int](7) }";
+        let mut store = SemanticStore::new();
+        let mut ast = parse_ast(text, source, &mut store);
+        let foreign = parse_ast(text, SourceId::from_index(8), &mut store);
+        let tree = ast
+            .iter()
+            .find(|(_, n)| matches!(n.kind, TreeKind::TypeApply(_)))
+            .unwrap()
+            .0;
+        let error = || TyperError::OverloadedTypeApplicationDeferred {
+            source,
+            tree_index: tree.index(),
+        };
+        let report = crate::ReportedTyperError::from_typer(error(), |_| Some(&ast));
+        assert!(
+            matches!(report.error(), TyperError::OverloadedTypeApplicationDeferred { source: s, tree_index } if *s == source && *tree_index == tree.index())
+        );
+        let range = report.location().unwrap().span().range();
+        assert_eq!(
+            &text[range.start() as usize..range.end() as usize],
+            "o.pick[Int]"
+        );
+        for available in [None, Some(&foreign)] {
+            let report = crate::ReportedTyperError::from_typer(error(), |_| available);
+            assert_eq!(report.source(), Some(source));
+            assert_eq!(report.location(), None);
+        }
+        ast.get_mut(tree).position = None;
+        assert_eq!(typer_error_span(&error(), &ast), None);
     }
 
     #[test]

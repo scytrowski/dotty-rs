@@ -22,6 +22,7 @@ use crate::{SourceTypeIndex, SourceTypedIndex};
 
 mod application;
 pub use application::ConstructorCandidate;
+pub use application::ExplicitTypeApplicationCandidate;
 mod completion;
 pub use completion::SignatureCompletion;
 mod context;
@@ -81,6 +82,15 @@ pub enum OverloadRejection {
         /// Required argument or parameter count.
         expected: usize,
         /// Observed argument or parameter count.
+        actual: usize,
+    },
+    /// An explicit type application cannot instantiate a monomorphic method.
+    NotPolymorphic,
+    /// The explicit type argument count differs from this candidate's leading binder.
+    TypeArgumentArityMismatch {
+        /// Number of type parameters in this candidate.
+        expected: usize,
+        /// Number of explicitly written type arguments.
         actual: usize,
     },
     /// This overload has defaults, but the unbound formal is required.
@@ -1275,6 +1285,7 @@ mod tests {
     // so it can restore borrowed session state through private fields without
     // exposing a production mutable accessor.
     mod application_function;
+    mod explicit_application;
     #[path = "issue_2076_product2_recovery.rs"]
     mod issue_2076_product2_recovery;
     #[path = "issue_2179_relation_observation.rs"]

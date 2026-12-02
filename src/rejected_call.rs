@@ -32,7 +32,8 @@ impl NamedClassSources<'_> {
     /// Locates a candidate named by a typer diagnostic from this session. Pass
     /// its own rejection, or `None` for an ambiguous alternative. An unavailable
     /// provider yields `None`; an unknown argument label identifies only the method.
-    /// Formal targets cover ordinary non-generic source methods with one value list.
+    /// Formal targets cover ordinary source methods with one value list, including
+    /// methods with a leading type-parameter clause.
     pub fn overload_candidate_target(
         &self,
         method: SymbolId,
@@ -68,9 +69,6 @@ fn candidate_parameter(
     let [clause] = def.value_param_clauses.as_slice() else {
         return None;
     };
-    if !def.type_params.is_empty() {
-        return None;
-    }
     let tree = match reason {
         OverloadRejection::ArgumentNonConformance { parameter_index, .. }
         | OverloadRejection::MissingRequiredArgument { parameter_index } => {

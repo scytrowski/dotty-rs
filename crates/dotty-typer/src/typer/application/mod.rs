@@ -7,7 +7,9 @@ use super::*;
 
 pub(super) mod constructors;
 pub use constructors::ConstructorCandidate;
+mod explicit;
 mod inference;
+pub use explicit::ExplicitTypeApplicationCandidate;
 mod named;
 pub(in crate::typer) mod overload;
 pub(in crate::typer) use inference::{InferenceLocation, PolyApplicationInference};
@@ -326,6 +328,10 @@ impl SourceTyper<'_> {
         let is_constructor_application = constructor_function.is_some();
         let resolved_function = if explicit_super_selection || constructor_function.is_some() {
             None
+        } else if let Some(explicit) =
+            self.resolve_explicit_overloaded_application(request, info_journal, new_mappings)?
+        {
+            Some(explicit)
         } else {
             self.resolve_overloaded_application_function(request, info_journal, new_mappings)?
         };
