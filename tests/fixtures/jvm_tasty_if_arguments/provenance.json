@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "description": "Independent Java/Scala consumers of actual Rust pairs and isolated TASTy reconstruction for five primitive conditional argument categories; static primitive API calls, bit-exact Float/Double transport and exception precedence. Executable semantic interoperability, not scalac byte identity.",
+  "files": {
+    "IfArguments.scala": "2780380532d99ea0a79ea9bbc479d383a8ef0e149d6bdf689879ba035157f161",
+    "JavaConsumer.java": "02fe71589bbd5a73539524d02bcdabda825ee6440e9e86a07d9b480565c18702",
+    "ScalaConsumer.scala": "162c8f27b02e39f433974dd4d8982e3d3afdd850e09170f314bf1c981e926798"
+  }
+}
