@@ -1,0 +1,8 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "files": {
+    "AscribedArguments.scala": "af59670ff547c3988914b007856c19840d939c2536f067cd43387bdc022e34ac",
+    "../jvm_tasty_if_arguments/JavaConsumer.java": "02fe71589bbd5a73539524d02bcdabda825ee6440e9e86a07d9b480565c18702",
+    "../jvm_tasty_if_arguments/ScalaConsumer.scala": "162c8f27b02e39f433974dd4d8982e3d3afdd850e09170f314bf1c981e926798"
+  }
+}
