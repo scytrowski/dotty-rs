@@ -503,6 +503,15 @@ impl ResolvedMemberIndex {
             // An outer call can have labels on both sides of a nested call.
             argument_labels.sort_unstable_by_key(|(span, _)| span.span().range().start());
             let locals = crate::source_locals::declarations(file, navigation, bodies, store);
+            type_references.extend(crate::source_type_references::local_references(
+                file,
+                &targets,
+                store,
+                &type_parameters,
+                bodies,
+                typed_ast,
+                navigation,
+            ));
             let mut local_uses = Vec::new();
             let mut slots: HashMap<_, _> = parameters
                 .iter()
@@ -739,7 +748,7 @@ impl ResolvedMemberIndex {
 
     /// Returns typed data for a written type-name token in a completed method
     /// or single ordinary primary-constructor signature, completed class-body field
-    /// annotation, bound, or authenticated
+    /// annotation, committed ordinary method-local annotation, bound, or authenticated
     /// explicit source call type arguments. Inferred arguments have no written
     /// occurrence. Deferred/failed applications supply none. The half-open UTF-8
     /// token range belongs to this revision. Inferred result placeholders,
@@ -747,6 +756,10 @@ impl ResolvedMemberIndex {
     /// applied types are walked with a 64-level and 256-node limit per annotation;
     /// malformed or unsupported annotations publish no partial occurrences. A known type
     /// can be returned without a local source target; no typing occurs here.
+    /// Field annotations require only a completed canonical signature; local
+    /// annotations additionally require the original committed source/typed/local
+    /// binding from a successful method. Rolled-back members and locals in field
+    /// initializers or local methods contribute none.
     pub fn type_reference_at(
         &self,
         source: SourceId,
