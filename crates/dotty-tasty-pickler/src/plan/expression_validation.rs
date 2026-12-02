@@ -618,7 +618,7 @@ impl Validator<'_, '_> {
 
     // Restrict call operands before reusing the ordinary primitive expression
     // validator. That validator also supports locals, calls and CFGs,
-    // which do not belong to this straight-line argument contract.
+    // which do not belong to this bounded primitive argument contract.
     fn primitive_call_argument_shape(
         &mut self,
         source: TreeId<Untyped>,
@@ -662,7 +662,8 @@ impl Validator<'_, '_> {
                 if ((value_type == self.plan.definitions.int
                     && ["+", "-", "*", "/", "%"].contains(&self.name_text(infix.op.text())?))
                     || (value_type == self.plan.definitions.boolean
-                        && ["&", "|", "^"].contains(&self.name_text(infix.op.text())?)))
+                        && ["&", "|", "^", "<", "<=", ">", ">=", "==", "!="]
+                            .contains(&self.name_text(infix.op.text())?)))
                     && call.kind == ApplyKind::Regular
                     && call.args.len() == 1 =>
             {
@@ -676,11 +677,26 @@ impl Validator<'_, '_> {
                         self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
                     );
                 };
+                // Comparisons produce Boolean while consuming Int operands.
+                // Choose their input category by canonical identity; ordinary
+                // validation below still authenticates the source operator,
+                // selected signature, prefix, bindings and result type.
+                let operand_type = if value_type == self.plan.definitions.boolean
+                    && matches!(self.ty(function.ty)?, Type::TermRef { target: TermRefTarget::Symbol(target), .. }
+                        if self.plan.definitions.int_primitive_operator_symbols(self.plan.store)
+                            .is_some_and(|ops| [ops.less_than, ops.less_or_equal, ops.greater_than, ops.greater_or_equal].contains(target))
+                            || self.plan.definitions.any_equality_operator_symbols(self.plan.store)
+                                .is_some_and(|ops| [ops.equal, ops.not_equal].contains(target)))
+                {
+                    self.plan.definitions.int
+                } else {
+                    value_type
+                };
                 self.primitive_call_argument_shape(
                     infix.left,
                     select.qualifier,
                     method,
-                    value_type,
+                    operand_type,
                     depth + 1,
                     seen,
                 )?;
@@ -688,7 +704,7 @@ impl Validator<'_, '_> {
                     infix.right,
                     call.args[0],
                     method,
-                    value_type,
+                    operand_type,
                     depth + 1,
                     seen,
                 )

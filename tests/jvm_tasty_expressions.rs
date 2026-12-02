@@ -446,3 +446,6 @@ mod field_call_arguments;
 
 #[path = "support/boolean_call_arguments.rs"]
 mod boolean_call_arguments;
+
+#[path = "support/comparison_call_arguments.rs"]
+mod comparison_call_arguments;

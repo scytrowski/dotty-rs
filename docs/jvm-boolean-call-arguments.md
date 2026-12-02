@@ -1,5 +1,8 @@
 # Boolean operator call arguments
 
+The later [comparison argument contract](jvm-comparison-call-arguments.md) also
+admits Int comparisons and Boolean equality within these operand trees.
+
 Research on main `5f3edec779` found 120 source programs whose standalone JVM
 output passes 480 JDK 21 truth-table checks while paired JVM/TASTy validation
 rejects every program. The same source programs independently pass 480 checks

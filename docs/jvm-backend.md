@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Int comparisons and Boolean equality in direct sibling call arguments follow
+[the comparison argument contract](jvm-comparison-call-arguments.md).
+
 Boolean !, &, | and ^ arguments in direct same-source sibling calls follow
 [the Boolean argument contract](jvm-boolean-call-arguments.md).
 

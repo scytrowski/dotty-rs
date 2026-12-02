@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "description": "Source fixture and independent Java/Scala consumers for actual Rust pairs and isolated TASTy reconstruction; executable semantic interoperability, not scalac byte identity.",
+  "files": {
+    "ComparisonArguments.scala": "8fa4dc20308371bb637be3333ce2385d6237b8a059faf68a450acebc8e0ba239",
+    "JavaConsumer.java": "653b4407dc284c0cef034638dc9380aeffb90b330a47d7422523eec3ea0ece4a",
+    "ScalaConsumer.scala": "00194bdf93f437029cdd14228149220d0cbdd38cfa8a46347b1a6351f486d5a1"
+  }
+}

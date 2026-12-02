@@ -210,7 +210,8 @@ pub fn emit_paired_jvm_tasty_class(
 /// arguments, each a literal, direct caller formal, private current-this primitive
 /// field read, or canonical Int arithmetic (+, -, *, /, %) over Int
 /// literal/formal/field leaves, or Boolean !, &, | and ^ trees over Boolean
-/// literal/formal/field leaves, with any of those results
+/// literal/formal/field leaves. Int <, <=, >, >=, ==, != and Boolean ==, != may
+/// compose with these trees, with any of those results
 /// or Unit. Actual argument order and repeated occurrences are preserved. With
 /// one reference receiver formal, unary calls permit zero or one primitive caller
 /// formal; binary calls permit zero through two, in any source order. Field
@@ -219,9 +220,20 @@ pub fn emit_paired_jvm_tasty_class(
 /// around or within computed Int/Boolean arguments are supported. Standalone
 /// parenthesized
 /// leaves, argument ascriptions, local/converted operands, other computed
-/// expressions, equality, comparisons, short-circuit logic and new nested sibling
+/// expressions, short-circuit logic and new nested sibling
 /// calls remain excluded. Literal values, singleton types and encoded
 /// constant pushes retain exact bits, including the sign of floating zero.
+///
+/// ```
+/// use dotty::core::SourceId;
+/// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
+/// let source = "package example; class Sink {def accept(value: Boolean): Boolean = value};
+///     class Client {def send(x: Int,target: Sink): Boolean = target.accept((x + 1) >= 7)}";
+/// let pairs = emit_paired_jvm_tasty_batch(source, "Compare.scala", SourceId::from_index(4))?;
+/// assert_eq!(pairs.classes().len(), 2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
 /// Injected receivers can coexist with literal-initialized primitive fields;
 /// other companion initializer shapes remain unsupported for that receiver.
 ///
