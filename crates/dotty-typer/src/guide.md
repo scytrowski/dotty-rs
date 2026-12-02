@@ -201,3 +201,9 @@ The shared preparation also prevents a generic override from contributing a
 second provisional row for its overridden base declaration. Written argument
 IDs are shared between candidate records; checked evidence boxes only the
 selected argument list.
+
+A single explicit generic source method with one strict ordinary required value
+clause accepts named arguments. The existing named binding retains written-to-formal
+order and the original authenticated TypeApply instantiation. Argument labels
+use declaration names after type substitution; invalid labels, duplicates and
+value mismatches retain typed errors and follow expression rollback.

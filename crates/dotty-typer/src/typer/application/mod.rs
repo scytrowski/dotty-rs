@@ -974,10 +974,7 @@ impl SourceTyper<'_> {
         if application_kind == ApplyKind::Regular
             && named.is_some()
             && (!self.strict_ordinary_clause(callable)
-                || !matches!(
-                    self.typed_arena.get(function).kind,
-                    TreeKind::Ident(_) | TreeKind::Select(_)
-                ))
+                || !self.direct_named_method(function, callable))
         {
             return Err(TyperError::UnsupportedExpression {
                 source: self.source,

@@ -1286,6 +1286,7 @@ mod tests {
     // exposing a production mutable accessor.
     mod application_function;
     mod explicit_application;
+    mod generic_named;
     #[path = "issue_2076_product2_recovery.rs"]
     mod issue_2076_product2_recovery;
     #[path = "issue_2179_relation_observation.rs"]
