@@ -382,6 +382,33 @@ impl Workspace {
             return Some(help);
         }
         if method == "textDocument/hover" {
+            if let Some(parameter) = analysis.members.type_parameter_at(source, pos) {
+                let token = analysis
+                    .members
+                    .type_reference_at(source, pos)
+                    .map_or(parameter.target.name, |r| r.origin.span().range());
+                let label = format!(
+                    "type {} >: {} <: {}",
+                    parameter.name,
+                    type_label(&parameter.low),
+                    type_label(&parameter.high)
+                );
+                return Some(
+                    json!({"contents":{"kind":"plaintext","value":label},"range":wire_range(text,token,enc)?}),
+                );
+            }
+            if let Some(reference) = analysis.members.type_reference_at(source, pos) {
+                let label = if reference.target.is_some()
+                    && reference.kind == dotty::core::SymbolKind::Class
+                {
+                    format!("class {}", type_label(&reference.ty))
+                } else {
+                    type_label(&reference.ty)
+                };
+                return Some(
+                    json!({"contents":{"kind":"plaintext","value":label},"range":wire_range(text,reference.origin.span().range(),enc)?}),
+                );
+            }
             let (site, info) = analysis.members.symbol_info_at(source, pos)?;
             let info = analysis
                 .members
@@ -407,22 +434,34 @@ impl Workspace {
             return Some(json!({"contents":{"kind":"plaintext","value":label},
                 "range":wire_range(text, token, enc)?}));
         }
-        let site = analysis.members.symbol_at(source, pos)?;
-        let target = site.target;
         if method == "textDocument/references" {
+            let (symbol, target) = analysis
+                .members
+                .symbol_at(source, pos)
+                .map(|site| (site.symbol, Some(site.target)))
+                .or_else(|| {
+                    analysis
+                        .members
+                        .type_reference_at(source, pos)
+                        .map(|r| (r.symbol, r.target))
+                })?;
             let location = |file, range| {
                 let uri = analysis.uri(file)?;
                 Some(json!({"uri":uri, "range":wire_range(&self.docs.get(uri)?.text, range, enc)?}))
             };
             let mut locations = Vec::new();
-            if p["context"]["includeDeclaration"].as_bool()? {
+            if p["context"]["includeDeclaration"].as_bool()?
+                && let Some(target) = target
+            {
                 locations.push(location(target.source, target.name)?);
             }
-            for reference in analysis.members.references_to(site.symbol) {
+            for reference in analysis.members.references_to(symbol) {
                 locations.push(location(reference.source(), reference.span().range())?);
             }
             return Some(Value::Array(locations));
         }
+        let site = analysis.members.symbol_at(source, pos)?;
+        let target = site.target;
         let origin = site.usage?;
         let target_uri = analysis.uri(target.source)?;
         let target_text = &self.docs.get(target_uri)?.text;
@@ -757,16 +796,16 @@ fn serve(conn: &Connection) -> Result<(), Box<dyn Error>> {
     let mut pending: Vec<Request> = Vec::new();
     enum Event {
         Input(Message),
-        Completed(Completed),
+        Completed(Box<Completed>),
     }
     loop {
         let event = select! {
-            recv(completed) -> result => Event::Completed(result?),
+            recv(completed) -> result => Event::Completed(Box::new(result?)),
             recv(conn.receiver) -> message => Event::Input(message?),
         };
         match event {
             Event::Completed(result) => {
-                if ws.accept(result) {
+                if ws.accept(*result) {
                     ws.publish(conn, enc)?;
                     for req in pending.drain(..) {
                         conn.sender.send(

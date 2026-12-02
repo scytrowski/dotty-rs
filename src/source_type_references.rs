@@ -322,6 +322,9 @@ impl Walk<'_> {
             {
                 // The selected constructor keeps the complete applied view;
                 // its children are paired in canonical argument order.
+                if args.len() >= self.remaining {
+                    return None;
+                }
                 let tycon = *tycon;
                 let args = args.clone();
                 self.visit(applied.tpt, tycon, Some(ty), depth + 1, out)?;

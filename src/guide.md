@@ -19,6 +19,7 @@ general source compiler, compiler session/driver, or source-compilation CLI.
 | Resolve source symbols and attempt signatures across files | [`NamedClassSources`], [`NamedClassSources::declaration`], [`NamedClassSources::try_complete_member_signature`] |
 | Retain checked bodies for source navigation and JVM planning | [`CheckedClassBodies::record`], [`NamedClassSources::definition_at`], [`CheckedClassBodies::complete`] |
 | Resolve a checked call or field access and find its uses | [`NamedClassSources::resolved_call_at`], [`NamedClassSources::resolved_field_at`], [`ResolvedMemberIndex`] |
+| Inspect written type names, applied arguments and type parameter bounds | [`ResolvedMemberIndex::type_reference_at`], [`ResolvedMemberIndex::type_parameter_at`] |
 | Prepare direct-call navigation for an ordinary class file | [`NamedClassSource::navigation`], [`SourceFileCalls::definition_at`] |
 | Check bodies of signature-ready members | [`MemberSignaturePhase::finish_with_body_work`], [`ClassBodyWork::members`], [`ClassBodyWork::check`] |
 | Type or check an ordinary class by symbol | [`NamedClassSources::type_class_body`], [`NamedClassSources::check_class_body`], [`ClassBodyCheck::into_parts`] |
@@ -1083,8 +1084,10 @@ referenced class and a [`MethodTypeRole`] for each supported written type.
 A parameter site identifies the exact formal. Both parameter and result
 sites are available as soon as the method signature succeeds, including when
 its body later fails. An unfinished signature supplies no annotation sites.
-The query covers single unqualified class names in ordinary non-generic
-methods with one plain value list.
+The query covers unqualified class names, including nested applied arguments,
+in supported completed method signatures with up to 64 value lists. For typed
+data, type parameter references and builtins without a source definition, use
+[`ResolvedMemberIndex::type_reference_at`].
 
 In this example the parameter changes from `Base` to `Peer` while the result
 and the allocation still refer to `Base`. Undo restores the first revision.
@@ -1866,3 +1869,104 @@ wording and protocol encoding belong to the client. This contract does not add
 generic JVM erasure, expected-type constructor inference, auxiliary-constructor
 selection, defaults, multiple value lists or named generic operands to these
 construction queries.
+
+
+## Inspect written types without resolving them again
+
+[`ResolvedMemberIndex::type_reference_at`] pairs each supported written type-name
+token with a [`ResolvedTypeReference`]: canonical symbol, semantic owner, exact
+UTF-8 range, optional source target, [`TypeReferenceRole`] and owned [`SourceType`].
+For `Box[Box[Item]]`, both `Box` tokens and `Item` have separate occurrences. A
+constructor token carries its entire applied type; its children carry their own
+types. Builtins retain real symbols and types even when `target` is `None`.
+Clients choose how to render these values and whether they can navigate to an
+external definition. The library does not fabricate a source location.
+
+This example uses only `dotty` and retains all ten written `Item` uses after
+releasing the session. Headers, signatures and checked bodies supply the evidence;
+the index neither resolves names nor repeats inference.
+
+```rust
+use dotty::{parse_source, ClassHeaderBindings, ClassHeaderPhase, MemberSignaturePhase,
+    NamedClassSources, CheckedClassBodies, ResolvedMemberIndex, SourceTypeKind,
+    TypeReferenceRole};
+use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
+
+let provider = SourceId::from_index(7);
+let caller = SourceId::from_index(2);
+let text = "class Use { def id[U](x: U): U = x; def plain(i: Item): Item = i; def applied(b: Box[Item]): Box[Item] = b; def make(i: Item): Box[Item] = new Box[Item](i); def invoke(i: Item): Item = id[Item](i) }";
+let index = {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let mut units = Vec::new();
+    for (source, filename, input) in [(caller, "Use.scala", text),
+        (provider, "Model.scala", "class Item; class Box[T](val value: T)")] {
+        let parsed = parse_source(source, input, Default::default())?.bind(&mut store.names);
+        assert!(parsed.diagnostics.is_empty());
+        units.push(parsed.name(filename, &mut store, &mut packages)?.into_classes(&store)?);
+    }
+    let sources = NamedClassSources::new(&units, &store)?;
+    let mut arena = AstArena::new();
+    let mut bindings = ClassHeaderBindings::default();
+    let mut headers = ClassHeaderPhase::prepare(&sources, &mut store, defs, &packages,
+        &mut arena, &mut bindings);
+    headers.complete_all();
+    let headers = headers.finish();
+    assert!(headers.failures.is_empty() && headers.blockages.is_empty());
+    let selection = sources.member_signatures(headers.ready.iter().copied(), &store)?;
+    let mut signatures = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+    signatures.complete_all(NoResolver);
+    let (report, work) = signatures.finish_with_body_work();
+    assert!(report.failures.is_empty() && report.blockages.is_empty());
+    let mut bodies = CheckedClassBodies::default();
+    for class in headers.ready {
+        let (body, report) = work.check(class, &mut store, defs, &packages, &mut arena, NoResolver);
+        assert!(report.errors.is_empty());
+        bodies.record(body)?;
+    }
+    ResolvedMemberIndex::build(&sources, &bodies, &arena, &store)
+};
+let item_at = text.find("i: Item").unwrap() as u32 + 3;
+let item = index.type_reference_at(caller, item_at).ok_or("missing Item")?;
+assert_eq!(item.target.unwrap().source, provider);
+assert_eq!(index.references_to(item.symbol).len(), 10);
+let box_at = text.find("Box[Item]").unwrap() as u32;
+assert!(matches!(index.type_reference_at(caller, box_at).unwrap().ty.kind,
+    SourceTypeKind::Applied { .. }));
+let explicit = text.find("id[Item]").unwrap() as u32 + 3;
+assert!(matches!(index.type_reference_at(caller, explicit).unwrap().role,
+    TypeReferenceRole::MethodTypeArgument { ordinal: 0, .. }));
+let u_at = text.find("id[U]").unwrap() as u32 + 3;
+let parameter = index.type_parameter_at(caller, u_at).ok_or("missing U")?;
+assert_eq!(index.references_to(parameter.symbol).len(), 2);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+[`ResolvedMemberIndex::type_parameter_at`] also accepts a type parameter's
+declaration token and returns its completed bounds, original owner and declared
+variance. Class and method parameters with the same spelling remain distinct.
+Constructor-owned executable copies navigate to the canonical class parameter;
+the contextual type still retains its original binder. Implicit default bounds
+have no written references. Parser name metadata preserves backticks and excludes
+variance markers and comments.
+
+The supported occurrence subset is unqualified named/applied types in completed
+method and single ordinary primary-constructor signatures, explicit class/method
+parameter bounds, and explicit arguments of authenticated checked method calls
+and primary allocations. Each annotation is captured atomically with a 64-level,
+256-node traversal budget and the existing owned-type projection limits. Qualified,
+aliased, higher-kinded or other unsupported syntax contributes no partial prefix.
+Inferred arguments have no source tokens. Deferred or failed calls, including the
+current `OverloadedTypeApplicationDeferred` boundary for explicit overloaded type
+applications, do not produce checked argument references. This does not change
+the typer's supported language subset.
+
+[`ResolvedMemberIndex::symbol_at`] and [`ResolvedMemberIndex::references_to`] use
+the same canonical identities. References exclude declarations, keep input file
+order followed by byte order and contain each written token once, including a
+generic allocation's class name. A failed body preserves its completed signature
+references; a failed signature supplies none. Recovered unfinished calls retain
+only authenticated signatures and independent successful bodies. Rebuild the
+index after an edit; copied names and structure outlive arenas, but IDs and byte
+ranges cannot be compared between sessions or source revisions.

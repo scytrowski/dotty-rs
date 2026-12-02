@@ -31,8 +31,10 @@ retain their navigation bindings while a dependency is broken. The fixture
 records each outcome in `CheckedClassBodies` and builds one `ResolvedMemberIndex`
 for the current document versions. Both `textDocument/definition` and
 `textDocument/references` read this index after the semantic arenas are released.
-Both requests use `ResolvedMemberIndex::symbol_at`.
-For `textDocument/hover` the fixture calls `symbol_info_at` on the same revision.
+Source navigation uses `ResolvedMemberIndex::symbol_at`; references additionally
+accept typed occurrences without a source definition through `type_reference_at`.
+For `textDocument/hover` the fixture reads type occurrences and parameters before
+falling back to `symbol_info_at` on the same revision.
 It formats the typed class, value or method locally and returns the written name
 range in the negotiated encoding. Editing a call changes the selected signature;
 a rejected call returns JSON `null` until repaired.
@@ -304,3 +306,23 @@ value, bound and explicit type-arity checks retain typed diagnostics with exact
 ranges and clear after repair. Raw generic unfinished calls provide no help;
 provisional allocations contribute no committed definition or references.
 Constructor diagnostic wording belongs to this fixture, not the semantic ADT.
+
+
+Written unqualified types now use `ResolvedMemberIndex::type_reference_at`.
+Hover formats the retained applied type (`class Box[Item]`) without repeating
+resolution. Type parameters use `type_parameter_at` for canonical ownership,
+completed lower/upper bounds and exact declaration tokens, including backticks.
+A class parameter's executable constructor copy targets the original class
+parameter, while a method parameter of the same name remains separate. Builtins
+such as `Int` have typed hover and references but no fabricated source definition.
+Definition and references share canonical identities with written annotations,
+explicit bounds and authenticated checked method/constructor type arguments.
+Each token appears once; inferred arguments create no written occurrence.
+
+The stdio regressions cover both source orders and UTF-8/UTF-16 with emoji,
+CRLF and backquoted names. They check all ten `Item` references in two files,
+class/method parameter shadowing, bounds, builtin absence, annotation edits,
+body failure/repair, failed signatures and recovered calls. A provisional call
+can supply signature help while its type arguments have no checked hover or
+references; closing the call publishes the authenticated view. Formatting and
+protocol conversion remain in this test fixture, outside the library.
