@@ -1,0 +1,263 @@
+//! Explicit type arguments shared by checked overload resolution and prefix inspection.
+use super::*;
+
+/// One accessible method after checking a written leading type application.
+/// IDs belong to this driver's semantic session. This is provisional data:
+/// no overload has been selected and no source callee or value application is
+/// committed. Copy semantic types before releasing the driver/store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExplicitTypeApplicationCandidate {
+    /// Original method declaration, preserving lookup order and ownership.
+    pub method: SymbolId,
+    /// Original callable after receiver adaptation, before method substitution.
+    pub receiver_type: TypeId,
+    /// Written semantic arguments in source order; for an accepted candidate
+    /// this is also its leading binder order.
+    pub arguments: Box<[TypeId]>,
+    /// Substituted callable, or a definite candidate-local rejection. Unsupported
+    /// bounds/relations fail the whole inspection rather than discarding a
+    /// potentially competing candidate.
+    pub callable: Result<TypeId, OverloadRejection>,
+}
+
+impl SourceTyper<'_> {
+    /// Prepares accessible candidates of an original `TypeApply` in this driver's
+    /// source and lexical context, without reading any value operands. Supports
+    /// bare methods and stable selected receivers, including receiver-adapted
+    /// generic source methods. Arguments are resolved once, then checked against
+    /// each leading Poly binder, including arity and substituted bounds.
+    ///
+    /// The result preserves lookup order and definite typed rejections. It never
+    /// chooses an overload or records a checked mapping for the function/type
+    /// application. Successful inspection can retain semantic allocations and
+    /// checked receiver expressions in this session. Failures restore typed and
+    /// semantic state using the ordinary expression transaction. Use a disposable
+    /// inspection driver when the enclosing body is incomplete. Wrong trees or
+    /// unsupported function shapes return `UnsupportedExpression`; invalid tree
+    /// IDs return `TreeOutsideArena`. All trees, contexts and IDs must belong to
+    /// this session; foreign same-slot arena IDs cannot be authenticated.
+    pub fn explicit_type_application_candidates(
+        &mut self,
+        application: TreeId<Untyped>,
+        context: ExpressionContext,
+    ) -> Result<Vec<ExplicitTypeApplicationCandidate>, TyperError> {
+        let scope = self.enclosing_method_type_scope(context)?;
+        if let Some(scope) = scope {
+            self.active_local_type_scopes.push(scope);
+        }
+        let result = self.run_expression_transaction(|typer, journal, mappings| {
+            let (app, _) = typer.explicit_syntax(application)?;
+            let methods = typer.explicit_methods(app.function, context, journal, mappings)?;
+            typer.prepare_explicit_candidates(application, &app, &methods, context, journal)
+        });
+        if scope.is_some() {
+            self.active_local_type_scopes.pop();
+        }
+        result
+    }
+
+    fn explicit_syntax(
+        &self,
+        tree: TreeId<Untyped>,
+    ) -> Result<(dotty_core::ast::TypeApply<Untyped>, Option<SourceSpan>), TyperError> {
+        let node = self
+            .arena
+            .try_get(tree)
+            .ok_or(TyperError::TreeOutsideArena {
+                source: self.source,
+                tree_index: tree.index(),
+            })?;
+        match &node.kind {
+            TreeKind::TypeApply(app) => Ok((app.clone(), node.position)),
+            _ => Err(self.unsupported_explicit_candidates(tree)),
+        }
+    }
+    fn unsupported_explicit_candidates(&self, tree: TreeId<Untyped>) -> TyperError {
+        TyperError::UnsupportedExpression {
+            source: self.source,
+            tree_index: tree.index(),
+            expression_kind: "explicit type application outside bare/stable method references",
+        }
+    }
+    fn explicit_methods(
+        &mut self,
+        tree: TreeId<Untyped>,
+        context: ExpressionContext,
+        journal: &mut Vec<(SymbolId, SymbolInfo)>,
+        mappings: &mut Vec<(SourceId, TreeId<Untyped>)>,
+    ) -> Result<Vec<ApplicationCandidate>, TyperError> {
+        let node = self
+            .arena
+            .try_get(tree)
+            .cloned()
+            .ok_or(TyperError::TreeOutsideArena {
+                source: self.source,
+                tree_index: tree.index(),
+            })?;
+        let candidates = match node.kind {
+            TreeKind::Ident(ident) => {
+                let symbols = self.expression_term_candidates_with_inherited(
+                    ident.name,
+                    context,
+                    tree.index(),
+                    node.position,
+                    journal,
+                )?;
+                if symbols.is_empty() {
+                    return Err(TyperError::TermNameNotFound {
+                        source: self.source,
+                        tree_index: tree.index(),
+                        name: ident.name,
+                        position: node.position,
+                    });
+                }
+                let mut candidates = Vec::new();
+                for symbol in symbols {
+                    if self.store.symbols.get(symbol).owner.is_some_and(|owner| {
+                        matches!(
+                            self.store.symbols.get(owner).kind,
+                            SymbolKind::Class | SymbolKind::Trait | SymbolKind::ModuleClass
+                        )
+                    }) && !self.is_member_accessible_at(symbol, tree, context)?
+                    {
+                        continue;
+                    }
+                    let callable = self.completed_expression_symbol_info(symbol, journal)?;
+                    candidates.push(ApplicationCandidate {
+                        symbol,
+                        callable,
+                        member: None,
+                        rejection: None,
+                        instantiation: None,
+                    });
+                }
+                candidates
+            }
+            TreeKind::Select(selection) if selection.name.is_term() => {
+                let qualifier = self.type_selection_qualifier(
+                    selection.qualifier,
+                    context,
+                    tree.index(),
+                    node.position,
+                    journal,
+                    mappings,
+                )?;
+                let receiver = self.typed_arena.get(qualifier).ty;
+                self.require_stable_application_selection_prefix(
+                    qualifier,
+                    receiver,
+                    tree.index(),
+                )?;
+                let widened = self.widen_expression_type_journaled(receiver, journal, 0)?;
+                let view = self.this_type_receiver_view(widened)?;
+                let members = self
+                    .lookup_overload_members_journaled(view, selection.name, journal)
+                    .map_err(|e| TyperError::MemberLookup(Box::new(e)))?;
+                let mut candidates = Vec::new();
+                for member in members {
+                    if !self.is_selected_member_accessible(
+                        member.symbol,
+                        member.declaring_class,
+                        context,
+                        tree.index(),
+                    )? {
+                        continue;
+                    }
+                    let callable = self.member_type_on_journaled(&member, journal)?;
+                    candidates.push(ApplicationCandidate {
+                        symbol: member.symbol,
+                        callable,
+                        member: Some(member),
+                        rejection: None,
+                        instantiation: None,
+                    });
+                }
+                if candidates.is_empty() {
+                    return Err(TyperError::MemberNotFound {
+                        source: self.source,
+                        tree_index: tree.index(),
+                        receiver: view,
+                        name: selection.name,
+                    });
+                }
+                candidates
+            }
+            _ => return Err(self.unsupported_explicit_candidates(tree)),
+        };
+        Ok(candidates)
+    }
+    fn prepare_explicit_candidates(
+        &mut self,
+        tree: TreeId<Untyped>,
+        app: &dotty_core::ast::TypeApply<Untyped>,
+        candidates: &[ApplicationCandidate],
+        context: ExpressionContext,
+        journal: &mut Vec<(SymbolId, SymbolInfo)>,
+    ) -> Result<Vec<ExplicitTypeApplicationCandidate>, TyperError> {
+        if candidates
+            .iter()
+            .any(|c| self.store.symbols.get(c.symbol).kind != SymbolKind::Method)
+        {
+            return Err(TyperError::MixedApplicationCandidateKinds {
+                source: self.source,
+                tree_index: tree.index(),
+                candidates: candidates.iter().map(|c| c.symbol).collect(),
+            });
+        }
+        let arguments = app
+            .args
+            .iter()
+            .map(|&a| self.type_of_tpt_inner_journaled(a, context.lexical, journal))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut result = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            let callable = match self.store.types.try_get(candidate.callable).cloned() {
+                Some(Type::Poly(poly)) if poly.params.len() == arguments.len() => {
+                    let instantiated = dotty_core::types::instantiate_poly(
+                        self.store,
+                        candidate.callable,
+                        &arguments,
+                    )
+                    .map_err(TyperError::PolyInstantiation)?;
+                    let mut failure = None;
+                    for (parameter_index, (&argument, &bounds)) in
+                        arguments.iter().zip(&instantiated.bounds).enumerate()
+                    {
+                        match self.check_explicit_type_argument_bounds(
+                            argument,
+                            bounds,
+                            parameter_index,
+                            tree.index(),
+                            journal,
+                        ) {
+                            Ok(()) => {}
+                            Err(TyperError::ExplicitTypeArgumentBoundViolation {
+                                side, ..
+                            }) => {
+                                failure = Some(OverloadRejection::TypeArgumentBoundViolation {
+                                    parameter_index,
+                                    side,
+                                });
+                                break;
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    failure.map_or(Ok(instantiated.result), Err)
+                }
+                Some(Type::Poly(poly)) => Err(OverloadRejection::TypeArgumentArityMismatch {
+                    expected: poly.params.len(),
+                    actual: arguments.len(),
+                }),
+                _ => Err(OverloadRejection::NotPolymorphic),
+            };
+            result.push(ExplicitTypeApplicationCandidate {
+                method: candidate.symbol,
+                receiver_type: candidate.callable,
+                arguments: arguments.clone().into(),
+                callable,
+            });
+        }
+        Ok(result)
+    }
+}

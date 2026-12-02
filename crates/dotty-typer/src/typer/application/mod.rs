@@ -7,7 +7,9 @@ use super::*;
 
 pub(super) mod constructors;
 pub use constructors::ConstructorCandidate;
+mod explicit;
 mod inference;
+pub use explicit::ExplicitTypeApplicationCandidate;
 mod named;
 pub(in crate::typer) mod overload;
 pub(in crate::typer) use inference::{InferenceLocation, PolyApplicationInference};
