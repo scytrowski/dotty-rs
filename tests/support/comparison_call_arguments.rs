@@ -468,3 +468,138 @@ fn comparison_argument_bindings_operator_identity_and_repeated_leaves_are_checke
     ).unwrap();
     }
 }
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+        include_str!("../fixtures/jvm_tasty_comparison_arguments/ComparisonArguments.scala"),
+        "ComparisonArguments.scala",
+        SOURCE_ID,
+    )
+    .unwrap();
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-comparison-call-arguments-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn comparison_argument_truth_tables_order_state_and_null_receivers_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    let directory = write_fixture("java");
+    let compile = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_comparison_arguments/JavaConsumer.java"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("JavaConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "OK 17559 checks"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn comparison_arguments_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_comparison_arguments/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(
+        stdout.contains("Original Rust comparison argument calls accepted by pinned Scala 3.9")
+    );
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn comparison_arguments_keep_specialized_operator_and_boolean_callee_tasty_signatures() {
+    use dotty_tasty::tasty::{
+        RenderedNameSignature, RenderedParamSig, RenderedSignedName, SELECTIN_TAG, TastyFile,
+    };
+    for (ty, expr) in EXPRESSIONS[..6].iter().chain(EXPRESSIONS[11..13].iter()) {
+        let output = dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+            &source(ty, expr, false, 0),
+            "Signatures.scala",
+            SOURCE_ID,
+        )
+        .unwrap();
+        let file =
+            TastyFile::parse_and_validate_scala_3_9(output.classes()[1].tasty_bytes()).unwrap();
+        let selected: Vec<_> = file
+            .ast_address_index()
+            .unwrap()
+            .iter()
+            .filter(|n| n.tag == SELECTIN_TAG)
+            .filter_map(|n| {
+                file.names()
+                    .render_signed_name(n.decode_select_in().unwrap().name)
+                    .unwrap()
+            })
+            .collect();
+        let op = expr.split_whitespace().nth(1).unwrap();
+        for (name, operand) in [
+            (op, format!("scala.{ty}")),
+            ("accept", "scala.Boolean".to_owned()),
+        ] {
+            assert!(
+                selected.contains(&RenderedSignedName::Signed {
+                    original: name.into(),
+                    signature: RenderedNameSignature {
+                        result: "scala.Boolean".into(),
+                        parameters: vec![RenderedParamSig::TermParameter(operand)]
+                    }
+                }),
+                "{expr}: {selected:?}"
+            );
+        }
+    }
+}
