@@ -403,14 +403,7 @@ impl ResolvedMemberIndex {
             let method_types = crate::source_signature_types::method_types(&type_references);
             let parent_sites = parents.iter().map(|s| (s.parent, s.origin));
             let construction_sites = constructions.iter().map(|s| (s.class, s.origin));
-            let signature_sites = merge_sites(
-                method_types.iter().map(|s| (s.class, s.origin)),
-                constructor_types.iter().map(|s| (s.class, s.origin)),
-            );
-            for (class, span) in merge_sites(
-                merge_sites(parent_sites, construction_sites),
-                signature_sites,
-            ) {
+            for (class, span) in merge_sites(parent_sites, construction_sites) {
                 index.references.entry(class).or_default().push(span);
             }
             let mut calls = Vec::new();
@@ -663,6 +656,27 @@ impl ResolvedMemberIndex {
                     Some((symbol, crate::SourceSymbolInfo::capture(store, formal)?))
                 }));
             type_references.sort_unstable_by_key(|r| r.origin.span().range().start());
+            let mut touched = std::collections::HashSet::new();
+            for reference in &type_references {
+                touched.insert(reference.symbol);
+                index
+                    .references
+                    .entry(reference.symbol)
+                    .or_default()
+                    .push(reference.origin);
+            }
+            for symbol in touched {
+                let sites = index.references.get_mut(&symbol).unwrap();
+                // Previous files form a prefix, regardless of their numeric IDs.
+                // Sort/deduplicate only this file, not the growing project index.
+                let start = sites.partition_point(|span| span.source() != file.source());
+                let mut tail = sites.split_off(start);
+                tail.sort_unstable_by_key(|span| {
+                    (span.span().range().start(), span.span().range().end())
+                });
+                tail.dedup_by(|a, b| a.span().range() == b.span().range());
+                sites.extend(tail);
+            }
             index.files.insert(
                 file.source(),
                 IndexedFile {
@@ -1183,62 +1197,76 @@ impl ResolvedMemberIndex {
         declaration_at(&self.files.get(&source)?.field_declarations, offset)
     }
 
-    /// Looks up an ordinary class, method, field, parameter or method local by half-open
+    /// Looks up an ordinary class, method, field, value/type parameter or method local by half-open
     /// UTF-8 byte offset. Parent, method and constructor type names require completed signatures. Local declarations
     /// and term uses require committed bindings from their phase. Other supported declarations are available before body checking.
     /// Unsupported declarations yield `None`. The result can be retained with the index.
     pub fn symbol_at(&self, source: SourceId, offset: u32) -> Option<SourceSymbolSite> {
         let file = self.files.get(&source)?;
-        let (symbol, kind, target, usage) =
-            if let Some((id, target)) = declaration_at(&file.class_declarations, offset) {
-                (id, SymbolKind::Class, target, None)
-            } else if let Some(site) = self.method_type_at(source, offset) {
-                (
-                    site.class,
-                    SymbolKind::Class,
-                    site.target,
-                    Some(site.origin),
-                )
-            } else if let Some(site) = self.constructor_type_at(source, offset) {
-                (
-                    site.class,
-                    SymbolKind::Class,
-                    site.target,
-                    Some(site.origin),
-                )
-            } else if let Some(parent) = self.parent_at(source, offset) {
-                (
-                    parent.parent,
-                    SymbolKind::Class,
-                    parent.target,
-                    Some(parent.origin),
-                )
-            } else if let Some(site) = self.construction_at(source, offset) {
-                (
-                    site.class,
-                    SymbolKind::Class,
-                    site.target,
-                    Some(site.origin),
-                )
-            } else if let Some(c) = self.call_at(source, offset) {
-                (c.method, SymbolKind::Method, c.target, Some(c.origin))
-            } else if let Some(f) = self.field_at(source, offset) {
-                (f.field, SymbolKind::Field, f.target, Some(f.origin))
-            } else if let Some((origin, (slot, _))) = use_at(&file.local_uses, offset) {
-                let (id, target) = file.locals[slot];
-                (id, SymbolKind::Local, target, Some(origin))
-            } else if let Some((id, target)) = declaration_at(&file.locals, offset) {
-                (id, SymbolKind::Local, target, None)
-            } else if let Some((origin, p)) = self.parameter_use_at(source, offset) {
-                (p.symbol(), p.symbol_kind(), p.target(), Some(origin))
-            } else if let Some((id, target)) = declaration_at(&file.method_declarations, offset) {
-                (id, SymbolKind::Method, target, None)
-            } else if let Some((id, target)) = declaration_at(&file.field_declarations, offset) {
-                (id, SymbolKind::Field, target, None)
-            } else {
-                let p = self.parameter_declaration_at(source, offset)?;
-                (p.symbol(), p.symbol_kind(), p.target(), None)
-            };
+        let (symbol, kind, target, usage) = if let Some((id, target)) =
+            declaration_at(&file.class_declarations, offset)
+        {
+            (id, SymbolKind::Class, target, None)
+        } else if let Some(reference) = self
+            .type_reference_at(source, offset)
+            .filter(|r| r.target.is_some())
+        {
+            (
+                reference.symbol,
+                reference.kind,
+                reference.target.unwrap(),
+                Some(reference.origin),
+            )
+        } else if let Some((id, target)) = declaration_at(&file.type_parameter_declarations, offset)
+        {
+            (id, SymbolKind::TypeParameter, target, None)
+        } else if let Some(site) = self.method_type_at(source, offset) {
+            (
+                site.class,
+                SymbolKind::Class,
+                site.target,
+                Some(site.origin),
+            )
+        } else if let Some(site) = self.constructor_type_at(source, offset) {
+            (
+                site.class,
+                SymbolKind::Class,
+                site.target,
+                Some(site.origin),
+            )
+        } else if let Some(parent) = self.parent_at(source, offset) {
+            (
+                parent.parent,
+                SymbolKind::Class,
+                parent.target,
+                Some(parent.origin),
+            )
+        } else if let Some(site) = self.construction_at(source, offset) {
+            (
+                site.class,
+                SymbolKind::Class,
+                site.target,
+                Some(site.origin),
+            )
+        } else if let Some(c) = self.call_at(source, offset) {
+            (c.method, SymbolKind::Method, c.target, Some(c.origin))
+        } else if let Some(f) = self.field_at(source, offset) {
+            (f.field, SymbolKind::Field, f.target, Some(f.origin))
+        } else if let Some((origin, (slot, _))) = use_at(&file.local_uses, offset) {
+            let (id, target) = file.locals[slot];
+            (id, SymbolKind::Local, target, Some(origin))
+        } else if let Some((id, target)) = declaration_at(&file.locals, offset) {
+            (id, SymbolKind::Local, target, None)
+        } else if let Some((origin, p)) = self.parameter_use_at(source, offset) {
+            (p.symbol(), p.symbol_kind(), p.target(), Some(origin))
+        } else if let Some((id, target)) = declaration_at(&file.method_declarations, offset) {
+            (id, SymbolKind::Method, target, None)
+        } else if let Some((id, target)) = declaration_at(&file.field_declarations, offset) {
+            (id, SymbolKind::Field, target, None)
+        } else {
+            let p = self.parameter_declaration_at(source, offset)?;
+            (p.symbol(), p.symbol_kind(), p.target(), None)
+        };
         Some(SourceSymbolSite {
             symbol,
             kind,
@@ -1282,7 +1310,10 @@ impl ResolvedMemberIndex {
 
     /// Committed uses of this exact symbol, in input file order then
     /// token order. For classes, covers single unqualified explicit parents and committed
-    /// simple `new` expressions, as well as simple written class types in supported method and constructor signatures. Omits declarations. Unknown and unused symbols yield an
+    /// simple `new` expressions, as well as supported type references in signatures,
+    /// bounds and checked explicit arguments. Builtin type references retain their
+    /// real symbol even without a source definition. Each token appears once.
+    /// Omits declarations. Unknown and unused symbols yield an
     /// empty slice. Method parameter references include committed reads and written
     /// argument labels at calls to that overload. A constructor field includes its named
     /// argument labels as well as actual field accesses. Omitted arguments have no source

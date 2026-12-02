@@ -408,3 +408,119 @@ fn explicit_call_type_arguments_use_committed_instantiations_and_selected_overlo
         }
     }
 }
+
+#[test]
+fn navigation_and_references_cover_every_written_type_once_in_input_file_order() {
+    let provider_text = "class Item; class Box[T](val value: T)";
+    let text = "class Use { def id[U](x: U): U = x; def plain(i: Item): Item = i; def applied(b: Box[Item]): Box[Item] = b; def make(i: Item): Box[Item] = new Box[Item](i); def invoke(i: Item): Item = id[Item](i) }";
+    for reverse in [false, true] {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let provider = named(7, provider_text, &mut store, &mut packages);
+        let caller = named(2, text, &mut store, &mut packages);
+        let sources = NamedClassSources::new(
+            if reverse {
+                [&caller, &provider]
+            } else {
+                [&provider, &caller]
+            },
+            &store,
+        )
+        .unwrap();
+        let mut arena = prepare_bodies(&sources, &mut store, defs, &packages);
+        let (body, report) = sources
+            .check_class_body(
+                caller.classes()[0].symbol,
+                &mut store,
+                defs,
+                &packages,
+                &mut arena,
+                NoResolver,
+            )
+            .into_parts();
+        assert!(report.errors.is_empty(), "{report:?}");
+        let mut bodies = crate::CheckedClassBodies::default();
+        bodies.record(body).unwrap();
+        let index = ResolvedMemberIndex::build(&sources, &bodies, &arena, &store);
+        for (token, symbol) in [
+            ("Item", provider.classes()[0].symbol),
+            ("Box", provider.classes()[1].symbol),
+        ] {
+            let expected: Vec<_> = text.match_indices(token).map(|(i, _)| i as u32).collect();
+            assert_eq!(
+                index
+                    .references_to(symbol)
+                    .iter()
+                    .map(|p| p.span().range().start())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            for at in expected {
+                let site = index.symbol_at(caller.source(), at).unwrap();
+                assert_eq!(site.symbol, symbol);
+                assert_eq!(site.target.source, provider.source());
+            }
+        }
+        assert_eq!(index.references_to(provider.classes()[0].symbol).len(), 10);
+        let at = text.find("[U]").unwrap() as u32 + 1;
+        let site = index.symbol_at(caller.source(), at).unwrap();
+        assert_eq!(site.kind, crate::core::SymbolKind::TypeParameter);
+        assert!(site.usage.is_none());
+        assert_eq!(index.references_to(site.symbol).len(), 2);
+        for span in index.references_to(site.symbol) {
+            assert_eq!(
+                index
+                    .symbol_at(span.source(), span.span().range().start())
+                    .unwrap()
+                    .target,
+                site.target
+            );
+        }
+        let class_parameter = index
+            .symbol_at(
+                provider.source(),
+                provider_text.find("[T]").unwrap() as u32 + 1,
+            )
+            .unwrap();
+        assert_eq!(index.references_to(class_parameter.symbol).len(), 1);
+    }
+}
+
+#[test]
+fn references_preserve_cross_file_order_instead_of_numeric_source_order() {
+    for reverse in [false, true] {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut packages = Packages::new();
+        let a_text = "class Item; class A { def a(x: Item): Item = x }";
+        let b_text = "class B { def b(x: Item): Item = x }";
+        let a = named(7, a_text, &mut store, &mut packages);
+        let b = named(2, b_text, &mut store, &mut packages);
+        let files = if reverse { [&b, &a] } else { [&a, &b] };
+        let sources = NamedClassSources::new(files, &store).unwrap();
+        let arena = prepare_bodies(&sources, &mut store, defs, &packages);
+        let index = ResolvedMemberIndex::build(&sources, &Default::default(), &arena, &store);
+        let expected: Vec<_> = files
+            .into_iter()
+            .flat_map(|file| {
+                let (text, skip) = if file.source() == a.source() {
+                    (a_text, 1)
+                } else {
+                    (b_text, 0)
+                };
+                text.match_indices("Item")
+                    .skip(skip)
+                    .map(move |(at, _)| (file.source(), at as u32))
+            })
+            .collect();
+        assert_eq!(
+            index
+                .references_to(a.classes()[0].symbol)
+                .iter()
+                .map(|s| (s.source(), s.span().range().start()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
