@@ -33,6 +33,12 @@ pub struct ResolvedDefaultArgument {
 /// Arguments of a direct, successfully checked source call in one revision.
 /// All symbols belong to the originating session. Source ranges remain usable
 /// after the semantic arenas are released, with the corresponding source texts.
+/// For a supported generic method, these are the original declaration's
+/// parameters, including after explicit or inferred instantiation and operand
+/// lifting. Pair this view with `ResolvedMemberIndex::call_instantiation_at`
+/// for substituted types. Written order and formal ordinals can differ for
+/// named arguments; a label names the callee's parameter, not a local variable
+/// used as its value.
 #[derive(Debug)]
 pub struct ResolvedCallArguments {
     /// The selected overload and its written callee token.

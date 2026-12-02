@@ -181,3 +181,56 @@ fn a_missing_ordinary_named_operand_does_not_trigger_contextual_inference() {
         })
     ));
 }
+
+#[test]
+fn reordered_generic_named_operands_are_lifted_once_in_written_order() {
+    for suffix in ["[Int]", ""] {
+        let text = format!(
+            "class C {{ def next(n: Int): Int = n; def id[T](first: T, last: Int): T = first; def run(): Int = id{suffix}(last = next(4), first = next(9)) }}"
+        );
+        let (parsed, mut store, packages, defs, index, source) = parse_and_name(&text);
+        let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+        let next = method_symbol(&parsed, &store, &index, source, "next");
+        let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+        let ctx = typer.expression_context_for(run).unwrap();
+        let root = typer.type_expression(rhs, ctx).unwrap();
+        let TreeKind::Block(block) = &typer.typed_ast().get(root).kind else {
+            panic!()
+        };
+        assert_eq!(block.stats.len(), 2);
+        for (&stat, expected) in block.stats.iter().zip([4, 9]) {
+            let TreeKind::ValDef(value) = &typer.typed_ast().get(stat).kind else {
+                panic!()
+            };
+            let TreeKind::Apply(call) = &typer.typed_ast().get(value.rhs.unwrap()).kind else {
+                panic!()
+            };
+            assert!(
+                matches!(typer.store().types.get(typer.typed_ast().get(call.function).ty),Type::TermRef {target:TermRefTarget::Symbol(method),..} if *method==next)
+            );
+            assert!(
+                matches!(typer.typed_ast().get(call.args[0]).kind,TreeKind::Literal(dotty_core::ast::Literal {value:dotty_core::Constant::Int(n)}) if n==expected)
+            );
+        }
+        let TreeKind::Apply(call) = &typer.typed_ast().get(block.expr).kind else {
+            panic!()
+        };
+        assert_eq!(call.args.len(), 2);
+        let symbols = block
+            .stats
+            .iter()
+            .map(|&tree| {
+                typer
+                    .source_typed_index()
+                    .synthetic_definition_symbol(tree)
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(typer.store().types.get(typer.typed_ast().get(call.args[0]).ty),Type::TermRef {target:TermRefTarget::Symbol(symbol),..} if *symbol==symbols[1])
+        );
+        assert!(
+            matches!(typer.store().types.get(typer.typed_ast().get(call.args[1]).ty),Type::TermRef {target:TermRefTarget::Symbol(symbol),..} if *symbol==symbols[0])
+        );
+    }
+}
