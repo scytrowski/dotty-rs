@@ -1626,7 +1626,8 @@ pub enum TyperError {
         /// Underlying typed failure; inspect it for the more specific cause.
         error: Box<TypeRelationError>,
     },
-    /// Type application on an overloaded callee remains deferred.
+    /// An overloaded type application without a supported value-call context
+    /// has no selected method and remains deferred.
     OverloadedTypeApplicationDeferred {
         /// Source buffer identity in the current compilation session.
         source: SourceId,

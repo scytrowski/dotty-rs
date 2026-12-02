@@ -29,7 +29,10 @@ impl SourceTyper<'_> {
     ///
     /// An empty result means lookup found no accessible ordinary methods; it does
     /// not substitute compiler intrinsics or extension lookup. The result
-    /// preserves lookup order and definite typed rejections. It never
+    /// preserves lookup order and definite typed rejections. Applicable inherited
+    /// members hidden by an applicable override are removed using the existing
+    /// owner/type checks; a rejected candidate cannot hide an applicable method.
+    /// It never
     /// chooses an overload or records a checked mapping for the function/type
     /// application. Successful inspection can retain semantic allocations and
     /// checked receiver expressions in this session. Failures restore typed and
@@ -264,6 +267,26 @@ impl SourceTyper<'_> {
                 callable,
             });
         }
+        // Only methods accepting the explicit list may hide inherited methods.
+        // A monomorphic child must not erase a generic base after substitution.
+        let mut applicable: Vec<_> = candidates
+            .iter()
+            .zip(&result)
+            .filter_map(|(original, prepared)| {
+                let callable = prepared.callable.as_ref().ok()?;
+                let mut candidate = original.clone();
+                candidate.callable = *callable;
+                Some(candidate)
+            })
+            .collect();
+        self.remove_overridden_overload_candidates(&mut applicable, tree.index())?;
+        let retained: std::collections::HashSet<_> = applicable
+            .iter()
+            .map(|candidate| candidate.symbol)
+            .collect();
+        result.retain(|candidate| {
+            candidate.callable.is_err() || retained.contains(&candidate.method)
+        });
         Ok(result)
     }
 }
@@ -308,12 +331,35 @@ impl SourceTyper<'_> {
             request.context,
             journal,
         )?;
-        for (method, candidate) in methods.iter_mut().zip(&prepared) {
+        if prepared.iter().all(|candidate| candidate.callable.is_err()) {
+            return Err(TyperError::OverloadApplicationNoApplicable {
+                source: self.source,
+                tree_index: request.tree_index,
+                candidates: prepared
+                    .into_iter()
+                    .filter_map(|candidate| {
+                        candidate
+                            .callable
+                            .err()
+                            .map(|reason| (candidate.method, reason))
+                    })
+                    .collect(),
+            });
+        }
+        let by_method: std::collections::HashMap<_, _> = prepared
+            .iter()
+            .map(|candidate| (candidate.method, candidate))
+            .collect();
+        methods.retain_mut(|method| {
+            let Some(candidate) = by_method.get(&method.symbol) else {
+                return false;
+            };
             match &candidate.callable {
                 Ok(callable) => method.callable = *callable,
                 Err(reason) => method.rejection = Some(reason.clone()),
             }
-        }
+            true
+        });
         let mut arguments = Vec::with_capacity(request.argument_trees.len());
         for &tree in request.argument_trees {
             let typed =
@@ -338,7 +384,6 @@ impl SourceTyper<'_> {
                 }
             }
         }
-        self.remove_overridden_overload_candidates(&mut methods, request.tree_index)?;
         let winner = self.choose_overload_candidate(
             &mut methods,
             &arguments,

@@ -326,3 +326,19 @@ body failure/repair, failed signatures and recovered calls. A provisional call
 can supply signature help while its type arguments have no checked hover or
 references; closing the call publishes the authenticated view. Formatting and
 protocol conversion remain in this test fixture, outside the library.
+
+
+Explicit overloaded calls now share the typer's candidate preparation with
+unfinished signature help. The fixture consumes the same checked instantiation
+and owned provisional signatures as the compiler client; it performs no overload
+selection or generic substitution. Protocol regressions cover four parameters,
+overloads differing at the third, generic receivers, both URI orders, UTF-8/16,
+emoji and CRLF. Edits through complete calls, missing operands, a different
+selected overload, wrong arguments and repair refresh hover, definition,
+references and signature help while retaining a successful sibling.
+
+Wrong type arity, bounds and ambiguous applications retain typed library errors
+and produce document diagnostics with exact source ranges. A deferred standalone
+overloaded type application also has a source span, so it is published in the
+document rather than only as a log message. Without its original source tree it
+still has no invented location. All diagnostic wording stays in this fixture.

@@ -1985,3 +1985,59 @@ Earlier cursor positions keep all compatible alternatives. Invalid type arity,
 bounds or completed operands remove candidates. A completed first clause can
 continue into the existing later/plain/contextual clause inspection path.
 Even one surviving candidate remains provisional until body checking commits.
+
+
+The following self-contained example retains two explicit overload candidates
+at the third argument. Both concrete signatures come from the typer, including
+the method substitution; the client only reads the owned result.
+
+```rust
+use dotty::{parse_source, NamedClassSources, IncompleteCallIndex};
+use dotty::core::{Definitions, Packages, SemanticStore, SourceId, TypeArgumentOrigin};
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let providers = NamedClassSources::new([], &store)?;
+let source = SourceId::from_index(0);
+let expression = "o.choose[Int](7,1,";
+let text = format!("class Ops {{ def choose[T](value: T, left: Int, flag: Boolean, last: Int): T = value; def choose[T](value: T, left: Int, flag: Int, last: Int): T = value }}; class Use {{ def run(o: Ops): Int = {expression}\n}}");
+let parsed = parse_source(source, &text, Default::default())?.bind(&mut store.names);
+assert!(!parsed.diagnostics.is_empty());
+let index = IncompleteCallIndex::build(&providers, [("Use.scala", parsed)], store, defs, Packages::new());
+let cursor = (text.find(expression).unwrap() + expression.len()) as u32;
+let help = index.at(source, cursor).ok_or("missing overload candidates")?;
+assert_eq!(help.candidates.len(), 2);
+for candidate in help.candidates {
+    assert_eq!(candidate.active_parameter, Some(2));
+    assert_eq!(candidate.parameters.len(), 4);
+    assert_eq!(candidate.type_argument_origin, Some(TypeArgumentOrigin::Explicit));
+    assert_eq!(candidate.type_arguments[0].as_named().unwrap().name.as_ref(), "Int");
+    assert_eq!(candidate.result.as_named().unwrap().name.as_ref(), "Int");
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+On completion, the same source overload is available through
+`ResolvedMemberIndex::call_instantiation_at`, `call_signature_at`, `symbol_at`
+and `type_reference_at`. Explicit value calls share the ordinary applicability
+and specificity ranking; the selected reference and its leading type application
+retain exact source-to-typed bindings. Generic receiver arguments are adapted
+before method arguments. Type arguments are resolved once per overload set and
+shared among provisional candidates; value operands are typed once for checked
+selection. When all candidates reject the explicit type arguments, the typer
+reports their reasons before inspecting value operands.
+
+`OverloadRejection::NotPolymorphic` and `TypeArgumentArityMismatch` distinguish
+method-type failures from value-argument arity. Existing bound and argument
+rejections, ambiguity and no-applicable errors keep their ADTs and source
+candidate targets, including generic value-parameter name ranges. Deferred
+standalone overloaded type applications now have an authenticated source span
+when their original TypeApply is available. Missing or foreign source trees
+retain the typed error without a fabricated position. Message wording belongs
+to the consuming compiler/LSP.
+
+The supported checked subset uses bare or stable selected method references,
+a leading Poly binder and positional value operands. Named explicit overloaded
+applications remain a typed unsupported expression; standalone overloaded method
+values still require separate eta-expansion support. No generic JVM emission is
+implied by successful source typing. Rebuild snapshots after edits; all IDs and
+byte ranges remain scoped to their original semantic revision.

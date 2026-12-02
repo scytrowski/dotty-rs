@@ -192,3 +192,12 @@ all call mappings and instantiation evidence; retries use the same session.
 Named explicit overloaded applications remain explicitly unsupported. Standalone
 overloaded type applications without value operands retain
 `OverloadedTypeApplicationDeferred` rather than choosing an eta-expanded value.
+
+
+Applicable overrides are filtered after explicit instantiation using the existing
+owner/type checks. Rejected methods cannot hide applicable inherited methods:
+a monomorphic child overload does not erase the generic base selected by `[Int]`.
+The shared preparation also prevents a generic override from contributing a
+second provisional row for its overridden base declaration. Written argument
+IDs are shared between candidate records; checked evidence boxes only the
+selected argument list.

@@ -258,3 +258,62 @@ fn explicit_overload_no_applicable_retains_type_arity_and_bound_rejections() {
             .any(|(_, r)| *r == OverloadRejection::NotPolymorphic)
     );
 }
+
+#[test]
+fn explicit_overload_ambiguity_has_no_chosen_callee_and_type_arity_precedes_values() {
+    for (definitions, expression, ambiguous) in [
+        (
+            "def pick[T](x: T, y: Int): T = x; def pick[T](x: Int, y: T): T = y",
+            "pick[Int](7,1)",
+            true,
+        ),
+        (
+            "def pick[T](x: T, y: Int): T = x; def pick[T](x: T, y: Boolean): T = x",
+            "pick[Int,Boolean](missing,1)",
+            false,
+        ),
+    ] {
+        let text = format!("class C {{ {definitions}; def run(): Int = {expression} }}");
+        let (parsed, mut store, packages, defs, index, source) = parse_and_name(&text);
+        let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+        let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+        let ctx = typer.expression_context_for(run).unwrap();
+        let error = typer.type_expression(rhs, ctx).unwrap_err();
+        if ambiguous {
+            assert!(
+                matches!(error,TyperError::AmbiguousOverloadApplication {candidates,..} if candidates.len()==2)
+            );
+        } else {
+            assert!(
+                matches!(error,TyperError::OverloadApplicationNoApplicable {candidates,..} if candidates.len()==2 && candidates.iter().all(|(_,r)|matches!(r,OverloadRejection::TypeArgumentArityMismatch {expected:1,actual:2})))
+            );
+        }
+        assert!(typer.source_typed_index().get(source, rhs).is_none());
+    }
+}
+
+#[test]
+fn an_inapplicable_child_cannot_remove_the_explicit_generic_base() {
+    let (parsed, mut store, packages, defs, index, source) = parse_and_name(
+        "class Base { def pick[T](x: T): T = x }; class Child extends Base { def pick(x: Int): Int = x }; class Use { def run(c: Child): Int = c.pick[Int](7) }",
+    );
+    let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let expected = method_symbol(&parsed, &store, &index, source, "pick");
+    let TreeKind::Apply(call) = &parsed.ast.get(rhs).kind else {
+        panic!()
+    };
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let ctx = typer.expression_context_for(run).unwrap();
+    typer.type_expression(rhs, ctx).unwrap();
+    let callee = typer
+        .source_typed_index()
+        .get(source, call.function)
+        .unwrap();
+    let evidence = typer
+        .source_typed_index()
+        .method_instantiation(callee)
+        .unwrap();
+    assert!(
+        matches!(typer.store().types.get(typer.typed_ast().get(evidence.function).ty),Type::TermRef {target:TermRefTarget::Symbol(method),..} if *method==expected)
+    );
+}

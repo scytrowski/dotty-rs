@@ -2748,3 +2748,46 @@ Item/Box/Use/Holder/Shadow positive source cases in both source orders, includin
 nested applications, explicit call/allocation arguments and shadowed parameters.
 This checks source-language acceptance independently; it does not certify the
 facade's navigation data, which the focused and client regressions assert.
+
+
+### Explicit overloaded method applications and clients
+
+`SourceTyper::explicit_type_application_candidates` prepares accessible bare or
+stable selected methods, resolving a written leading type-argument list once.
+Each typed candidate retains its original symbol, receiver-adapted binder,
+shared ordered type arguments and either a substituted callable or a definite
+`OverloadRejection`. Monomorphic methods and type-argument arity mismatches have
+separate typed reasons; substituted bound failures reuse the existing bound
+rejection. Unsupported bound relations fail conservatively. Inspection neither
+chooses a method nor commits a source callee/value application. Success can retain
+semantic allocations and checked receivers in its disposable session; failures
+use the existing expression transaction and restore state.
+
+Complete positional overloaded calls reuse this preparation and ordinary
+applicability/specificity ranking. The selected typed reference, TypeApply and
+`MethodInstantiation` retain canonical identities and `Explicit` origin. Value
+operands are typed once; an entirely rejected explicit list reports its reasons
+without typing values. Failed calls and injected late failures restore mappings
+and evidence and can be retried in the same store. Named explicit overloads are
+explicitly unsupported, and standalone overloaded type applications without a
+value call remain deferred. Their diagnostic span now authenticates the original
+TypeApply; without a matching source tree the ADT remains unlocated.
+
+The facade copies checked evidence and provisional candidate data into existing
+owned query views. It does not construct checked instantiations for provisional
+candidates. Cursor prefixes preserve four formal positions and filter overloads
+that differ at the third parameter, including generic and inherited receivers
+and completed prefixes followed by later/contextual clauses. Rejection locations
+include canonical method targets and generic ordinary value-parameter names.
+The standalone compiler test `explicit_overload_api` uses only `dotty`; LSP stdio
+regressions cover navigation, references, diagnostic ranges and edits through
+failure/repair, both input orders and UTF-8/16 with emoji and CRLF. Generic JVM
+emission and eta expansion are outside this source frontend increment.
+
+The pinned Scala 3.9.0 compiler at revision
+`777528f19a58e794c9954a42f433373472ec57f8` independently accepts the
+receiver-adapted and curried/inherited positive examples and rejects bound,
+type-arity, value and ambiguity controls, in both source orders. Separate controls
+cover a monomorphic child competing with a generic base and a true generic override. This compiler
+check is not a claim of identical diagnostic wording; exact library ADTs and
+source ranges are asserted by focused and client tests.
