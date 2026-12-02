@@ -409,7 +409,6 @@ fn if_arguments_keep_canonical_callee_types_singletons_determinism_and_scope() {
     }
     for expr in [
         "if (flag) {val saved:Int=x;saved} else x",
-        "if (flag) (x: Int) else x",
         "if (flag) target.accept(x) else x",
         "if (flag) return x else x",
         "if (flag) x",

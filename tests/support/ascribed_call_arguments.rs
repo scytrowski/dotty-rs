@@ -54,7 +54,7 @@ fn ascribed_arguments_preserve_exact_signatures_instructions_and_typed_nodes() {
         for injected in [false, true] {
             for style in 0..6 {
                 let result = emit(&source(ty, &format!("((x:{ty}):{ty})"), injected, style));
-                let plain = emit(&source(ty, "x", injected, style));
+                let plain = emit(&source(ty, "x", injected, style).replace("(x)", "x"));
                 let decode = |bytes| ClassFile::decode(&mut Reader::new(bytes)).unwrap();
                 let annotated = decode(result.classes()[1].classfile_bytes());
                 let erased = decode(plain.classes()[1].classfile_bytes());
