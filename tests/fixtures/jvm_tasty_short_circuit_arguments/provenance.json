@@ -1,0 +1,9 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "description": "Independent Java/Scala consumers of actual Rust pairs and isolated TASTy reconstruction, covering short-circuit evaluation and exception precedence. Executable semantic interoperability, not scalac byte identity.",
+  "files": {
+    "ShortCircuitArguments.scala": "ecc833e149d621e54a04119c49b30b68f1b2f7b1b8e9c784184a8f9459fecec1",
+    "JavaConsumer.java": "90610e54cf30bb2e1608154d1eab4289845d85e77affe12b321bfd5b0506eaea",
+    "ScalaConsumer.scala": "0b42d3e685aadb355f257714eb281d3afc67836052490b223e3ad98b1ce42282"
+  }
+}
