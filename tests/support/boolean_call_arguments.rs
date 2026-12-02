@@ -310,8 +310,6 @@ fn boolean_argument_identity_bindings_repeated_nodes_and_limits_fail_read_only()
 #[test]
 fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
     for expression in [
-        "a && flag",
-        "a || flag",
         "if (a) flag else false",
         "a & (flag: Boolean)",
         "{val local: Boolean = a;!local}",
@@ -339,6 +337,8 @@ fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
         "((!a | flag) ^ (a & !this.flag))",
         "!true",
         "false ^ true",
+        "a && flag",
+        "a || flag",
         "a == flag",
         "a != flag",
         "a ^ (7 > 3)",

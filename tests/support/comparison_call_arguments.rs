@@ -19,7 +19,7 @@ const EXPRESSIONS: [(&str, &str); 15] = [
     ("Boolean", "!(a != this.flag)"),
 ];
 
-fn source(ty: &str, expression: &str, injected: bool, style: usize) -> String {
+pub(super) fn source(ty: &str, expression: &str, injected: bool, style: usize) -> String {
     let (constructor, alias, receiver) = if injected {
         (
             "(target: Target)",
@@ -291,6 +291,8 @@ fn comparison_arguments_keep_bounded_scope_and_deterministic_identity() {
         "(x < seed)",
         "((x + 1) >= (this.seed))",
         "1 == 2",
+        "(x < seed) && (x != seed)",
+        "(x < seed) || (x == seed)",
         "7 > 3",
         "!((x < seed) == (x >= seed))",
     ] {
@@ -329,8 +331,6 @@ fn comparison_arguments_keep_bounded_scope_and_deterministic_identity() {
         );
     }
     for (ty, expr) in [
-        ("Int", "(x < seed) && (x != seed)"),
-        ("Int", "(x < seed) || (x == seed)"),
         ("Int", "if (x < seed) true else false"),
         ("Int", "{val local:Int=x;local < seed}"),
         ("Int", "(x: Int) < seed"),

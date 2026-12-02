@@ -78,6 +78,45 @@ impl ArgumentAudit<'_> {
             {
                 return Err("argument operator prefix differs from its operand".into());
             }
+            if *expected == JvmType::Boolean
+                && let Some(operators) = self.definitions.boolean_primitive_operator_ids()
+                && [operators.and_then, operators.or_else].contains(target)
+            {
+                let and = *target == operators.and_then;
+                let branch_opcode = if and { 0x99 } else { 0x9a };
+                let left = self.take(select.qualifier, expected, pc, depth + 1)?;
+                let left_pc = *pc;
+                take_factory_call_opcode(self.code, pc, branch_opcode, "short-circuit left test")?;
+                let left_skip = take_factory_branch_target(self.code, pc, left_pc)?;
+                // The first conditional consumes the left Boolean. RHS starts
+                // with the enclosing call's stack, without a saved left value.
+                let right = self.take(call.args[0], expected, pc, depth + 1)?;
+                let right_pc = *pc;
+                take_factory_call_opcode(self.code, pc, branch_opcode, "short-circuit right test")?;
+                let right_skip = take_factory_branch_target(self.code, pc, right_pc)?;
+                take_factory_call_opcode(
+                    self.code,
+                    pc,
+                    if and { 0x04 } else { 0x03 },
+                    "short-circuit normal result",
+                )?;
+                let goto_pc = *pc;
+                take_factory_call_opcode(self.code, pc, 0xa7, "short-circuit goto")?;
+                let join = take_factory_branch_target(self.code, pc, goto_pc)?;
+                if left_skip != *pc || right_skip != *pc {
+                    return Err("short-circuit tests do not reach the canonical skip block".into());
+                }
+                take_factory_call_opcode(
+                    self.code,
+                    pc,
+                    if and { 0x03 } else { 0x04 },
+                    "short-circuit skipped result",
+                )?;
+                if join != *pc {
+                    return Err("short-circuit join differs from canonical target".into());
+                }
+                return Ok(left.max(right).max(1));
+            }
             let (operand_type, opcode, comparison) = if *expected == JvmType::Boolean {
                 let operators = self
                     .definitions
