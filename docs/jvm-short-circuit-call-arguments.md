@@ -35,3 +35,29 @@ standalone JVM lowering or TASTy wire representation is needed.
 
 Reference: Scala revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0,
 class-file major 65 and [JVMS 21 conditional instructions](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.if_cond).
+
+Nine regressions cover the 288 research/trap forms, 480 mixed primitive/result/
+position/receiver combinations, three receiver-formal positions, 1,056 independent
+instruction/branch/frame/bounds corruptions, canonical identity and source bindings,
+repeated leaves, projection depth limits, exact signed Boolean operator/callee
+signatures, deterministic output and explicit exclusions. Constant false && / true
+|| guards retain full RHS validation and artifact auditing despite skipping it at
+runtime. Existing comparison tests supply the shared source-program builder.
+
+The three-class fixture has independent Java/Scala consumers. Each runs 16,265
+checks against actual Rust public paired output and separately rebuilt isolated
+TASTy output (65,060 total), preserving all six original hashes. Coverage includes
+all Boolean pairs, Int boundaries and overflow, nested eager/equality/short-circuit
+combinations, both argument positions, category-two neighbors, a caller formal at
+local slot five, all primitive/Unit results, exact stored order and exactly-once
+calls, private val/var fields, shadowing, shared aliases and independent state.
+Exceptions verify both skipped and executed RHS, eager &/| controls, always-
+evaluated left operands and precedence over null-receiver invocation errors.
+Source-produced Scala reference checks are separate evidence. The existing
+expression target carries the gate, preserving the 38-target inventory, four
+assignments and historical baseline.
+
+The full strict expression target passed 207 tests in 605.16 seconds locally
+with pinned Scala/JDK and serial libtest execution under concurrent full-gate
+load. Only its measured estimate and derived totals change. Local tests use
+opt-level=1/debug=0; this is a validation timing, not a performance comparison.

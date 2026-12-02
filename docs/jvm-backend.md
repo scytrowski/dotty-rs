@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Boolean && and || in direct sibling call arguments follow
+[the short-circuit argument contract](jvm-short-circuit-call-arguments.md).
+
 Int comparisons and Boolean equality in direct sibling call arguments follow
 [the comparison argument contract](jvm-comparison-call-arguments.md).
 

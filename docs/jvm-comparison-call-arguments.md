@@ -1,5 +1,8 @@
 # Comparison call arguments
 
+The later [short-circuit argument contract](jvm-short-circuit-call-arguments.md)
+also admits && and || within these operand trees.
+
 Research on main `28edf4a1b0` found 180 source programs accepted by standalone
 JVM emission and rejected by paired JVM/TASTy validation. JDK 21 executed 6,660
 checks on those classes; separately compiled pinned Scala 3.9.0 sources passed

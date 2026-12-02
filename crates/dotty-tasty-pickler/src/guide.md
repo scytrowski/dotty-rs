@@ -291,10 +291,14 @@ Direct sibling calls may take one or two exact Int/Boolean/Long/Float/Double
 arguments, each a primitive literal, a direct caller formal, a private current-this
 primitive field read, or canonical Int arithmetic over Int literal/formal/field leaves. The five binary operators +, -, *, /
 and % may nest, with transparent parentheses inside an arithmetic argument.
-Boolean prefix ! and infix &, | and ^ trees over Boolean literal/formal/field
+Boolean prefix ! and infix &, |, ^, && and || trees over Boolean literal/formal/field
 leaves are supported too. Int <, <=, >, >=, ==, != and Boolean ==, != may
 compose with these trees; comparison inputs retain their exact primitive category
-and the callee receives Boolean. Parentheses around computed trees and within them
+and the callee receives Boolean. Short-circuit RHS evaluation is preserved; its
+relative stack peak is max(left peak, right peak, 1), with the receiver and earlier
+arguments included by the call audit. Both conditional targets and the join are
+authenticated, alongside the canonical StackMapTable payloads. Parentheses around
+computed trees and within them
 are transparent; standalone parenthesized leaves keep their restriction.
 The unique public source callee has one plain clause of the same primitive types and a primitive
 or Unit result. The receiver is an existing immutable injected field or one
