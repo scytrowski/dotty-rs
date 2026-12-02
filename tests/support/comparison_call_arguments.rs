@@ -19,7 +19,7 @@ const EXPRESSIONS: [(&str, &str); 15] = [
     ("Boolean", "!(a != this.flag)"),
 ];
 
-fn source(ty: &str, expression: &str, injected: bool, style: usize) -> String {
+pub(super) fn source(ty: &str, expression: &str, injected: bool, style: usize) -> String {
     let (constructor, alias, receiver) = if injected {
         (
             "(target: Target)",
