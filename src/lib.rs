@@ -176,7 +176,9 @@ pub use source_symbol_info::{
 
 mod source_locals;
 mod source_signature_types;
+mod source_type_references;
 pub use source_signature_types::{MethodTypeRole, ResolvedConstructorType, ResolvedMethodType};
+pub use source_type_references::{ResolvedTypeReference, TypeReferenceRole};
 mod source_parameters;
 pub use core::ast::ConstructorParameterKind;
 pub use source_parameters::{SourceConstructorParameter, SourceMethodParameter};

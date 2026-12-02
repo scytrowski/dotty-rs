@@ -51,18 +51,18 @@ pub struct ResolvedConstructorType {
     pub target: SourceMemberTarget,
 }
 
-struct WrittenClause<'a> {
-    parameters: &'a [TreeId<Untyped>],
-    ty: &'a MethodType,
+pub(crate) struct WrittenClause<'a> {
+    pub(crate) parameters: &'a [TreeId<Untyped>],
+    pub(crate) ty: &'a MethodType,
 }
 
-struct WrittenSignature<'a> {
-    clauses: Vec<WrittenClause<'a>>,
-    result: TreeId<Untyped>,
-    result_type: TypeId,
+pub(crate) struct WrittenSignature<'a> {
+    pub(crate) clauses: Vec<WrittenClause<'a>>,
+    pub(crate) result: TreeId<Untyped>,
+    pub(crate) result_type: TypeId,
 }
 
-fn written_signature<'a>(
+pub(crate) fn written_signature<'a>(
     file: &'a NamedClassSource,
     store: &'a SemanticStore,
     symbol: SymbolId,

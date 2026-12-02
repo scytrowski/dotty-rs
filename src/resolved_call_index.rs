@@ -17,6 +17,7 @@ struct IndexedFile {
     call_arguments: std::sync::Arc<crate::parser::SourceCallArguments>,
     constructor_types: Vec<crate::ResolvedConstructorType>,
     method_types: Vec<crate::ResolvedMethodType>,
+    type_references: Vec<crate::ResolvedTypeReference>,
     constructions: Vec<crate::ResolvedSourceConstruction>,
     parents: Vec<ResolvedSourceParent>,
     class_declarations: Vec<(SymbolId, SourceMemberTarget)>,
@@ -357,6 +358,8 @@ impl ResolvedMemberIndex {
                     )
                 })
                 .collect::<Vec<_>>();
+            let type_references =
+                crate::source_type_references::signature_references(file, &targets, store);
             let constructor_types =
                 crate::source_signature_types::constructor_types(file, &targets, store);
             let method_types = crate::source_signature_types::method_types(file, &targets, store);
@@ -618,6 +621,7 @@ impl ResolvedMemberIndex {
                     call_arguments: file.named().syntax().call_arguments.clone(),
                     constructor_types,
                     method_types,
+                    type_references,
                     constructions,
                     construction_arguments,
                     construction_lists,
@@ -645,6 +649,23 @@ impl ResolvedMemberIndex {
     /// File indexing and declaration errors in input file order.
     pub fn diagnostics(&self) -> &[DeclarationDiagnostic] {
         &self.diagnostics
+    }
+
+    /// Returns typed data for a written type-name token in a completed method
+    /// or single ordinary primary-constructor signature. The half-open UTF-8
+    /// token range belongs to this revision. Inferred result placeholders,
+    /// incomplete signatures and unsupported syntax yield `None`. A known type
+    /// can be returned without a local source target; no typing occurs here.
+    pub fn type_reference_at(
+        &self,
+        source: SourceId,
+        offset: u32,
+    ) -> Option<&crate::ResolvedTypeReference> {
+        let sites = &self.files.get(&source)?.type_references;
+        let i = sites.partition_point(|r| r.origin.span().range().end() <= offset);
+        sites
+            .get(i)
+            .filter(|r| r.origin.span().range().contains(offset))
     }
 
     /// Resolves a UTF-8 byte inside a simple class name written on a primary
