@@ -220,7 +220,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// method-body root, including transparent source parentheses. Parentheses
 /// around or within computed Int/Boolean arguments are supported. Standalone
 /// parenthesized
-/// leaves, argument ascriptions, local/converted operands, other computed
+/// leaves, local/converted operands, other computed
 /// expressions and new nested sibling
 /// calls remain excluded. Literal values, singleton types and encoded
 /// constant pushes retain exact bits, including the sign of floating zero.
@@ -246,7 +246,10 @@ pub fn emit_paired_jvm_tasty_class(
 /// ```
 ///
 /// Conditional arguments may produce any of the five exact primitive categories,
-/// with bounded conditions/branches and nested If values. Both arms preserve
+/// with bounded conditions/branches and nested If values. Exact unqualified
+/// primitive ascriptions may wrap arguments or their supported operands, including
+/// nested wrappers and condition/branch values. Every wrapper is retained as TYPED
+/// without conversion instructions or extra stack usage. Both arms preserve
 /// the callee's canonical category; widening, boxing, local returns and general
 /// Block/Match/local/nested-call arguments remain excluded.
 ///
@@ -255,7 +258,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val enabled: Boolean = true;
-///       def send(x: Double,target: Sink): Double = target.accept(if (enabled) x else -0.0d)}";
+///       def send(x: Double,target: Sink): Double = target.accept(((if (enabled) (x: Double) else -0.0d): Double))}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

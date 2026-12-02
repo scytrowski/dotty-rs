@@ -563,10 +563,14 @@ fn binary_sibling_swapped_and_repeated_occurrences_keep_exact_order() {
 fn binary_sibling_argument_receiver_and_expression_boundaries_remain_explicit() {
     for (ty, literal, _) in &TYPES[..5] {
         let original = source(ty, ty, ty, literal, 3);
+        let annotated = original.replace(
+            "inner.accept(left,right)",
+            &format!("inner.accept(left,(right: {ty}))"),
+        );
+        emit_paired_jvm_tasty_batch(&annotated, "Binary.scala", SOURCE_ID).unwrap();
         for body in [
             "inner.accept((left),right)".into(),
             "inner.accept(left,(right))".into(),
-            format!("inner.accept(left,(right: {ty}))"),
             "this.inner.accept(left,right)".into(),
             "{inner.accept(left,right)}".into(),
             "return inner.accept(left,right)".into(),

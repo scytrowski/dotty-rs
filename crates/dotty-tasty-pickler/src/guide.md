@@ -306,8 +306,8 @@ reference caller formal. A unary caller may have zero or one primitive formal;
 a binary caller may have zero through two, with the reference in any position.
 Field callers retain unused primitive formals. Ordered operands retain distinct
 source/typed leaves, including repeated symbols or literal values. Whole-call
-parentheses are transparent; standalone parenthesized leaves, argument
-ascriptions, local operands, other computed expressions, conversions and
+parentheses are transparent; standalone parenthesized leaves,
+local operands, other computed expressions, conversions and
 new nested calls remain excluded.
 
 If arguments produce exact Int/Boolean/Long/Float/Double values; their conditions
@@ -317,6 +317,15 @@ and general Block/Match/local/nested-call arguments are excluded. Existing IF
 projection is reused, with canonical callee parameter types even for singleton
 results. The conditional audit checks both targets and uses max(condition peak,
 then peak, else peak), including the receiver and earlier arguments at each join.
+
+Explicit unqualified Int/Boolean/Long/Float/Double argument ascriptions compose
+with those bounded operand trees, including nested wrappers and If conditions/
+branches. Source/typed wrappers, TypeTrees, exact primitive categories and callee
+signatures remain canonical. Each original wrapper is retained as TYPED in TASTy;
+the JVM audit checks the wrapper and TypeTree, then audits the operand without
+extra instructions, conversion or stack growth. Depth/item budgets still apply.
+Qualified/aliased/generic/singleton type syntax and Unit/reference arguments are
+outside this extension.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators
