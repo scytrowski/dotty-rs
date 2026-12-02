@@ -549,6 +549,7 @@ mod tests {
     mod type_references;
     mod unfinished_chains;
     mod unfinished_receivers;
+    mod value_annotations;
 
     fn prepare_constructors(
         sources: &NamedClassSources<'_>,

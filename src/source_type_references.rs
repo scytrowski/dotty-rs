@@ -13,6 +13,14 @@ use crate::{NamedClassSource, SourceMemberTarget, SourceType};
 /// the originating semantic session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeReferenceRole {
+    /// An explicit annotation of a class-body field with a completed signature.
+    /// Its initializer need not have been checked successfully.
+    Field {
+        /// Canonical class declaring the field.
+        class: SymbolId,
+        /// Class-owned field whose annotation contains this occurrence.
+        field: SymbolId,
+    },
     /// A method parameter's explicit type annotation.
     MethodParameter {
         /// Method owning the annotation.
@@ -101,6 +109,39 @@ pub(crate) fn signature_references(
 ) -> Vec<ResolvedTypeReference> {
     let mut result = Vec::new();
     for class in file.classes() {
+        for field in class.fields() {
+            if canonical_symbol(store, file.index(), file.source(), field.tree, class.symbol)
+                != Some(field.symbol)
+            {
+                continue;
+            }
+            let symbol = store.symbols.get(field.symbol);
+            let crate::core::SymbolInfo::Complete(ty) = symbol.info else {
+                continue;
+            };
+            let Some(TreeKind::ValDef(value)) = file.ast().try_get(field.tree).map(|n| &n.kind)
+            else {
+                continue;
+            };
+            if symbol.kind != SymbolKind::Field || symbol.name != *value.name.as_name() {
+                continue;
+            }
+            result.extend(
+                capture_annotation(
+                    file,
+                    targets,
+                    store,
+                    value.tpt,
+                    ty,
+                    TypeReferenceRole::Field {
+                        class: class.symbol,
+                        field: field.symbol,
+                    },
+                    parameters,
+                )
+                .unwrap_or_default(),
+            );
+        }
         for declaration in std::iter::once(crate::source_declarations::Declaration {
             symbol: class.constructor,
             tree: match file.index().definition_of(class.constructor) {

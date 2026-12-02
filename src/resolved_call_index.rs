@@ -738,7 +738,8 @@ impl ResolvedMemberIndex {
     }
 
     /// Returns typed data for a written type-name token in a completed method
-    /// or single ordinary primary-constructor signature, bound, or authenticated
+    /// or single ordinary primary-constructor signature, completed class-body field
+    /// annotation, bound, or authenticated
     /// explicit source call type arguments. Inferred arguments have no written
     /// occurrence. Deferred/failed applications supply none. The half-open UTF-8
     /// token range belongs to this revision. Inferred result placeholders,
