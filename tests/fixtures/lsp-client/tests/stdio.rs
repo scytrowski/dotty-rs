@@ -4184,3 +4184,34 @@ fn rejected_signatures_and_recovered_calls_publish_only_authenticated_type_refer
         client.shutdown();
     }
 }
+
+#[test]
+fn deferred_explicit_overload_is_a_located_document_diagnostic() {
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![]);
+        let text = "class C { def pick[T](x: T): T = x; def pick[T](x: T, y: T): T = x; def run(): Any = pick[Int] }";
+        client.open(A, text);
+        let message = loop {
+            let Message::Notification(n) = client.receive() else {
+                panic!("expected diagnostic")
+            };
+            if n.method == "textDocument/publishDiagnostics" && n.params["uri"] == A {
+                break n.params["diagnostics"].clone();
+            }
+        };
+        let diagnostics = message.as_array().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{message}");
+        let start = text.rfind("pick[Int]").unwrap();
+        assert_eq!(
+            diagnostics[0]["range"],
+            range(0, start, start + "pick[Int]".len())
+        );
+        assert_eq!(diagnostics[0]["severity"], 1);
+        assert!(
+            diagnostics[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("OverloadedTypeApplicationDeferred")
+        );
+    }
+}
