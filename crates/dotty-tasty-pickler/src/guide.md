@@ -289,8 +289,9 @@ Int-specific dual-reference and constructor receipts are unchanged.
 
 Direct sibling calls may take one or two exact Int/Boolean/Long/Float/Double
 arguments, each a primitive literal, a direct caller formal, a private current-this
-primitive field read, or canonical Int arithmetic over Int literal/formal/field leaves. The five binary operators +, -, *, /
-and % may nest, with transparent parentheses inside an arithmetic argument.
+primitive field read, or canonical Int arithmetic/bitwise conjunction over Int
+literal/formal/field leaves. The binary operators +, -, *, /, % and & may nest,
+with transparent parentheses inside a computed argument.
 Boolean prefix ! and infix &, |, ^, && and || trees over Boolean literal/formal/field
 leaves are supported too. Int <, <=, >, >=, ==, != and Boolean ==, != may
 compose with these trees; comparison inputs retain their exact primitive category
@@ -326,6 +327,15 @@ the JVM audit checks the wrapper and TypeTree, then audits the operand without
 extra instructions, conversion or stack growth. Depth/item budgets still apply.
 Qualified/aliased/generic/singleton type syntax and Unit/reference arguments are
 outside this extension.
+
+Int masks use the canonical scala.Int.& identity and iand, separately from
+Boolean eager conjunction despite the shared opcode. Both operands run in source
+order exactly once; Int & never short-circuits, including a zero left operand.
+Masks compose with arithmetic, ascriptions, comparisons, Boolean logic and If
+conditions/branches, including conditions of all five primitive call categories.
+The relative stack peak is max(left peak, 1 + right peak), with receiver/earlier
+arguments accounted for by the enclosing call. Other Int bitwise/shift operators,
+Long operators, conversions and new call/receiver shapes remain excluded.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators

@@ -226,10 +226,11 @@ impl ArgumentAudit<'_> {
                     (operators.multiply, 0x68),
                     (operators.divide, 0x6c),
                     (operators.remainder, 0x70),
+                    (operators.bitwise_and, 0x7e),
                 ]
                 .into_iter()
                 .find_map(|(symbol, opcode)| (symbol == *target).then_some(opcode))
-                .ok_or("argument is not canonical Int arithmetic")?;
+                .ok_or("argument is not canonical Int arithmetic or bitwise conjunction")?;
                 (JvmType::Int, opcode, false)
             };
             let left = self.take(select.qualifier, &operand_type, pc, depth + 1)?;

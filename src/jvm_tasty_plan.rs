@@ -945,11 +945,14 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 ///
 /// A direct sibling call may take one or two Int/Boolean/Long/Float/Double
 /// arguments, each an exact primitive literal, direct caller formal, private
-/// current-this primitive field read, or a tree of canonical Int +, -, *, / and %
+/// current-this primitive field read, or a tree of canonical Int +, -, *, /, % and &
 /// over Int literal/formal/field leaves, or Boolean !, &, |, ^, && and || trees over
 /// Boolean literal/formal/field leaves. Int <, <=, >, >=, ==, != and Boolean
 /// ==, != may compose with these trees, with a primitive or Unit result. Short-circuit
 /// operators skip their RHS when required and retain argument/exception order.
+/// Int bitwise conjunction instead evaluates both operands, including after a
+/// zero left value, using its canonical Int identity separately from Boolean &.
+/// Masks compose in comparisons and conditions of all primitive If arguments.
 /// If arguments, including nested conditions/branches, produce one of the five
 /// exact primitive categories using those bounded operand trees. Branch types
 /// retain the canonical callee category without widening, boxing or local returns.
