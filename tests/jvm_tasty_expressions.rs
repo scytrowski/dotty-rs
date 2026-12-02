@@ -458,3 +458,6 @@ mod if_call_arguments;
 
 #[path = "support/ascribed_call_arguments.rs"]
 mod ascribed_call_arguments;
+
+#[path = "support/int_mask_call_arguments.rs"]
+mod int_mask_call_arguments;
