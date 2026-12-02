@@ -284,6 +284,7 @@ fn short_circuit_arguments_keep_bounded_scope_and_deterministic_identity() {
         "((x != 0) && (100 / x > seed))",
         "!((x == 0) || (100 / x > this.seed))",
         "false && (1 / zero > 0)",
+        "if (x < seed) true else false",
         "(x < seed) && (x != seed)",
         "(x < seed) || (x == seed)",
         "true || (1 / zero > 0)",
@@ -324,7 +325,6 @@ fn short_circuit_arguments_keep_bounded_scope_and_deterministic_identity() {
         );
     }
     for (ty, expr) in [
-        ("Int", "if (x < seed) true else false"),
         ("Int", "{val local:Int=x;local < seed}"),
         ("Int", "(x: Int) < seed"),
         ("Int", "x.<(seed)"),

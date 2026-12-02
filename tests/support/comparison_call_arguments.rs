@@ -291,6 +291,7 @@ fn comparison_arguments_keep_bounded_scope_and_deterministic_identity() {
         "(x < seed)",
         "((x + 1) >= (this.seed))",
         "1 == 2",
+        "if (x < seed) true else false",
         "(x < seed) && (x != seed)",
         "(x < seed) || (x == seed)",
         "7 > 3",
@@ -331,7 +332,6 @@ fn comparison_arguments_keep_bounded_scope_and_deterministic_identity() {
         );
     }
     for (ty, expr) in [
-        ("Int", "if (x < seed) true else false"),
         ("Int", "{val local:Int=x;local < seed}"),
         ("Int", "(x: Int) < seed"),
         ("Int", "x.<(seed)"),

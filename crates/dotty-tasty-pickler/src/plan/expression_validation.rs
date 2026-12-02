@@ -658,6 +658,23 @@ impl Validator<'_, '_> {
             return Err(PickleError::RepeatedExpression { tree: typed });
         }
         match (&source_node.kind, &typed_node.kind) {
+            (TreeKind::If(source_if), TreeKind::If(typed_if)) => {
+                for (source, typed, expected) in [
+                    (source_if.cond, typed_if.cond, self.plan.definitions.boolean),
+                    (source_if.then_branch, typed_if.then_branch, value_type),
+                    (source_if.else_branch, typed_if.else_branch, value_type),
+                ] {
+                    self.primitive_call_argument_shape(
+                        source,
+                        typed,
+                        method,
+                        expected,
+                        depth + 1,
+                        seen,
+                    )?;
+                }
+                Ok(())
+            }
             (TreeKind::PhaseSpecific(UntypedNode::InfixOp(infix)), TreeKind::Apply(call))
                 if ((value_type == self.plan.definitions.int
                     && ["+", "-", "*", "/", "%"].contains(&self.name_text(infix.op.text())?))
@@ -1032,7 +1049,8 @@ impl Validator<'_, '_> {
                     TreeKind::PhaseSpecific(UntypedNode::PrefixOp(_))
                 ) || matches!(self.ty(typed.ty)?, Type::TermRef { target: TermRefTarget::Symbol(symbol), .. }
                         if p.definitions.boolean_primitive_operator_ids().is_some_and(|ops| ops.unary_not == *symbol)));
-            let ty = if matches!(typed.kind, TreeKind::Apply(_)) || boolean_not {
+            let conditional = matches!(typed.kind, TreeKind::If(_));
+            let ty = if matches!(typed.kind, TreeKind::Apply(_)) || boolean_not || conditional {
                 let expected = signature
                     .params
                     .get(index)
@@ -1041,7 +1059,15 @@ impl Validator<'_, '_> {
                         role: TypeRole::Parameter,
                     })?
                     .ty;
-                if ![p.definitions.int, p.definitions.boolean].contains(&expected) {
+                if ![p.definitions.int, p.definitions.boolean].contains(&expected)
+                    && !(conditional
+                        && [
+                            p.definitions.long,
+                            p.definitions.float,
+                            p.definitions.double,
+                        ]
+                        .contains(&expected))
+                {
                     return Err(PickleError::BodyType {
                         tree: typed_argument,
                         ty: typed.ty,
@@ -1063,11 +1089,20 @@ impl Validator<'_, '_> {
                         depth + 1,
                         visited,
                     )?;
-                } else {
+                } else if expected == p.definitions.int {
                     self.validate_int_expression(
                         source_argument,
                         typed_argument,
                         method,
+                        depth + 1,
+                        visited,
+                    )?;
+                } else {
+                    self.validate_numeric_value(
+                        source_argument,
+                        typed_argument,
+                        method,
+                        expected,
                         depth + 1,
                         visited,
                     )?;

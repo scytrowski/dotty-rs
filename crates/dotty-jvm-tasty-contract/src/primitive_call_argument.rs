@@ -33,6 +33,46 @@ impl ArgumentAudit<'_> {
             .ast
             .try_get(argument)
             .ok_or("stale primitive argument")?;
+        if let TreeKind::If(branch) = &node.kind {
+            let expected_descriptor = match expected {
+                JvmType::Int => "I",
+                JvmType::Boolean => "Z",
+                JvmType::Long => "J",
+                JvmType::Float => "F",
+                JvmType::Double => "D",
+                JvmType::Reference(_) => return Err("conditional argument is not primitive".into()),
+            };
+            let actual_descriptor = match self.store.types.try_get(node.ty) {
+                Some(Type::Constant(value)) => match value {
+                    dotty_core::Constant::Int(_) => Some("I"),
+                    dotty_core::Constant::Boolean(_) => Some("Z"),
+                    dotty_core::Constant::Long(_) => Some("J"),
+                    dotty_core::Constant::FloatBits(_) => Some("F"),
+                    dotty_core::Constant::DoubleBits(_) => Some("D"),
+                    _ => None,
+                },
+                _ => primitive_descriptor(self.definitions, node.ty),
+            };
+            if actual_descriptor != Some(expected_descriptor) {
+                return Err("conditional argument has a different result category".into());
+            }
+            let condition = self.take(branch.cond, &JvmType::Boolean, pc, depth + 1)?;
+            let if_pc = *pc;
+            take_factory_call_opcode(self.code, pc, 0x99, "conditional argument ifeq")?;
+            let else_target = take_factory_branch_target(self.code, pc, if_pc)?;
+            let then_peak = self.take(branch.then_branch, expected, pc, depth + 1)?;
+            let goto_pc = *pc;
+            take_factory_call_opcode(self.code, pc, 0xa7, "conditional argument goto")?;
+            let join = take_factory_branch_target(self.code, pc, goto_pc)?;
+            if else_target != *pc {
+                return Err("conditional else differs from canonical target".into());
+            }
+            let else_peak = self.take(branch.else_branch, expected, pc, depth + 1)?;
+            if join != *pc {
+                return Err("conditional join differs from canonical target".into());
+            }
+            return Ok(condition.max(then_peak).max(else_peak));
+        }
         if let TreeKind::Apply(call) = &node.kind {
             let result_matches = match expected {
                 JvmType::Int => {
