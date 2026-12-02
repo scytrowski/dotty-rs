@@ -3926,3 +3926,261 @@ fn generic_constructor_argument_and_bound_diagnostics_clear_after_repair() {
         }
     }
 }
+
+#[test]
+fn applied_type_references_navigate_and_refresh_across_edits_in_both_source_orders() {
+    let model = "class Item; class Other; class Box[T](val value: T)";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Model.scala", "file:///second/Use.scala"),
+            ("file:///second/Model.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let mut docs = [(provider, model), (consumer, "class Use {}")];
+            docs.sort_by_key(|(uri, _)| *uri);
+            for (uri, text) in docs {
+                client.open(uri, text);
+            }
+            let lines = [
+                "class Use {",
+                " def id[U](x: U): U = x",
+                " def plain(i: Item): Item = i",
+                " def applied(b: /* 😀 */ Box[`Item`]): Box[Item] = b",
+                " def make(i: Item): Box[Item] = new Box[Item](i)",
+                " def invoke(i: Item): Item = id[Item](i)",
+                "}",
+            ];
+            client.edit(
+                consumer,
+                2,
+                range(0, 0, "class Use {}".len()),
+                &lines.join("\r\n"),
+            );
+            client.diagnostics(consumer, 2, json!([]));
+            for (line, token, label) in [
+                (3, "Box", "class Box[Item]"),
+                (3, "`Item`", "class Item"),
+                (4, "Item](i)", "class Item"),
+                (5, "Item](i)", "class Item"),
+            ] {
+                let column = token_column(enc, lines[line], token);
+                let width = if token == "Box" {
+                    3
+                } else if token == "`Item`" {
+                    6
+                } else {
+                    4
+                };
+                assert_eq!(
+                    client.hover(consumer, line, column),
+                    json!({"contents":{"kind":"plaintext","value":label},"range":range(line,column,column+width)})
+                );
+                let result=client.request("textDocument/definition",json!({"textDocument":{"uri":consumer},"position":{"line":line,"character":column}}));
+                let target = model
+                    .find(if token == "Box" { "Box" } else { "Item" })
+                    .unwrap();
+                assert_eq!(result[0]["targetUri"], provider);
+                assert_eq!(
+                    result[0]["targetSelectionRange"],
+                    range(0, target, target + if token == "Box" { 3 } else { 4 })
+                );
+            }
+            assert_eq!(
+                client
+                    .references(provider, 0, model.find("Item").unwrap(), false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                10
+            );
+            assert_eq!(
+                client
+                    .references(provider, 0, model.find("Box").unwrap(), false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4
+            );
+            let edited = lines[3]
+                .replace("`Item`", "Other")
+                .replace("[Item]", "[Other]");
+            let length = if enc == "utf-8" {
+                lines[3].len()
+            } else {
+                lines[3].encode_utf16().count()
+            };
+            client.edit(consumer, 3, range(3, 0, length), &edited);
+            client.diagnostics(consumer, 3, json!([]));
+            assert_eq!(
+                client.hover(consumer, 3, token_column(enc, &edited, "Box"))["contents"]["value"],
+                "class Box[Other]"
+            );
+            assert_eq!(
+                client
+                    .references(provider, 0, model.find("Item").unwrap(), false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                8
+            );
+            assert_eq!(
+                client
+                    .references(provider, 0, model.find("Other").unwrap(), false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            let broken = edited.replace("= b", "= missing");
+            let end = if enc == "utf-8" {
+                edited.len()
+            } else {
+                edited.encode_utf16().count()
+            };
+            client.edit(consumer, 4, range(3, 0, end), &broken);
+            let at = token_column(enc, &broken, "missing");
+            client.diagnostics(consumer,4,json!([{"range":range(3,at,at+7),"severity":1,"source":"dotty","code":"typer.term_name_not_found","message":"Unknown term name"}]));
+            assert_eq!(
+                client
+                    .references(provider, 0, model.find("Other").unwrap(), false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert_eq!(
+                client.hover(consumer, 3, token_column(enc, &broken, "Box"))["contents"]["value"],
+                "class Box[Other]"
+            );
+            client.edit(consumer, 5, range(3, at, at + 7), "b");
+            client.diagnostics(consumer, 5, json!([]));
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn type_parameter_navigation_preserves_shadowing_bounds_and_builtin_absence() {
+    let model = "class Item";
+    let lines = [
+        "class Shadow[+ /* 😀 */ `T`](val original: T) {",
+        " def id[T](x: T): T = x",
+        " def limit[U <: Item](x: U): U = x",
+        " def number(n: Int): Int = n",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, model);
+        client.open(B, &lines.join("\r\n"));
+        client.diagnostics(B, 1, json!([]));
+        let class_name = token_column(enc, lines[0], "`T`");
+        let method_name = token_column(enc, lines[1], "[T]") + 1;
+        for (line, at, target_line, target_column, width) in [
+            (0, token_column(enc, lines[0], "T)"), 0, class_name, 3),
+            (1, token_column(enc, lines[1], "T):"), 1, method_name, 1),
+            (1, token_column(enc, lines[1], "T ="), 1, method_name, 1),
+        ] {
+            assert_eq!(
+                client.hover(B, line, at)["contents"]["value"],
+                "type T >: Nothing <: Any"
+            );
+            let result = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":B},"position":{"line":line,"character":at}}),
+            );
+            assert_eq!(result[0]["targetUri"], B);
+            assert_eq!(
+                result[0]["targetSelectionRange"],
+                range(target_line, target_column, target_column + width)
+            );
+        }
+        assert_eq!(
+            client
+                .references(B, 0, class_name, false)
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            client
+                .references(B, 1, method_name, false)
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            client.hover(B, 2, token_column(enc, lines[2], "[U") + 1)["contents"]["value"],
+            "type U >: Nothing <: Item"
+        );
+        let at = token_column(enc, lines[3], "Int");
+        assert_eq!(client.hover(B, 3, at)["contents"]["value"], "Int");
+        assert_eq!(
+            client.references(B, 3, at, true).as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(
+            client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":B},"position":{"line":3,"character":at}})
+            ),
+            Value::Null
+        );
+        client.shutdown();
+    }
+}
+
+#[test]
+fn rejected_signatures_and_recovered_calls_publish_only_authenticated_type_references() {
+    let model = "class Item; class Box[T]";
+    let good = " def good(i: Item): Item = i";
+    let initial = " def echo(x: Box[Item]): Box[Item] = x";
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![A]);
+        client.open(A, model);
+        client.open(B, &format!("class Use {{\r\n{good}\r\n{initial}\r\n}}"));
+        client.diagnostics(B, 1, json!([]));
+        let at = token_column(enc, initial, "Box[Item] =");
+        client.edit(B, 2, range(2, at, at + 9), "Missing");
+        client.diagnostics(B,2,json!([{"range":range(2,at,at+7),"severity":1,"source":"dotty","code":"typer.type_name_not_found","message":"Unknown type name"}]));
+        assert_eq!(
+            client.hover(B, 2, token_column(enc, initial, "Box")),
+            Value::Null
+        );
+        assert_eq!(
+            client.references(A, 0, 6, false).as_array().unwrap().len(),
+            2
+        );
+        client.edit(B, 3, range(2, at, at + 7), "Box[Item]");
+        client.diagnostics(B, 3, json!([]));
+        assert_eq!(
+            client.references(A, 0, 6, false).as_array().unwrap().len(),
+            4
+        );
+        let open = " def echo(x: Box[Item]): Box[Item] = id[Box[Item]](";
+        let text = format!("class Use {{\r\n def id[T](x: T): T = x\r\n{good}\r\n{open}\r\n}}");
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":B,"version":4},"contentChanges":[{"text":text}]}),
+        );
+        expect_missing_argument(&mut client, 4);
+        let cursor = open.len();
+        assert!(!client.signature_help(B, 3, cursor).is_null());
+        let arg = token_column(enc, open, "Item]]");
+        assert_eq!(client.hover(B, 3, arg), Value::Null);
+        assert_eq!(
+            client.references(A, 0, 6, false).as_array().unwrap().len(),
+            4
+        );
+        client.edit(B, 5, range(3, cursor, cursor), "x)");
+        client.diagnostics(B, 5, json!([]));
+        assert_eq!(client.hover(B, 3, arg)["contents"]["value"], "class Item");
+        assert_eq!(
+            client.references(A, 0, 6, false).as_array().unwrap().len(),
+            5
+        );
+        client.shutdown();
+    }
+}

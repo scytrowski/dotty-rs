@@ -44,6 +44,11 @@ the committed typed bindings for the same parse.
 Use [`SourceMemberNames::parameter_name`] with a named method parameter or plain constructor
 parameter declaration tree to obtain its exact name, including any backticks.
 
+Use [`SourceMemberNames::type_parameter_name`] with the original class or method
+`TypeDef` to locate a type parameter name. The token includes backticks but
+excludes variance markers, annotations and comments. Wildcard or recovered
+missing names have no token; this metadata does not resolve a type parameter.
+
 Use [`SourceMemberNames::class_name`] on an ordinary class declaration and
 [`SourceMemberNames::parent_name`] on a template parent to locate the names in
 `class Child(start: Int) extends Base(start)`. The parent token covers only `Base`.

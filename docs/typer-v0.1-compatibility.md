@@ -2705,3 +2705,46 @@ compiler at revision `777528f19a58e794c9954a42f433373472ec57f8`
 accepts the two-file Box/Four/Limited positive cases in both source orders and
 rejects wrong value, bound and type-arity controls. This evidence concerns the
 source frontend; generic JVM class emission is outside this increment.
+
+
+### Typed written source references
+
+The facade's `ResolvedMemberIndex::type_reference_at` projects canonical symbols,
+owners, exact token ranges, optional source targets, typed roles and owned
+`SourceType` values from completed signatures and committed call evidence.
+The supported syntax is unqualified named/nested applied types in method and
+single ordinary primary-constructor parameter signatures and method results,
+explicit class/method type parameter bounds, and explicit checked method or
+primary-allocation type arguments. This is a read-only projection of existing
+typing, not additional language acceptance. Unsupported annotations publish no
+partial prefix; each walk is limited to 64 levels and 256 syntax nodes alongside
+the existing owned-type budgets. Inferred arguments have no written occurrences.
+
+`type_parameter_at` retains completed bounds and canonical class/method ownership.
+Constructor-owned type parameter copies redirect navigation to the original
+class parameter, while their contextual types preserve executable binder IDs.
+The parser records exact original declaration-name tokens separately from
+variance, comments and bounds. `symbol_at` and `references_to` share the same
+identities, deduplicate allocation names and preserve input-file/byte ordering.
+Builtins can have typed occurrences without any local source target. Failed
+bodies preserve completed signature occurrences; failed signatures and deferred
+or failed applications contribute none. Recovered provisional arguments do not
+become committed reference sites. Clients rebuild after edits and keep IDs and
+byte ranges scoped to one semantic session and revision.
+
+The standalone `type_reference_api` compiler-client tests depend only on `dotty`.
+They cover nested applications, shadowing, bounds, decoy same-named declarations,
+explicit and inferred calls, typed failure controls, source order and revision
+replacement after releasing the session arenas. LSP protocol tests exercise the
+same values through hover, definition and references in UTF-8/UTF-16 with emoji,
+CRLF and edits. Explicit overloaded type applications retain the existing typed
+`OverloadedTypeApplicationDeferred` error and supply no speculative references;
+selected inferred overloads retain their existing checked evidence. Generic JVM
+emission is outside this occurrence-index contract.
+
+The pinned Scala 3.9.0 compiler at revision
+`777528f19a58e794c9954a42f433373472ec57f8` accepts the two-file
+Item/Box/Use/Holder/Shadow positive source cases in both source orders, including
+nested applications, explicit call/allocation arguments and shadowed parameters.
+This checks source-language acceptance independently; it does not certify the
+facade's navigation data, which the focused and client regressions assert.

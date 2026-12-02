@@ -545,6 +545,7 @@ mod tests {
     mod recovered_bodies;
     mod rejected_calls;
     mod retained_types;
+    mod type_references;
     mod unfinished_chains;
     mod unfinished_receivers;
 

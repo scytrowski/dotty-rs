@@ -23,6 +23,7 @@ pub struct SourceMemberNames {
     pub(super) parents: Vec<(TreeId<Untyped>, TextRange)>,
     pub(super) constructions: Vec<(TreeId<Untyped>, TextRange)>,
     parameters: Vec<(TreeId<Untyped>, TextRange)>,
+    type_parameters: Vec<(TreeId<Untyped>, TextRange)>,
     values: Vec<(TreeId<Untyped>, TextRange)>,
     identifiers: Vec<SourceTermName>,
     selections: Vec<SourceSelection>,
@@ -46,6 +47,13 @@ impl SourceMemberNames {
     /// Qualified and anonymous class constructions are excluded.
     pub fn constructions(&self) -> &[(TreeId<Untyped>, TextRange)] {
         &self.constructions
+    }
+
+    /// Exact written type-parameter name, excluding variance, annotations and
+    /// bounds. Supply its original TypeDef from this parse. Synthesized names,
+    /// wildcards and missing-name recovery supply no token.
+    pub fn type_parameter_name(&self, tree: TreeId<Untyped>) -> Option<TextRange> {
+        declaration_name(&self.type_parameters, tree)
     }
 
     /// Exact name token for a simple value definition or explicit constructor
@@ -91,6 +99,10 @@ impl SourceMemberNames {
     /// Bare expression identifier whose half-open name contains this UTF-8 byte offset.
     pub fn identifier_at(&self, offset: u32) -> Option<SourceTermName> {
         name_at(&self.identifiers, offset)
+    }
+
+    pub(crate) fn type_parameter(&mut self, tree: TreeId<Untyped>, name: TextRange) {
+        self.type_parameters.push((tree, name));
     }
 
     pub(crate) fn parameter(&mut self, tree: TreeId<Untyped>, name: TextRange) {
@@ -268,6 +280,26 @@ mod tests {
                 Some(crate::ConstructorSyntax::Allocation(name))
             );
         }
+    }
+
+    #[test]
+    fn type_parameter_tokens_exclude_variance_bounds_and_synthesized_names() {
+        let text =
+            "class Box[+ /* 😀 */ `T` <: AnyRef, -U] { def id[U](x: U): U = x }; class Wild[_]";
+        let parsed = crate::parse_compilation_unit(
+            SourceText::new(text).unwrap(),
+            SourceId::from_index(7),
+            dotty_lexer::ContextualScanner::new(text).unwrap(),
+            &mut NameInterner::new(),
+        );
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let mut names = Vec::new();
+        for (tree, _) in parsed.ast.iter() {
+            if let Some(name) = parsed.member_names.type_parameter_name(tree) {
+                names.push(&text[name.start() as usize..name.end() as usize]);
+            }
+        }
+        assert_eq!(names, ["`T`", "U", "U"]);
     }
 
     #[test]
