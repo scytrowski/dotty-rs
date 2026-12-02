@@ -527,6 +527,8 @@ mod tests {
                 internal_name: "unused",
                 parameters: &[],
                 remaining,
+                next_local: 1,
+                max_locals: 1,
             };
             let mut pc = 0;
             assert_eq!(
@@ -535,6 +537,77 @@ mod tests {
             );
             assert_eq!(pc, 0);
             assert_eq!(before, store.checkpoint());
+        }
+    }
+
+    #[test]
+    fn match_argument_audit_reuses_selector_slot_between_operands() {
+        use dotty_core::ast::{CaseDef, Literal, Match, Tree};
+        let mut store = SemanticStore::new();
+        let definitions = Definitions::bootstrap(&mut store);
+        let Type::TypeRef {
+            target: dotty_core::TypeRefTarget::Symbol(class),
+            ..
+        } = store.types.get(definitions.int)
+        else {
+            panic!()
+        };
+        let class = *class;
+        let mut ast = AstArena::<Typed>::new();
+        let mut literal = |value: dotty_core::Constant| {
+            let ty = store.types.alloc(Type::Constant(value.clone()));
+            ast.alloc(Tree {
+                kind: TreeKind::Literal(Literal { value }),
+                position: None,
+                ty,
+            })
+        };
+        let selector = literal(dotty_core::Constant::Boolean(true));
+        let first = literal(dotty_core::Constant::Int(0));
+        let last = literal(dotty_core::Constant::Int(1));
+        let false_pattern = literal(dotty_core::Constant::Boolean(false));
+        let cases = [(selector, first), (false_pattern, last)].map(|(pattern, body)| {
+            let ty = ast.get(body).ty;
+            ast.alloc(Tree {
+                kind: TreeKind::CaseDef(CaseDef {
+                    pattern,
+                    guard: None,
+                    body,
+                }),
+                position: None,
+                ty,
+            })
+        });
+        let matched = ast.alloc(Tree {
+            kind: TreeKind::Match(Match {
+                selector,
+                cases: cases.to_vec(),
+            }),
+            position: None,
+            ty: definitions.int,
+        });
+        let pool = ConstantPool::from_entries(vec![]);
+        let code = [0x04, 0x3e, 0x1d, 0x04, 0xa0, 0, 7, 0x03, 0xa7, 0, 4, 0x04].repeat(2);
+        let mut audit = ArgumentAudit {
+            pool: &pool,
+            code: &code,
+            store: &store,
+            definitions: &definitions,
+            ast: &ast,
+            fields: &[],
+            class,
+            internal_name: "unused",
+            parameters: &[],
+            remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
+            next_local: 3,
+            max_locals: 3,
+        };
+        let mut pc = 0;
+        for expected_pc in [12, 24] {
+            assert_eq!(audit.take(matched, &JvmType::Int, &mut pc, 0), Ok(2));
+            assert_eq!(pc, expected_pc);
+            assert_eq!(audit.next_local, 3);
+            assert_eq!(audit.max_locals, 4);
         }
     }
 }

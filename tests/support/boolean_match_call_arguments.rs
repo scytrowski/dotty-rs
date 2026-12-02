@@ -11,7 +11,9 @@ fn emit(text: &str) -> dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts 
 
 #[test]
 fn boolean_match_argument_retains_match_inside_tasty_apply() {
-    use dotty_tasty::tasty::{APPLY_TAG, MATCH_TAG, TastyFile};
+    use dotty_tasty::tasty::{
+        APPLY_TAG, CASEDEF_TAG, FALSECONST_TAG, MATCH_TAG, TRUECONST_TAG, TastyFile,
+    };
     let output = emit(&source("Int", SIMPLE, false, 0));
     let file = TastyFile::parse_and_validate_scala_3_9(output.classes()[1].tasty_bytes()).unwrap();
     let index = file.ast_address_index().unwrap();
@@ -21,6 +23,19 @@ fn boolean_match_argument_retains_match_inside_tasty_apply() {
                 .children_of(node.offset as u32)
                 .any(|child| child.tag == MATCH_TAG)
     }));
+    let patterns: Vec<_> = index
+        .iter()
+        .filter(|n| n.tag == CASEDEF_TAG)
+        .map(|n| {
+            let case = n.decode_case_def().unwrap();
+            assert!(case.guard.is_none());
+            let dotty_tasty::tasty::RawTree::Leaf(pattern) = case.pattern else {
+                panic!()
+            };
+            pattern.tag
+        })
+        .collect();
+    assert_eq!(patterns, [TRUECONST_TAG, FALSECONST_TAG]);
     assert_eq!(output.classes().len(), 2);
 }
 
@@ -324,3 +339,93 @@ fn boolean_match_arguments_preserve_call_results_determinism_and_explicit_exclus
     }
 }
 
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+        include_str!("../fixtures/jvm_tasty_boolean_match_arguments/MatchArguments.scala"),
+        "MatchArguments.scala",
+        SOURCE_ID,
+    )
+    .unwrap();
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-boolean-match-call-arguments-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn boolean_match_arguments_order_eagerness_state_and_null_receivers_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    let directory = write_fixture("java");
+    let compile = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_if_arguments/JavaConsumer.java"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("JavaConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "OK 73212 checks"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn boolean_matches_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_boolean_match_arguments/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains(
+        "Original Rust Boolean match primitive argument calls accepted by pinned Scala 3.9"
+    ));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
