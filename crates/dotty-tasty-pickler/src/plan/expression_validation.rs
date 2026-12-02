@@ -686,7 +686,8 @@ impl Validator<'_, '_> {
             }
             (TreeKind::PhaseSpecific(UntypedNode::InfixOp(infix)), TreeKind::Apply(call))
                 if ((value_type == self.plan.definitions.int
-                    && ["+", "-", "*", "/", "%"].contains(&self.name_text(infix.op.text())?))
+                    && ["+", "-", "*", "/", "%", "&"]
+                        .contains(&self.name_text(infix.op.text())?))
                     || (value_type == self.plan.definitions.boolean
                         && ["&", "|", "^", "<", "<=", ">", ">=", "==", "!=", "&&", "||"]
                             .contains(&self.name_text(infix.op.text())?)))

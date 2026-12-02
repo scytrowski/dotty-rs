@@ -296,7 +296,6 @@ fn field_arguments_preserve_shadowing_determinism_and_unsupported_boundaries() {
     for expression in [
         "(seed)",
         "{val local: Int = seed;local}",
-        "this.seed & 3",
         "target.accept(seed)",
     ] {
         let text = self::source("Int", "7", true, false, false, Some(expression));
@@ -310,7 +309,7 @@ fn field_arguments_preserve_shadowing_determinism_and_unsupported_boundaries() {
             "{expression}"
         );
     }
-    let conditional = self::source("Int", "7", true, false, false, Some("(seed: Int)"));
+    let conditional = self::source("Int", "7", true, false, false, Some("(seed: Int) & 3"));
     dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
         &conditional,
         "Conditional.scala",

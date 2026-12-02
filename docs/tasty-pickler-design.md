@@ -1,5 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
+Canonical Int bitwise conjunction in direct sibling call arguments follows
+[the mask argument contract](jvm-int-mask-call-arguments.md).
+
 Exact primitive ascriptions in direct sibling call arguments follow
 [the ascribed argument contract](jvm-ascribed-call-arguments.md).
 
