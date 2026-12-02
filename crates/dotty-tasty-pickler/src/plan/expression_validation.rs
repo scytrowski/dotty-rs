@@ -658,6 +658,15 @@ impl Validator<'_, '_> {
             return Err(PickleError::RepeatedExpression { tree: typed });
         }
         match (&source_node.kind, &typed_node.kind) {
+            (TreeKind::Typed(source_value), TreeKind::Typed(typed_value)) => self
+                .primitive_call_argument_shape(
+                    source_value.expr,
+                    typed_value.expr,
+                    method,
+                    value_type,
+                    depth + 1,
+                    seen,
+                ),
             (TreeKind::If(source_if), TreeKind::If(typed_if)) => {
                 for (source, typed, expected) in [
                     (source_if.cond, typed_if.cond, self.plan.definitions.boolean),
@@ -1050,7 +1059,12 @@ impl Validator<'_, '_> {
                 ) || matches!(self.ty(typed.ty)?, Type::TermRef { target: TermRefTarget::Symbol(symbol), .. }
                         if p.definitions.boolean_primitive_operator_ids().is_some_and(|ops| ops.unary_not == *symbol)));
             let conditional = matches!(typed.kind, TreeKind::If(_));
-            let ty = if matches!(typed.kind, TreeKind::Apply(_)) || boolean_not || conditional {
+            let ascribed = matches!(typed.kind, TreeKind::Typed(_));
+            let ty = if matches!(typed.kind, TreeKind::Apply(_))
+                || boolean_not
+                || conditional
+                || ascribed
+            {
                 let expected = signature
                     .params
                     .get(index)
@@ -1060,7 +1074,7 @@ impl Validator<'_, '_> {
                     })?
                     .ty;
                 if ![p.definitions.int, p.definitions.boolean].contains(&expected)
-                    && !(conditional
+                    && !((conditional || ascribed)
                         && [
                             p.definitions.long,
                             p.definitions.float,

@@ -33,6 +33,33 @@ impl ArgumentAudit<'_> {
             .ast
             .try_get(argument)
             .ok_or("stale primitive argument")?;
+        if let TreeKind::Typed(ascription) = &node.kind {
+            let category = match expected {
+                JvmType::Int => self.definitions.int,
+                JvmType::Boolean => self.definitions.boolean,
+                JvmType::Long => self.definitions.long,
+                JvmType::Float => self.definitions.float,
+                JvmType::Double => self.definitions.double,
+                JvmType::Reference(_) => return Err("ascribed argument is not primitive".into()),
+            };
+            if self.remaining == 0 {
+                return Err("ascribed argument exceeds the JVM audit limits".into());
+            }
+            self.remaining -= 1;
+            let tpt = self
+                .ast
+                .try_get(ascription.tpt)
+                .ok_or("stale argument type tree")?;
+            if node.ty != category
+                || tpt.ty != category
+                || !matches!(tpt.kind, TreeKind::TypeTree(_))
+            {
+                return Err("ascribed argument has a different category or type tree".into());
+            }
+            // Same-category ascriptions preserve the operand's instructions,
+            // result width and peak stack, and introduce no conversion.
+            return self.take(ascription.expr, expected, pc, depth + 1);
+        }
         if let TreeKind::If(branch) = &node.kind {
             let expected_descriptor = match expected {
                 JvmType::Int => "I",

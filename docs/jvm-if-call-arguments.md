@@ -63,3 +63,6 @@ The full strict expression target passed 216 tests in 713.71 seconds locally
 with pinned Scala/JDK and serial libtest execution under concurrent full-gate
 load. Only its measured estimate and derived totals change. Local tests use
 opt-level=1/debug=0; this is a validation timing, not a performance comparison.
+
+Primitive argument ascriptions, including wrappers inside conditions and branches,
+are extended by [the ascribed argument contract](jvm-ascribed-call-arguments.md).

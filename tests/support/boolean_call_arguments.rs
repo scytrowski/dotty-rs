@@ -310,7 +310,6 @@ fn boolean_argument_identity_bindings_repeated_nodes_and_limits_fail_read_only()
 #[test]
 fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
     for expression in [
-        "a & (flag: Boolean)",
         "{val local: Boolean = a;!local}",
         "target.accept(a)",
         "a.&(flag)",
@@ -328,6 +327,7 @@ fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
         );
     }
     for expression in [
+        "a & (flag: Boolean)",
         "(!a)",
         "(!(!a))",
         "!(a)",

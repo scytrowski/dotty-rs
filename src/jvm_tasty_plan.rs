@@ -953,6 +953,10 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// If arguments, including nested conditions/branches, produce one of the five
 /// exact primitive categories using those bounded operand trees. Branch types
 /// retain the canonical callee category without widening, boxing or local returns.
+/// Explicit unqualified primitive ascriptions compose with those argument trees,
+/// including nested wrappers and If conditions/branches. The source/typed wrapper,
+/// TypeTree and canonical callee category are authenticated; TASTy retains TYPED
+/// while JVM instructions, result width and stack usage remain unchanged.
 /// Preserve
 /// actual order and distinct source/typed
 /// leaves, including repeated uses of one formal. A reference receiver permits
@@ -961,7 +965,7 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// unused primitive formals. Whole-call parentheses and parentheses around or
 /// within computed Int/Boolean arguments are transparent. Standalone parenthesized
 /// leaves,
-/// argument ascriptions, local operands, other computed expressions,
+/// local operands, other computed expressions,
 /// conversions, new nested call
 /// positions and result adaptation remain excluded.
 /// Injected receiver fields may coexist with literal-initialized primitive fields;

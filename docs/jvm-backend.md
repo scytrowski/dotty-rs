@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Exact primitive ascriptions in direct sibling call arguments follow
+[the ascribed argument contract](jvm-ascribed-call-arguments.md).
+
 Conditional primitive arguments in direct sibling calls follow
 [the If argument contract](jvm-if-call-arguments.md).
 

@@ -590,7 +590,7 @@ fn literal_calls_retain_expression_bounds_determinism_and_read_only_limits() {
             format!("{{val saved: {ty} = {literal};saved}}"),
         ] {
             let changed = source.replace(&format!("accept({literal})"), &format!("accept({arg})"));
-            if arg == "value" {
+            if arg == "value" || arg == format!("({literal}: {ty})") {
                 assert!(emit_paired_jvm_tasty_batch(&changed, "Literals.scala", SOURCE_ID).is_ok());
             } else {
                 assert!(

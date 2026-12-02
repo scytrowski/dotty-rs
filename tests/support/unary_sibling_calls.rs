@@ -514,9 +514,13 @@ fn unary_sibling_output_is_deterministic_order_independent_and_limited_read_only
 fn unary_sibling_calls_retain_argument_receiver_and_expression_boundaries() {
     for (input, literal, _) in &TYPES[..5] {
         let original = source(input, input, literal, 3);
+        let annotated = original.replace(
+            "inner.accept(value)",
+            &format!("inner.accept((value: {input}))"),
+        );
+        emit_paired_jvm_tasty_batch(&annotated, "Unary.scala", SOURCE_ID).unwrap();
         for body in [
             "inner.accept((value))".into(),
-            format!("inner.accept((value: {input}))"),
             "this.inner.accept(value)".into(),
             "{inner.accept(value)}".into(),
             "return inner.accept(value)".into(),
