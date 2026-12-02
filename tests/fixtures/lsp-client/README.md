@@ -70,6 +70,17 @@ also exercises the same call inside `val result = …`. Completing the fourth
 argument and closing the call selects the predicted overload and clears the
 syntax diagnostic.
 
+Generic methods also accept reordered named arguments in the first strict
+required ordinary clause, with explicit or inferred method types. The stdio
+regression opens an explicit named prefix, completes it, removes the explicit
+types, changes a candidate-specific label, introduces a wrong operand and repairs
+the call. It checks all four formal highlights, concrete signatures, label
+definitions/references and diagnostic cleanup in both URI orders and position
+encodings, with CRLF and non-BMP text before the call. A separate unsupported
+inference test checks a located diagnostic and repair using explicit types.
+The fixture still keeps all message rendering locally; the library reports typed
+errors and canonical identities. These cases do not add generic JVM emission.
+
 For first-clause ordinary source defaults the fixture displays `= …` from the
 parameter's registered getter. The provider-edit stdio test removes a default,
 checks the missing required formal on the unchanged call and restores the

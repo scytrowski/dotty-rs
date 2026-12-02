@@ -317,13 +317,6 @@ impl SourceTyper<'_> {
         if methods.len() <= 1 {
             return Ok(None);
         }
-        if self.has_named_arguments(request.argument_trees) {
-            return Err(TyperError::UnsupportedExpression {
-                source: self.source,
-                tree_index: request.tree_index,
-                expression_kind: "named arguments of explicit overloaded methods",
-            });
-        }
         let prepared = self.prepare_explicit_candidates(
             request.function_tree,
             &app,
@@ -361,7 +354,12 @@ impl SourceTyper<'_> {
             true
         });
         let mut arguments = Vec::with_capacity(request.argument_trees.len());
-        for &tree in request.argument_trees {
+        let named = self.has_named_arguments(request.argument_trees);
+        for &source_tree in request.argument_trees {
+            let tree = match &self.arena.get(source_tree).kind {
+                TreeKind::NamedArg(arg) => arg.arg,
+                _ => source_tree,
+            };
             let typed =
                 self.type_value_expression_inner(tree, request.context, journal, mappings)?;
             let own_type = self.typed_arena.get(typed).ty;
@@ -384,11 +382,13 @@ impl SourceTyper<'_> {
                 }
             }
         }
-        let winner = self.choose_overload_candidate(
-            &mut methods,
+        let winner = self.rank_overload_candidates(
+            &methods,
             &arguments,
             request.tree_index,
             request.application_kind,
+            false,
+            named.then_some(request.argument_trees),
         )?;
         let evidence = prepared.iter().find(|c| c.method == winner.symbol).ok_or(
             TyperError::MalformedOverloadCandidate {

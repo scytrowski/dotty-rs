@@ -173,6 +173,26 @@ declared parameter. Given `choose[A](using value: Box[A], fmt: Fmt[A])` and a
 the inferred type arguments. The PolyNamed fixtures cover reordered operands,
 bounds, a generic given export and legacy implicit methods.
 
+Ordinary generic source methods also accept named operands in the first strict
+required value clause, with explicit method types or operand-driven inference.
+Each overload binds labels independently before inference and applicability;
+constraints use formal slots rather than written positions. The selected typed
+root retains the original callee, instantiation and written-to-formal permutation.
+Strict operands are evaluated once in written order. Unsupported inference stays
+explicit, and missing ordinary operands do not trigger contextual-witness search.
+This does not extend named defaults, later clauses or generic construction.
+The focused typer tests and standalone `generic_named_api` client cover these
+contracts; the LSP stdio tests cover completion, inference and edit/repair in
+UTF-8 and UTF-16. Source acceptance is checked against the pinned Scala 3.9.0
+compiler; generic source typing does not establish JVM lowering support.
+The focused oracle run used Scala revision
+`777528f19a58e794c9954a42f433373472ec57f8` and the manifest-verified compiler
+artifacts. Both file orders accepted single-method explicit/inferred calls and
+explicit/inferred selection of either candidate-specific label. Both rejected
+unknown/duplicate labels, a wrong value, missing required operand, bound failure
+and an inapplicable overload. The negative controls are intentional source errors,
+not unimplemented cases counted as compatibility successes.
+
 An omitted witness can also constrain the selected method. For a source class
 or trait with one invariant parameter, an open goal such as `Box[A]` can infer
 `A` from a contextual value of type `Box[Int]`. The typer uses lexical and
@@ -2676,7 +2696,7 @@ Unfinished explicit `new Box[Int](` reuses `type_application_function` to
 instantiate a unique public primary constructor without checking the current
 operands. Provisional constructor views expose the original binder, concrete
 callable, ordered arguments and origin. Complete operands constrain all formal
-positions; raw generic unfinished calls, named generic operands and unsupported
+positions; raw generic unfinished calls, named generic constructor operands and unsupported
 constructor shapes contribute no candidate. An inspection never certifies the
 unfinished application or publishes it as a committed reference.
 
@@ -2768,8 +2788,7 @@ applicability/specificity ranking. The selected typed reference, TypeApply and
 `MethodInstantiation` retain canonical identities and `Explicit` origin. Value
 operands are typed once; an entirely rejected explicit list reports its reasons
 without typing values. Failed calls and injected late failures restore mappings
-and evidence and can be retried in the same store. Named explicit overloads are
-explicitly unsupported, and standalone overloaded type applications without a
+and evidence and can be retried in the same store. Named explicit overloads support their first strict required ordinary clause, and standalone overloaded type applications without a
 value call remain deferred. Their diagnostic span now authenticates the original
 TypeApply; without a matching source tree the ADT remains unlocated.
 

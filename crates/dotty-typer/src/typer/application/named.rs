@@ -7,6 +7,31 @@ pub(super) struct NamedArgument {
 }
 
 impl SourceTyper<'_> {
+    pub(super) fn direct_named_method(&self, function: TreeId<Typed>, callable: TypeId) -> bool {
+        let Some(node) = self.typed_arena.try_get(function) else {
+            return false;
+        };
+        match &node.kind {
+            TreeKind::Ident(_) | TreeKind::Select(_) => true,
+            TreeKind::TypeApply(app) => self
+                .typed_index
+                .method_instantiation(function)
+                .is_some_and(|e| {
+                    e.function == app.function
+                        && e.callable == callable
+                        && node.ty == callable
+                        && app.args.len() == e.arguments.len()
+                        && app.args.iter().zip(&e.arguments).all(|(&tree, &ty)| {
+                            self.typed_arena.try_get(tree).is_some_and(|n| n.ty == ty)
+                        })
+                        && self.typed_arena.try_get(app.function).is_some_and(|n| {
+                            matches!(n.kind, TreeKind::Ident(_) | TreeKind::Select(_))
+                        })
+                }),
+            _ => false,
+        }
+    }
+
     pub(in crate::typer) fn has_named_arguments(&self, trees: &[TreeId<Untyped>]) -> bool {
         trees.iter().any(|&t| {
             matches!(

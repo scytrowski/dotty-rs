@@ -1194,14 +1194,14 @@ existing per-type projection budgets. Rebuild the index after an edit; session
 IDs and source ranges remain tied to their originating revision.
 
 The following example distinguishes empty value clauses and two uses of a
-generic method after releasing the analysis arenas:
+generic method with reordered named arguments after releasing the analysis arenas:
 
 ```rust
 use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
 use dotty::{CheckedClassBodies, ClassHeaderBindings, ClassHeaderPhase,
     MemberSignaturePhase, NamedClassSources, ResolvedMemberIndex, parse_source};
 let source = SourceId::from_index(1);
-let text = "class C { def keep()()(x: Int): Int = x; def id[T](x: T): T = x; def run(): Int = keep()()(7); def int(): Int = id(42); def bool(): Boolean = id(true) }";
+let text = "class C { def keep()()(x: Int): Int = x; def id[T](first: T, last: Int): T = first; def run(): Int = keep()()(7); def int(): Int = id[Int](last = 4, first = 42); def bool(): Boolean = id(last = 4, first = true) }";
 let mut store = SemanticStore::new();
 let defs = Definitions::bootstrap(&mut store);
 let mut packages = Packages::new();
@@ -1235,15 +1235,23 @@ let value = index.call_signature_at(source, cursor + 9).unwrap();
 assert_eq!((value.active_clause, value.active_parameter), (2, Some(0)));
 assert_eq!(value.clauses.len(), 3);
 assert_eq!(value.parameters[0].name.as_ref(), "x");
-let int = text.find("id(42)").unwrap() as u32;
-let boolean = text.find("id(true)").unwrap() as u32;
+let int = text.find("id[Int](last = 4, first = 42)").unwrap() as u32;
+let boolean = text.find("id(last = 4, first = true)").unwrap() as u32;
 let concrete = index.call_instantiation_at(source, int).unwrap();
 let other = index.call_instantiation_at(source, boolean).unwrap();
 assert_eq!(concrete.call.method, other.call.method);
-assert_eq!(concrete.origin, dotty::core::TypeArgumentOrigin::Inferred);
+assert_eq!(concrete.origin, dotty::core::TypeArgumentOrigin::Explicit);
+assert_eq!(other.origin, dotty::core::TypeArgumentOrigin::Inferred);
 assert_eq!(concrete.type_arguments[0].as_named().unwrap().name.as_ref(), "Int");
 assert_eq!(other.result.as_named().unwrap().name.as_ref(), "Boolean");
-let help = index.call_signature_at(source, int + 3).unwrap();
+let last = int + text[int as usize..].find("last =").unwrap() as u32;
+let help = index.call_signature_at(source, last).unwrap();
+assert_eq!(help.active_parameter, Some(1));
+let arguments = index.call_arguments_at(source, int).unwrap();
+assert_eq!(arguments.written.iter().map(|a| a.ordinal).collect::<Vec<_>>(), [1, 0]);
+let label = arguments.written[0].label.unwrap();
+assert_eq!(index.symbol_at(source, label.start()).unwrap().symbol,
+    arguments.written[0].parameter.parameter);
 assert_eq!(help.ty, concrete.callable);
 assert!(std::ptr::eq(help.instantiation.unwrap(), concrete));
 assert_eq!(help.parameters[0].ty.as_named().unwrap().name.as_ref(), "Int");
@@ -2036,8 +2044,26 @@ retain the typed error without a fabricated position. Message wording belongs
 to the consuming compiler/LSP.
 
 The supported checked subset uses bare or stable selected method references,
-a leading Poly binder and positional value operands. Named explicit overloaded
-applications remain a typed unsupported expression; standalone overloaded method
+a leading Poly binder and positional or named operands in the first strict required
+ordinary clause. Standalone overloaded method
 values still require separate eta-expansion support. No generic JVM emission is
 implied by successful source typing. Rebuild snapshots after edits; all IDs and
 byte ranges remain scoped to their original semantic revision.
+
+
+Named generic method calls use each candidate's declared formal slots for both
+explicit substitution and operand-driven inference. In the first strict required
+ordinary clause, reordered labels preserve written evaluation order, while
+`call_arguments_at` and `call_signature_at` expose declaration ordinals and exact
+parameter identities. Labels and same-spelled operand variables are distinct
+occurrences. A failed call publishes no committed call view; successful sibling
+methods stay available. Unsupported overload inference keeps its original typed
+candidate and uses the whole call as its diagnostic location when the original
+source tree is available.
+
+With explicit method types, unfinished named calls filter provisional candidates
+by the entered labels and completed operands. Closing a valid call exposes the
+same selected declaration through the checked views, also when the final call
+infers its types. An unfinished first generic clause still does not infer type
+arguments. This contract does not add named generic constructors, later named
+clauses, defaults, by-name adaptation or generic JVM lowering.

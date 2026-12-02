@@ -188,3 +188,58 @@ fn facade_failed_explicit_overload_keeps_typed_reasons_and_successful_sibling_si
         assert!(index.type_reference_at(USE, bad + 7).is_none());
     }
 }
+
+#[test]
+fn named_generic_calls_retain_owned_instantiation_formal_slots_and_label_identity() {
+    for (suffix, origin) in [
+        ("[Item]", TypeArgumentOrigin::Explicit),
+        ("", TypeArgumentOrigin::Inferred),
+    ] {
+        for reverse in [false, true] {
+            let caller = format!(
+                "class Use {{ def run(o: Ops[Int], result: Item): Item = o.choose{suffix}(last = 2, flag = true, result = result, value = 7) }}"
+            );
+            let (index, errors) = check(PROVIDER, &caller, reverse);
+            assert!(errors.is_empty(), "{errors:?}");
+            let at = caller.find("choose").unwrap() as u32;
+            let view = index.call_instantiation_at(USE, at).unwrap();
+            assert_eq!(view.origin, origin);
+            assert_eq!(
+                view.type_arguments[0].as_named().unwrap().name.as_ref(),
+                "Item"
+            );
+            assert_eq!(
+                view.clauses[0].parameters[0]
+                    .ty
+                    .as_named()
+                    .unwrap()
+                    .name
+                    .as_ref(),
+                "Int"
+            );
+            let args = index.call_arguments_at(USE, at).unwrap();
+            assert_eq!(
+                args.written.iter().map(|a| a.ordinal).collect::<Vec<_>>(),
+                [3, 2, 1, 0]
+            );
+            for (argument, label) in args.written.iter().zip(["last", "flag", "result", "value"]) {
+                let range = argument.label.unwrap();
+                assert_eq!(&caller[range.start() as usize..range.end() as usize], label);
+                let site = index.symbol_at(USE, range.start()).unwrap();
+                assert_eq!(site.symbol, argument.parameter.parameter);
+                assert_eq!(site.target.source, OPS);
+                assert_eq!(argument.parameter.method, view.call.method);
+                let help = index.call_signature_at(USE, range.start()).unwrap();
+                assert_eq!(help.active_parameter, Some(argument.ordinal));
+                assert_eq!(help.ty, view.callable);
+            }
+            let label = caller.find("result = result").unwrap() as u32;
+            let value = label + "result = ".len() as u32;
+            assert_ne!(
+                index.symbol_at(USE, label).unwrap().symbol,
+                index.symbol_at(USE, value).unwrap().symbol
+            );
+            assert_eq!(index.symbol_at(USE, value).unwrap().target.source, USE);
+        }
+    }
+}

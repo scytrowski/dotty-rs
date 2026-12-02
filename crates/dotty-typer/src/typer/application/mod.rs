@@ -971,13 +971,14 @@ impl SourceTyper<'_> {
             self.bind_named_arguments(application_kind, callable, &argument_trees, tree_index)?;
         let mut inferred_witnesses = HashMap::new();
         let mut instantiation = None;
+        let named_signature = match self.store.types.try_get(callable) {
+            Some(Type::Poly(poly)) => poly.result,
+            _ => callable,
+        };
         if application_kind == ApplyKind::Regular
             && named.is_some()
-            && (!self.strict_ordinary_clause(callable)
-                || !matches!(
-                    self.typed_arena.get(function).kind,
-                    TreeKind::Ident(_) | TreeKind::Select(_)
-                ))
+            && (!self.strict_ordinary_clause(named_signature)
+                || !self.direct_named_method(function, callable))
         {
             return Err(TyperError::UnsupportedExpression {
                 source: self.source,
@@ -986,6 +987,18 @@ impl SourceTyper<'_> {
             });
         }
         if let Some(Type::Poly(poly)) = self.store.types.try_get(callable).cloned() {
+            if named.is_some()
+                && application_kind == ApplyKind::Regular
+                && let Some(Type::Method(method)) = self.store.types.try_get(poly.result)
+                && method.params.len() != argument_trees.len()
+            {
+                return Err(TyperError::ApplicationArityMismatch {
+                    source: self.source,
+                    tree_index,
+                    expected: method.params.len(),
+                    actual: argument_trees.len(),
+                });
+            }
             let arguments = if let Some(arguments) = typed_arguments.take() {
                 arguments
             } else {

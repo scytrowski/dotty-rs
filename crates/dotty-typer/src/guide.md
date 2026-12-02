@@ -189,7 +189,7 @@ explicit `TypeApply` and `MethodInstantiation` retain the original method,
 receiver-adapted binder, ordered arguments, concrete callable and `Explicit`
 origin. Value operands are typed once for the overload set. Failure rolls back
 all call mappings and instantiation evidence; retries use the same session.
-Named explicit overloaded applications remain explicitly unsupported. Standalone
+Named explicit overloads support the first strict required ordinary clause. Standalone
 overloaded type applications without value operands retain
 `OverloadedTypeApplicationDeferred` rather than choosing an eta-expanded value.
 
@@ -201,3 +201,23 @@ The shared preparation also prevents a generic override from contributing a
 second provisional row for its overridden base declaration. Written argument
 IDs are shared between candidate records; checked evidence boxes only the
 selected argument list.
+
+A single explicit generic source method with one strict ordinary required value
+clause accepts named arguments. The existing named binding retains written-to-formal
+order and the original authenticated TypeApply instantiation. Argument labels
+use declaration names after type substitution; invalid labels, duplicates and
+value mismatches retain typed errors and follow expression rollback.
+
+Single-method named calls can also infer the leading type arguments. Constraints
+use formal slots while operand types remain in written order. The inferred
+TypeApply and instantiation are retained alongside the same named permutation;
+bounds and inference failures remain typed and roll back the expression.
+
+
+Named generic overload calls bind labels against each candidate separately.
+Inference uses that candidate's formal slots while operand types remain in
+written order; explicit applications reuse the prepared concrete signatures.
+Candidate-local name, value and bound failures remain typed rejections. Error
+argument positions refer to written order and parameter positions to declaration
+order. The supported ordinary clause requires all strict parameters; missing
+ordinary operands are not supplied as contextual witnesses.
