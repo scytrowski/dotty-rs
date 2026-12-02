@@ -987,6 +987,18 @@ impl SourceTyper<'_> {
             });
         }
         if let Some(Type::Poly(poly)) = self.store.types.try_get(callable).cloned() {
+            if named.is_some()
+                && application_kind == ApplyKind::Regular
+                && let Some(Type::Method(method)) = self.store.types.try_get(poly.result)
+                && method.params.len() != argument_trees.len()
+            {
+                return Err(TyperError::ApplicationArityMismatch {
+                    source: self.source,
+                    tree_index,
+                    expected: method.params.len(),
+                    actual: argument_trees.len(),
+                });
+            }
             let arguments = if let Some(arguments) = typed_arguments.take() {
                 arguments
             } else {

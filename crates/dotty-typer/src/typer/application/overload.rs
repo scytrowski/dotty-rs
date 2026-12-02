@@ -1049,6 +1049,15 @@ impl SourceTyper<'_> {
         let overload_type_index_checkpoint = self.type_index.checkpoint();
         let overload_journal_checkpoint = info_journal.len();
         let choice = if named {
+            self.instantiate_generic_overload_candidates_with_names(
+                &mut candidates,
+                &arguments,
+                application_tree_index,
+                application_kind,
+                false,
+                Some(argument_trees),
+                info_journal,
+            )?;
             self.rank_overload_candidates(
                 &candidates,
                 &arguments,
@@ -1675,8 +1684,33 @@ impl SourceTyper<'_> {
         allow_unique_generated_apply: bool,
         info_journal: &mut Vec<(SymbolId, SymbolInfo)>,
     ) -> Result<(), TyperError> {
+        self.instantiate_generic_overload_candidates_with_names(
+            candidates,
+            arguments,
+            tree_index,
+            application_kind,
+            allow_unique_generated_apply,
+            None,
+            info_journal,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::typer) fn instantiate_generic_overload_candidates_with_names(
+        &mut self,
+        candidates: &mut [ApplicationCandidate],
+        arguments: &[TypedArgument],
+        tree_index: u32,
+        application_kind: ApplyKind,
+        allow_unique_generated_apply: bool,
+        named: Option<&[TreeId<Untyped>]>,
+        info_journal: &mut Vec<(SymbolId, SymbolInfo)>,
+    ) -> Result<(), TyperError> {
         let allow_unique_generated_apply = allow_unique_generated_apply && candidates.len() == 1;
         for candidate in candidates.iter_mut() {
+            if candidate.rejection.is_some() {
+                continue;
+            }
             let Some(Type::Poly(poly)) = self.store.types.try_get(candidate.callable).cloned()
             else {
                 continue;
@@ -1705,17 +1739,47 @@ impl SourceTyper<'_> {
             } else {
                 None
             };
-            let type_arguments = match self.infer_poly_application_arguments(
-                PolyApplicationInference {
-                    binder: candidate.callable,
-                    poly: &poly,
-                    arguments,
+            let slots = if let Some(trees) = named {
+                match self.bind_named_arguments(
                     application_kind,
+                    candidate.callable,
+                    trees,
                     tree_index,
-                    unused_covariant_parameter,
-                },
-                info_journal,
-            ) {
+                ) {
+                    Ok(slots) => slots,
+                    Err(error) => {
+                        let (tree_index, reason) = match error {
+                            TyperError::UnknownNamedArgument {
+                                tree_index, name, ..
+                            } => (tree_index, NamedArgumentRejection::Unknown(name)),
+                            TyperError::DuplicateNamedArgument {
+                                tree_index, name, ..
+                            } => (tree_index, NamedArgumentRejection::Duplicate(name)),
+                            TyperError::PositionalAfterNamedArgument { tree_index, .. } => {
+                                (tree_index, NamedArgumentRejection::MisplacedPositional)
+                            }
+                            error => return Err(error),
+                        };
+                        candidate.rejection =
+                            Some(OverloadRejection::NamedArgument { tree_index, reason });
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let request = PolyApplicationInference {
+                binder: candidate.callable,
+                poly: &poly,
+                arguments,
+                application_kind,
+                tree_index,
+                unused_covariant_parameter,
+            };
+            let inferred = self
+                .collect_application_constraints(&request, slots.as_deref(), &[], info_journal)
+                .and_then(|constraints| self.finish_application_inference(&request, constraints));
+            let type_arguments = match inferred {
                 Ok(type_arguments) => type_arguments,
                 Err(TyperError::ApplicationArgumentTypeMismatch {
                     argument_index,
@@ -1727,7 +1791,14 @@ impl SourceTyper<'_> {
                 }) => {
                     candidate.rejection = Some(OverloadRejection::ArgumentNonConformance {
                         argument_index,
-                        parameter_index: argument_index,
+                        parameter_index: slots
+                            .as_ref()
+                            .and_then(|slots| {
+                                slots.iter().position(|slot| {
+                                    slot.as_ref().is_some_and(|a| a.written == argument_index)
+                                })
+                            })
+                            .unwrap_or(argument_index),
                         actual_description,
                         expected_description,
                         actual,
@@ -2062,7 +2133,7 @@ impl SourceTyper<'_> {
         )
     }
 
-    fn rank_overload_candidates(
+    pub(super) fn rank_overload_candidates(
         &mut self,
         candidates: &[ApplicationCandidate],
         arguments: &[TypedArgument],

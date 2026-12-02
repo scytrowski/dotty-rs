@@ -105,3 +105,79 @@ fn inferred_named_type_arguments_still_enforce_bounds_and_rollback() {
     assert_eq!(typer.store().checkpoint(), before);
     assert!(typer.source_typed_index().get(source, rhs).is_none());
 }
+
+#[test]
+fn generic_named_overloads_select_by_each_candidates_labels_and_retain_types() {
+    for (suffix, origin) in [
+        ("[Int]", dotty_core::TypeArgumentOrigin::Explicit),
+        ("", dotty_core::TypeArgumentOrigin::Inferred),
+    ] {
+        let text = format!(
+            "class C {{ def pick[T](value: T, left: Int, flag: Boolean, last: Int): T = value; def pick[T](value: T, left: Int, count: Int, last: Int): T = value; def run(): Int = pick{suffix}(last = 2, flag = true, left = 1, value = 7) }}"
+        );
+        let (parsed, mut store, packages, defs, index, source) = parse_and_name(&text);
+        let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+        let expected = method_symbol(&parsed, &store, &index, source, "pick");
+        let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+        let ctx = typer.expression_context_for(run).unwrap();
+        let root = typer.type_expression(rhs, ctx).unwrap();
+        assert_eq!(typer.typed_ast().get(root).ty, defs.int);
+        let binding = typer.source_typed_index().named_call(root).unwrap();
+        assert_eq!(&*binding.written_to_formal, &[3, 2, 1, 0]);
+        let inst = typer
+            .source_typed_index()
+            .method_instantiation(binding.function)
+            .unwrap();
+        assert_eq!(inst.origin, origin);
+        assert_eq!(&*inst.arguments, &[defs.int]);
+        assert!(
+            matches!(typer.store().types.get(typer.typed_ast().get(inst.function).ty),Type::TermRef {target:TermRefTarget::Symbol(method),..} if *method==expected)
+        );
+    }
+}
+
+#[test]
+fn named_generic_overload_rejections_keep_written_and_formal_positions() {
+    for suffix in ["[Int]", ""] {
+        let text = format!(
+            "class C {{ def pick[T](value: T, flag: Boolean): T = value; def pick[T](value: T, flag: Int): T = value; def run(): Any = pick{suffix}(flag = (), value = 7) }}"
+        );
+        let (parsed, mut store, packages, defs, index, source) = parse_and_name(&text);
+        let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+        let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+        let ctx = typer.expression_context_for(run).unwrap();
+        let Err(TyperError::OverloadApplicationNoApplicable { candidates, .. }) =
+            typer.type_expression(rhs, ctx)
+        else {
+            panic!()
+        };
+        assert_eq!(candidates.len(), 2);
+        assert!(candidates.iter().all(|(_, r)| matches!(
+            r,
+            OverloadRejection::ArgumentNonConformance {
+                argument_index: 0,
+                parameter_index: 1,
+                ..
+            }
+        )));
+        assert!(typer.source_typed_index().get(source, rhs).is_none());
+    }
+}
+
+#[test]
+fn a_missing_ordinary_named_operand_does_not_trigger_contextual_inference() {
+    let (parsed, mut store, packages, defs, index, source) = parse_and_name(
+        "class C { def id[T](first: T, last: Int): T = first; def run(using n: Int): Any = id(last = 4) }",
+    );
+    let (run, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let ctx = typer.expression_context_for(run).unwrap();
+    assert!(matches!(
+        typer.type_expression(rhs, ctx),
+        Err(TyperError::ApplicationArityMismatch {
+            expected: 2,
+            actual: 1,
+            ..
+        })
+    ));
+}

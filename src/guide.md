@@ -2036,8 +2036,8 @@ retain the typed error without a fabricated position. Message wording belongs
 to the consuming compiler/LSP.
 
 The supported checked subset uses bare or stable selected method references,
-a leading Poly binder and positional value operands. Named explicit overloaded
-applications remain a typed unsupported expression; standalone overloaded method
+a leading Poly binder and positional or named operands in the first strict required
+ordinary clause. Standalone overloaded method
 values still require separate eta-expansion support. No generic JVM emission is
 implied by successful source typing. Rebuild snapshots after edits; all IDs and
 byte ranges remain scoped to their original semantic revision.

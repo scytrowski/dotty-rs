@@ -2768,8 +2768,7 @@ applicability/specificity ranking. The selected typed reference, TypeApply and
 `MethodInstantiation` retain canonical identities and `Explicit` origin. Value
 operands are typed once; an entirely rejected explicit list reports its reasons
 without typing values. Failed calls and injected late failures restore mappings
-and evidence and can be retried in the same store. Named explicit overloads are
-explicitly unsupported, and standalone overloaded type applications without a
+and evidence and can be retried in the same store. Named explicit overloads support their first strict required ordinary clause, and standalone overloaded type applications without a
 value call remain deferred. Their diagnostic span now authenticates the original
 TypeApply; without a matching source tree the ADT remains unlocated.
 
