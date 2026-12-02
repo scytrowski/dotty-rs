@@ -662,7 +662,7 @@ impl Validator<'_, '_> {
                 if ((value_type == self.plan.definitions.int
                     && ["+", "-", "*", "/", "%"].contains(&self.name_text(infix.op.text())?))
                     || (value_type == self.plan.definitions.boolean
-                        && ["&", "|", "^", "<", "<=", ">", ">=", "==", "!="]
+                        && ["&", "|", "^", "<", "<=", ">", ">=", "==", "!=", "&&", "||"]
                             .contains(&self.name_text(infix.op.text())?)))
                     && call.kind == ApplyKind::Regular
                     && call.args.len() == 1 =>
