@@ -949,7 +949,11 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// over Int literal/formal/field leaves, or Boolean !, &, |, ^, && and || trees over
 /// Boolean literal/formal/field leaves. Int <, <=, >, >=, ==, != and Boolean
 /// ==, != may compose with these trees, with a primitive or Unit result. Short-circuit
-/// operators skip their RHS when required and retain argument/exception order. Preserve
+/// operators skip their RHS when required and retain argument/exception order.
+/// If arguments, including nested conditions/branches, produce one of the five
+/// exact primitive categories using those bounded operand trees. Branch types
+/// retain the canonical callee category without widening, boxing or local returns.
+/// Preserve
 /// actual order and distinct source/typed
 /// leaves, including repeated uses of one formal. A reference receiver permits
 /// zero through one primitive caller formal for unary calls, and zero through

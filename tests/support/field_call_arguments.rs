@@ -299,7 +299,6 @@ fn field_arguments_preserve_shadowing_determinism_and_unsupported_boundaries() {
         "{val local: Int = seed;local}",
         "this.seed & 3",
         "target.accept(seed)",
-        "if (seed > 0) seed else 0",
     ] {
         let text = self::source("Int", "7", true, false, false, Some(expression));
         assert!(
@@ -312,6 +311,20 @@ fn field_arguments_preserve_shadowing_determinism_and_unsupported_boundaries() {
             "{expression}"
         );
     }
+    let conditional = self::source(
+        "Int",
+        "7",
+        true,
+        false,
+        false,
+        Some("if (seed > 0) seed else 0"),
+    );
+    dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+        &conditional,
+        "Conditional.scala",
+        SOURCE_ID,
+    )
+    .unwrap();
     let renamed = source
         .replace("Target", "Provider")
         .replace("Reader", "Client")

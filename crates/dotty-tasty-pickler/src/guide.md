@@ -310,6 +310,14 @@ parentheses are transparent; standalone parenthesized leaves, argument
 ascriptions, local operands, other computed expressions, conversions and
 new nested calls remain excluded.
 
+If arguments produce exact Int/Boolean/Long/Float/Double values; their conditions
+and branches recursively use the bounded operand subset, including nested If.
+Both branches retain the callee's exact category; widening, boxing, local returns
+and general Block/Match/local/nested-call arguments are excluded. Existing IF
+projection is reused, with canonical callee parameter types even for singleton
+results. The conditional audit checks both targets and uses max(condition peak,
+then peak, else peak), including the receiver and earlier arguments at each join.
+
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators
 and constant projection are reused. The encoded audit checks each actual local

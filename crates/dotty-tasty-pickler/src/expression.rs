@@ -890,10 +890,30 @@ fn lower_expression_inner(
             let primitive_arguments = application
                 .args
                 .iter()
-                .map(|&argument| {
+                .enumerate()
+                .map(|(index, &argument)| {
                     let node = ast
                         .try_get(argument)
                         .ok_or(PickleError::InvalidTypedTree { tree: argument })?;
+                    if matches!(node.kind, TreeKind::If(_)) {
+                        // The validated conditional may have a singleton result.
+                        // Its signed call parameter remains the exact canonical
+                        // category of the callee, not a reconstructed node type.
+                        let SymbolInfo::Complete(signature_type) = store.symbols.get(target).info else {
+                            return Err(PickleError::IncompleteSymbol {
+                                symbol: target, info: store.symbols.get(target).info,
+                            });
+                        };
+                        let Some(Type::Method(signature)) = store.types.try_get(signature_type) else {
+                            return Err(PickleError::MalformedType {
+                                ty: signature_type, role: crate::TypeRole::Parameter,
+                            });
+                        };
+                        let parameter = signature.params.get(index).ok_or(PickleError::MalformedType {
+                            ty: signature_type, role: crate::TypeRole::Parameter,
+                        })?;
+                        return Ok(parameter.ty);
+                    }
                     if matches!(node.kind, TreeKind::Apply(_))
                         && (node.ty == context.definitions().int
                             || matches!(store.types.try_get(node.ty), Some(Type::Constant(Constant::Int(_)))))

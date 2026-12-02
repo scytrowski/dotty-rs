@@ -230,7 +230,6 @@ fn int_arguments_reject_adjacent_expression_forms_and_preserve_determinism() {
         "x & 3",
         "(x: Int) + 3",
         "{val saved: Int = x;saved + 3}",
-        "(if (x > 0) x else 0) + 3",
         "target.accept(x) + 3",
         "x.+(3)",
     ] {
@@ -245,7 +244,7 @@ fn int_arguments_reject_adjacent_expression_forms_and_preserve_determinism() {
             "{source}"
         );
     }
-    let source = source("(x + 3) * (x - 2)", 4);
+    let source = source("(if (x > 0) x else 0) + 3", 4);
     let a =
         dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(&source, "Stable.scala", SOURCE_ID)
             .unwrap();
