@@ -38,3 +38,28 @@ contracts, preserving specialization when a conditional has a singleton result.
 
 Reference: Scala revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0,
 class-file major 65 and [JVMS 21 conditional instructions](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.if_cond).
+
+Nine regressions cover the 444 research/trap forms, 600 mixed category/result/
+position/receiver combinations, 15 receiver-formal permutations, 3,060 independent
+instruction/jump/frame/bounds corruptions (including constant-condition dead
+arms), all condition/branch bindings, exact result/field/formal types, repeated
+nodes, projection limits, singleton results with canonical signed callee types,
+nested wire IF placement, deterministic output and explicit exclusions.
+
+The three-class fixture has independent Java/Scala consumers using static
+primitive calls and data tables. Each runs 73,212 checks on actual Rust public
+paired output and on separately rebuilt isolated TASTy output (292,848 total),
+preserving all six original hashes. Coverage includes all five categories, Int/
+Long boundaries, signed floating zero/subnormals/infinity/quiet-NaN payloads,
+both argument positions, two computed values, nested conditions/branches, Int
+arithmetic and Boolean logic, category-two neighbors and caller slots, primitive/
+Unit results, exact stored order and exactly-once calls, shadowing and aliases.
+Exceptions verify selected versus skipped arms, always-evaluated conditions and
+precedence over null receiver errors. Source-produced Scala reference checks are
+separate evidence. The existing expression target carries the strict gate without
+changing the 38-target inventory, four assignments or historical baseline.
+
+The full strict expression target passed 216 tests in 713.71 seconds locally
+with pinned Scala/JDK and serial libtest execution under concurrent full-gate
+load. Only its measured estimate and derived totals change. Local tests use
+opt-level=1/debug=0; this is a validation timing, not a performance comparison.

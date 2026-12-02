@@ -245,6 +245,22 @@ pub fn emit_paired_jvm_tasty_class(
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
+/// Conditional arguments may produce any of the five exact primitive categories,
+/// with bounded conditions/branches and nested If values. Both arms preserve
+/// the callee's canonical category; widening, boxing, local returns and general
+/// Block/Match/local/nested-call arguments remain excluded.
+///
+/// ```
+/// use dotty::core::SourceId;
+/// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
+/// let source = "package example; class Sink {def accept(value: Double): Double = value};
+///     class Client {private val enabled: Boolean = true;
+///       def send(x: Double,target: Sink): Double = target.accept(if (enabled) x else -0.0d)}";
+/// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
+/// assert_eq!(pairs.classes().len(), 2);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
 /// Injected receivers can coexist with literal-initialized primitive fields;
 /// other companion initializer shapes remain unsupported for that receiver.
 ///

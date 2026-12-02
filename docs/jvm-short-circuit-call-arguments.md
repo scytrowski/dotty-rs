@@ -1,5 +1,8 @@
 # Short-circuit call arguments
 
+The later [If argument contract](jvm-if-call-arguments.md) also admits conditional
+values of the five primitive argument categories.
+
 Research on main `5953f08a6b` found 192 ordinary and 96 exception-focused source
 programs accepted by standalone JVM emission and rejected by paired JVM/TASTy
 validation. JDK 21 executed 6,240 checks on those classes; separately compiled

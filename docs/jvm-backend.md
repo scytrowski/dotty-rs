@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Conditional primitive arguments in direct sibling calls follow
+[the If argument contract](jvm-if-call-arguments.md).
+
 Boolean && and || in direct sibling call arguments follow
 [the short-circuit argument contract](jvm-short-circuit-call-arguments.md).
 
