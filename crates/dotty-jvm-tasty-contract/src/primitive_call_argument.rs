@@ -2,7 +2,7 @@ use super::*;
 use dotty_classfile::constant_pool::ConstantPool;
 use dotty_jvm::{JvmParameterLocal, JvmType};
 
-// A streaming audit of the already validated, straight-line operand tree.
+// A streaming audit of the already validated, bounded primitive operand tree.
 // Return the peak relative stack usage; successful operands leave their width.
 pub(super) struct ArgumentAudit<'a> {
     pub pool: &'a ConstantPool,
@@ -78,25 +78,43 @@ impl ArgumentAudit<'_> {
             {
                 return Err("argument operator prefix differs from its operand".into());
             }
-            let opcode = if *expected == JvmType::Boolean {
+            let (operand_type, opcode, comparison) = if *expected == JvmType::Boolean {
                 let operators = self
                     .definitions
                     .boolean_primitive_operator_ids()
                     .ok_or("missing canonical Boolean operators")?;
+                let int = self
+                    .definitions
+                    .int_primitive_operator_symbols(self.store)
+                    .ok_or("missing canonical Int operators")?;
+                let equality = self
+                    .definitions
+                    .any_equality_operator_symbols(self.store)
+                    .ok_or("missing canonical equality operators")?;
                 [
-                    (operators.eager_and, 0x7e),
-                    (operators.eager_or, 0x80),
-                    (operators.xor, 0x82),
+                    (operators.eager_and, JvmType::Boolean, 0x7e, false),
+                    (operators.eager_or, JvmType::Boolean, 0x80, false),
+                    (operators.xor, JvmType::Boolean, 0x82, false),
+                    (operators.equal, JvmType::Boolean, 0x9f, true),
+                    (operators.not_equal, JvmType::Boolean, 0xa0, true),
+                    (int.less_than, JvmType::Int, 0xa1, true),
+                    (int.less_or_equal, JvmType::Int, 0xa4, true),
+                    (int.greater_than, JvmType::Int, 0xa3, true),
+                    (int.greater_or_equal, JvmType::Int, 0xa2, true),
+                    (equality.equal, JvmType::Int, 0x9f, true),
+                    (equality.not_equal, JvmType::Int, 0xa0, true),
                 ]
                 .into_iter()
-                .find_map(|(symbol, opcode)| (symbol == *target).then_some(opcode))
-                .ok_or("argument is not canonical eager Boolean logic")?
+                .find_map(|(symbol, ty, opcode, comparison)| {
+                    (symbol == *target).then_some((ty, opcode, comparison))
+                })
+                .ok_or("argument is not canonical Boolean logic or a primitive comparison")?
             } else {
                 let operators = self
                     .definitions
                     .int_primitive_operator_symbols(self.store)
                     .ok_or("missing canonical Int operators")?;
-                [
+                let opcode = [
                     (operators.plus, 0x60),
                     (operators.minus, 0x64),
                     (operators.multiply, 0x68),
@@ -105,11 +123,27 @@ impl ArgumentAudit<'_> {
                 ]
                 .into_iter()
                 .find_map(|(symbol, opcode)| (symbol == *target).then_some(opcode))
-                .ok_or("argument is not canonical Int arithmetic")?
+                .ok_or("argument is not canonical Int arithmetic")?;
+                (JvmType::Int, opcode, false)
             };
-            let left = self.take(select.qualifier, expected, pc, depth + 1)?;
-            let right = self.take(call.args[0], expected, pc, depth + 1)?;
+            let left = self.take(select.qualifier, &operand_type, pc, depth + 1)?;
+            let right = self.take(call.args[0], &operand_type, pc, depth + 1)?;
+            let branch_pc = *pc;
             take_factory_call_opcode(self.code, pc, opcode, "primitive argument operator")?;
+            if comparison {
+                let truthy = take_factory_branch_target(self.code, pc, branch_pc)?;
+                take_factory_call_opcode(self.code, pc, 0x03, "comparison false iconst_0")?;
+                let goto_pc = *pc;
+                take_factory_call_opcode(self.code, pc, 0xa7, "comparison goto")?;
+                let join = take_factory_branch_target(self.code, pc, goto_pc)?;
+                if truthy != *pc {
+                    return Err("comparison true branch differs from canonical target".into());
+                }
+                take_factory_call_opcode(self.code, pc, 0x04, "comparison true iconst_1")?;
+                if join != *pc {
+                    return Err("comparison join differs from canonical target".into());
+                }
+            }
             return Ok(left.max(1 + right));
         }
         if let TreeKind::Select(select) = &node.kind

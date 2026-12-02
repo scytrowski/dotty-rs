@@ -310,8 +310,6 @@ fn boolean_argument_identity_bindings_repeated_nodes_and_limits_fail_read_only()
 #[test]
 fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
     for expression in [
-        "a == flag",
-        "a != flag",
         "a && flag",
         "a || flag",
         "if (a) flag else false",
@@ -321,7 +319,6 @@ fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
         "a.&(flag)",
         "(a)",
         "(this.flag)",
-        "a ^ (7 > 3)",
     ] {
         assert!(
             dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
@@ -342,6 +339,9 @@ fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
         "((!a | flag) ^ (a & !this.flag))",
         "!true",
         "false ^ true",
+        "a == flag",
+        "a != flag",
+        "a ^ (7 > 3)",
     ] {
         let source = source(expression, false, 0);
         let a = dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
