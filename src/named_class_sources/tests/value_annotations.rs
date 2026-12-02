@@ -269,3 +269,195 @@ fn value_annotations_keep_builtin_types_and_exact_backticked_utf8_tokens() {
         assert_eq!(builtin.target, None);
     }
 }
+
+#[test]
+fn a_bad_initializer_keeps_its_field_type_but_a_rolled_back_method_keeps_no_local_types() {
+    let source = SourceId::from_index(2);
+    for reverse in [false, true] {
+        let text = "class Use { val broken: Item = true; def good(x: Item): Item = { val kept: Item = x; kept } }";
+        let (index, errors) = check_values("class Item", text, reverse);
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        assert!(matches!(
+            report.error(),
+            crate::typer::TyperError::ExpectedExpressionTypeMismatch { .. }
+        ));
+        let range = diagnostic.location().unwrap().span().range();
+        assert_eq!(&text[range.start() as usize..range.end() as usize], "true");
+        assert!(
+            index
+                .type_reference_at(source, text.find("broken: Item").unwrap() as u32 + 8)
+                .is_some()
+        );
+        assert!(
+            index
+                .type_reference_at(source, text.find("kept: Item").unwrap() as u32 + 6)
+                .is_some()
+        );
+
+        let text = "class Use { def bad(x: Item): Item = { val lost: Item = x; missing }; def good(x: Item): Item = { val kept: Item = x; kept } }";
+        let (index, errors) = check_values("class Item", text, reverse);
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        assert!(matches!(
+            report.error(),
+            crate::typer::TyperError::TermNameNotFound { .. }
+        ));
+        let range = diagnostic.location().unwrap().span().range();
+        assert_eq!(
+            &text[range.start() as usize..range.end() as usize],
+            "missing"
+        );
+        assert!(
+            index
+                .type_reference_at(source, text.find("lost: Item").unwrap() as u32 + 6)
+                .is_none()
+        );
+        assert!(
+            index
+                .symbol_at(source, text.find("lost:").unwrap() as u32)
+                .is_none()
+        );
+        assert!(
+            index
+                .type_reference_at(source, text.find("kept: Item").unwrap() as u32 + 6)
+                .is_some()
+        );
+        assert!(
+            index
+                .type_reference_at(source, text.find("x: Item").unwrap() as u32 + 3)
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn a_rejected_field_signature_has_no_type_reference_while_successful_siblings_remain() {
+    let text = "class Use(input: Item) { val bad: Missing = input; val good: Item = input; def copy(x: Item): Item = { var kept: Item = x; kept } }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values("class Item", text, reverse);
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        assert!(matches!(
+            report.error(),
+            crate::typer::TyperError::TypeNameNotFound { .. }
+        ));
+        let range = diagnostic.location().unwrap().span().range();
+        assert_eq!(
+            &text[range.start() as usize..range.end() as usize],
+            "Missing"
+        );
+        let source = SourceId::from_index(2);
+        assert!(
+            index
+                .type_reference_at(source, text.find("Missing").unwrap() as u32)
+                .is_none()
+        );
+        assert!(
+            index
+                .type_reference_at(source, text.find("good: Item").unwrap() as u32 + 6)
+                .is_some()
+        );
+        assert!(
+            index
+                .type_reference_at(source, text.find("kept: Item").unwrap() as u32 + 6)
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn unsupported_nested_value_syntax_publishes_no_partial_annotation() {
+    let text = "package model\nclass Use(input: Box[Item]) { val field: Box[model.Item] = input; def copy(x: Box[Item]): Box[Item] = { val local: Box[model.Item] = x; local } }";
+    for reverse in [false, true] {
+        let (index, errors) =
+            check_values("package model\nclass Item; class Box[T]", text, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceId::from_index(2);
+        for (start, _) in text.match_indices("Box[model.Item]") {
+            for offset in [0, 4, 10] {
+                assert!(
+                    index
+                        .type_reference_at(source, (start + offset) as u32)
+                        .is_none()
+                );
+                assert!(index.symbol_at(source, (start + offset) as u32).is_none());
+            }
+        }
+        for name in ["field:", "local:"] {
+            assert!(
+                index
+                    .symbol_at(source, text.find(name).unwrap() as u32)
+                    .is_some()
+            );
+        }
+        assert!(
+            index
+                .type_reference_at(source, text.find("Box[Item]").unwrap() as u32)
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn local_annotation_queries_require_the_original_committed_typed_arena_and_body() {
+    let text = "class Use(input: Item) { val field: Item = input; def copy(x: Item): Item = { val local: Item = x; local } }";
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let provider = named(7, "class Item", &mut store, &mut packages);
+    let caller = named(2, text, &mut store, &mut packages);
+    let sources = NamedClassSources::new([&provider, &caller], &store).unwrap();
+    let mut arena = prepare_bodies(&sources, &mut store, defs, &packages);
+    let (body, report) = sources
+        .check_class_body(
+            caller.classes()[0].symbol,
+            &mut store,
+            defs,
+            &packages,
+            &mut arena,
+            crate::core::NoResolver,
+        )
+        .into_parts();
+    assert!(report.errors.is_empty());
+    let mut bodies = crate::CheckedClassBodies::default();
+    bodies.record(body).unwrap();
+    let empty_arena = AstArena::new();
+    let empty_bodies = crate::CheckedClassBodies::default();
+    for (bodies, arena, present) in [
+        (&bodies, &arena, true),
+        (&bodies, &empty_arena, false),
+        (&empty_bodies, &arena, false),
+    ] {
+        let index = crate::ResolvedMemberIndex::build(&sources, bodies, arena, &store);
+        assert_eq!(
+            index
+                .type_reference_at(
+                    caller.source(),
+                    text.find("local: Item").unwrap() as u32 + 7
+                )
+                .is_some(),
+            present
+        );
+        assert!(
+            index
+                .type_reference_at(
+                    caller.source(),
+                    text.find("field: Item").unwrap() as u32 + 7
+                )
+                .is_some()
+        );
+    }
+}
