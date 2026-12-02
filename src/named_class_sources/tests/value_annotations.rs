@@ -136,3 +136,136 @@ fn committed_val_and_var_annotations_retain_the_original_local_and_method() {
         }
     }
 }
+
+#[test]
+fn applied_field_and_local_annotations_preserve_each_nested_type_and_role() {
+    let text = "class Use(input: Box[Box[Item]]) { val field: Box[Box[Item]] = input; def copy(x: Box[Box[Item]]): Box[Box[Item]] = { var local: Box[Box[Item]] = x; local } }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values("class Item; class Box[T](val value: T)", text, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceId::from_index(2);
+        for declaration in ["field:", "local:"] {
+            let start = text.find(declaration).unwrap();
+            let first = start + text[start..].find("Box").unwrap();
+            let references = [first, first + 4, first + 8]
+                .map(|at| index.type_reference_at(source, at as u32).unwrap());
+            assert_eq!(references[0].role, references[1].role);
+            assert_eq!(references[0].role, references[2].role);
+            assert_eq!(references[0].symbol, references[1].symbol);
+            assert_ne!(references[0].symbol, references[2].symbol);
+            assert!(
+                references
+                    .iter()
+                    .all(|r| r.target.unwrap().source == SourceId::from_index(7))
+            );
+            let crate::SourceTypeKind::Applied { arguments, .. } = &references[0].ty.kind else {
+                panic!()
+            };
+            assert_eq!(arguments[0], references[1].ty);
+            let crate::SourceTypeKind::Applied { arguments, .. } = &references[1].ty.kind else {
+                panic!()
+            };
+            assert_eq!(arguments[0], references[2].ty);
+            let symbol = index.symbol_at(source, start as u32).unwrap().symbol;
+            assert!(match references[0].role {
+                crate::TypeReferenceRole::Field { field, .. } =>
+                    declaration == "field:" && field == symbol,
+                crate::TypeReferenceRole::Local { local, .. } =>
+                    declaration == "local:" && local == symbol,
+                _ => false,
+            });
+        }
+        for token in ["Box", "Item"] {
+            let symbol = index
+                .type_reference_at(source, text.find(token).unwrap() as u32)
+                .unwrap()
+                .symbol;
+            let expected = text
+                .match_indices(token)
+                .map(|(i, _)| i as u32)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                index
+                    .references_to(symbol)
+                    .iter()
+                    .filter(|s| s.source() == source)
+                    .map(|s| s.span().range().start())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn value_annotations_keep_class_and_shadowing_method_type_parameters_distinct() {
+    let text = "class Use[T](x: T) { val field: T = x; def copy[T](y: T): T = { val field: T = y; field } }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values("class Other", text, reverse);
+        // Constructor and class copies of T remain outside field-initializer
+        // conformance support. The completed field annotation is independent
+        // of that failure, and the shadowing method must still commit.
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        assert!(matches!(
+            report.error(),
+            crate::typer::TyperError::ExpectedExpressionConformanceUnsupported { .. }
+        ));
+        let source = SourceId::from_index(2);
+        let outer = index
+            .type_parameter_at(source, text.find("[T]").unwrap() as u32 + 1)
+            .unwrap();
+        let inner = index
+            .type_parameter_at(source, text.find("copy[T]").unwrap() as u32 + 5)
+            .unwrap();
+        assert_ne!(outer.symbol, inner.symbol);
+        for (start, parameter) in [
+            (text.find("field: T").unwrap(), outer),
+            (text.rfind("field: T").unwrap(), inner),
+        ] {
+            let reference = index.type_reference_at(source, start as u32 + 7).unwrap();
+            assert_eq!(reference.symbol, parameter.symbol);
+            assert_eq!(reference.owner, Some(parameter.owner));
+            assert_eq!(reference.target, Some(parameter.target));
+            assert_eq!(
+                index
+                    .type_parameter_at(source, start as u32 + 7)
+                    .unwrap()
+                    .symbol,
+                parameter.symbol
+            );
+        }
+    }
+}
+
+#[test]
+fn value_annotations_keep_builtin_types_and_exact_backticked_utf8_tokens() {
+    let text = "class Use(input: `Café`) { /* 😀 */ val field: `Café` = input; val number: Int = 1; def copy(): `Café` = { var local: `Café` = input; local } }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values("class `Café`", text, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceId::from_index(2);
+        for at in [
+            text.find("field: `Café`").unwrap() + 7,
+            text.find("local: `Café`").unwrap() + 7,
+        ] {
+            let reference = index.type_reference_at(source, at as u32).unwrap();
+            let range = reference.origin.span().range();
+            assert_eq!(
+                &text[range.start() as usize..range.end() as usize],
+                "`Café`"
+            );
+            assert!(index.type_reference_at(source, range.end()).is_none());
+            assert_eq!(reference.ty.as_named().unwrap().name.as_ref(), "Café");
+        }
+        let builtin = index
+            .type_reference_at(source, text.find("Int").unwrap() as u32)
+            .unwrap();
+        assert_eq!(builtin.ty.as_named().unwrap().name.as_ref(), "Int");
+        assert_eq!(builtin.target, None);
+    }
+}

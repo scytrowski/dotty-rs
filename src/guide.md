@@ -1890,7 +1890,7 @@ types. Builtins retain real symbols and types even when `target` is `None`.
 Clients choose how to render these values and whether they can navigate to an
 external definition. The library does not fabricate a source location.
 
-This example uses only `dotty` and retains all ten written `Item` uses after
+This example uses only `dotty` and retains all fifteen written `Item` uses after
 releasing the session. Headers, signatures and checked bodies supply the evidence;
 the index neither resolves names nor repeats inference.
 
@@ -1902,7 +1902,7 @@ use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, So
 
 let provider = SourceId::from_index(7);
 let caller = SourceId::from_index(2);
-let text = "class Use { def id[U](x: U): U = x; def plain(i: Item): Item = i; def applied(b: Box[Item]): Box[Item] = b; def make(i: Item): Box[Item] = new Box[Item](i); def invoke(i: Item): Item = id[Item](i) }";
+let text = "class Use(input: Item) { val field: Item = input; def id[U](x: U): U = x; def plain(i: Item): Item = i; def applied(b: Box[Item]): Box[Item] = b; def make(i: Item): Box[Item] = new Box[Item](i); def invoke(i: Item): Item = id[Item](i); def copy(i: Item): Item = { var saved: Item = i; saved } }";
 let index = {
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
@@ -1938,7 +1938,7 @@ let index = {
 let item_at = text.find("i: Item").unwrap() as u32 + 3;
 let item = index.type_reference_at(caller, item_at).ok_or("missing Item")?;
 assert_eq!(item.target.unwrap().source, provider);
-assert_eq!(index.references_to(item.symbol).len(), 10);
+assert_eq!(index.references_to(item.symbol).len(), 15);
 let box_at = text.find("Box[Item]").unwrap() as u32;
 assert!(matches!(index.type_reference_at(caller, box_at).unwrap().ty.kind,
     SourceTypeKind::Applied { .. }));
@@ -1948,6 +1948,14 @@ assert!(matches!(index.type_reference_at(caller, explicit).unwrap().role,
 let u_at = text.find("id[U]").unwrap() as u32 + 3;
 let parameter = index.type_parameter_at(caller, u_at).ok_or("missing U")?;
 assert_eq!(index.references_to(parameter.symbol).len(), 2);
+let field = text.find("field: Item").unwrap() as u32;
+let field_type = index.type_reference_at(caller, field + 7).unwrap();
+assert!(matches!(field_type.role, TypeReferenceRole::Field { field: id, .. }
+    if id == index.symbol_at(caller, field).unwrap().symbol));
+let saved = text.find("saved: Item").unwrap() as u32;
+assert!(matches!(index.type_reference_at(caller, saved + 7).unwrap().role,
+    TypeReferenceRole::Local { local, .. }
+    if local == index.symbol_at(caller, saved).unwrap().symbol));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -1960,7 +1968,8 @@ have no written references. Parser name metadata preserves backticks and exclude
 variance markers and comments.
 
 The supported occurrence subset is unqualified named/applied types in completed
-method and single ordinary primary-constructor signatures, explicit class/method
+method and single ordinary primary-constructor signatures, completed class-body
+field annotations, committed ordinary method-local `val`/`var` annotations, explicit class/method
 parameter bounds, and explicit arguments of authenticated checked method calls
 and primary allocations. Each annotation is captured atomically with a 64-level,
 256-node traversal budget and the existing owned-type projection limits. Qualified,
@@ -1969,6 +1978,16 @@ Inferred arguments have no source tokens. Deferred or failed calls, including th
 `OverloadedTypeApplicationDeferred` boundary for standalone overloaded type
 applications without a value call, do not produce checked argument references. This does not change
 the typer's supported language subset.
+
+`TypeReferenceRole::Field` carries the declaring class and canonical field;
+`TypeReferenceRole::Local` carries the owning method and exact committed local.
+Nested type tokens keep that containing role. Field annotations are available
+independently of checking the initializer, while local annotations require a
+successful method transaction and its original typed bindings. Both expose the
+same structural types and canonical type-parameter identities as signatures,
+including shadowed method parameters. Inferred placeholders have no tokens;
+locals in field initializers, local methods and pattern binders are outside this
+projection. Failed or unsupported annotations publish no partial occurrences.
 
 [`ResolvedMemberIndex::symbol_at`] and [`ResolvedMemberIndex::references_to`] use
 the same canonical identities. References exclude declarations, keep input file
