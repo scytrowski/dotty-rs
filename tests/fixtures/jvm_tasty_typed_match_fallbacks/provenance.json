@@ -1,0 +1,12 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "files": {
+    "TypedMatchFallbacks.scala": "f8d88217d4857bd95b67312f12e945f03a671a35f05e10582c2e6b6f68a42b08",
+    "TypedFallbackConsumer.java": "216af3e41ea6f4de8ddbe37c070e0644d7fe58f128be67ae87801baaa5752a94",
+    "ScalaTypedFallbackConsumer.scala": "7be62cb8e3980cfa007b905c131db9df4f7f2c1003039d2f2e4d91abc738743c",
+    "../jvm_tasty_multi_int_match_arguments/JavaConsumer.java": "f28227808d7f870827aee7bbd447098a1552d8e16e56c6069da38d0e62574179",
+    "../jvm_tasty_multi_int_match_arguments/ScalaConsumer.scala": "7c2b0a3decc50cb837c3bbd4abafb8cbbd6d72a23255cdb931899bc8acdbb092",
+    "../jvm_tasty_floating_match_arguments/EdgeConsumer.java": "3824ba3813b30da2aca42b8837cc857363e52728a88a513036775a0b84a8267c",
+    "../jvm_tasty_floating_match_arguments/ScalaEdgeConsumer.scala": "915ab3d5c6e63829356d00f3a1daf3097781e40d73a1288286d2a3e086e4f299"
+  }
+}
