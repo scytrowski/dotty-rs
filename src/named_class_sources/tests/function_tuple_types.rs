@@ -146,7 +146,7 @@ fn ordinary_function_annotations_project_each_written_component_without_arrow_sy
 
 #[test]
 fn tuple_and_contextual_components_keep_order_and_containing_annotation_roles() {
-    let text = "package model\nclass Use(input: model.A => model.B, pair: (model.A, model.B)) { val field: model.A => model.B = input; val tuple: (model.A, model.B) = pair; def copy(x: model.A => model.B): model.A => model.B = x; def four(x: (model.A, model.B, model.C, model.D)): Int = 1; def context(x: (model.A, model.B) ?=> model.C): Int = 1; def named(x: (a: model.A) ?=> model.B): Int = 1; def nested(x: ((model.A, model.B), Box[model.C => model.D])): Int = 1; def upper[T <: (model.A => model.B)](x: T): Int = 1 }";
+    let text = "package model\nclass Use(input: model.A => model.B, pair: (model.A, model.B)) { val field: model.A => model.B = input; val tuple: (model.A, model.B) = pair; def copy(x: model.A => model.B): model.A => model.B = { var local: model.A => model.B = x; local }; def four(x: (model.A, model.B, model.C, model.D)): Int = 1; def context(x: (model.A, model.B) ?=> model.C): Int = 1; def named(x: (a: model.A) ?=> model.B): Int = 1; def nested(x: ((model.A, model.B), Box[model.C => model.D])): Int = 1; def upper[T <: (model.A => model.B)](x: T): Int = 1 }";
     for reverse in [false, true] {
         let (index, errors) = check_shapes(text, reverse);
         assert!(errors.is_empty(), "{errors:?}");
@@ -185,6 +185,7 @@ fn tuple_and_contextual_components_keep_order_and_containing_annotation_roles() 
         for (needle, role) in [
             ("input:", "constructor"),
             ("field:", "field"),
+            ("local:", "local"),
             ("T <:", "upper"),
             ("context(", "parameter"),
         ] {

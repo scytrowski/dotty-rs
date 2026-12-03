@@ -120,6 +120,14 @@ final substitution. A failed enclosing operation restores this evidence along
 with the source mappings; no extra type application is inserted into an inferred
 positional call merely to retain its arguments.
 
+Already-projected function and tuple arguments and explicit ordinary local
+annotations retain one typed `TypeTree` at their exact original source root.
+Reification requires the same source/tree/type entry in `SourceTypeIndex`;
+it does not resolve a constructor again or accept a function literal as type
+syntax. Function/tuple projection errors and existing bounds/conformance limits
+remain observable. A failed enclosing operation restores these cache entries,
+source mappings, local bindings and method instantiation evidence together.
+
 An explicit argument whose already-checked type is a union or intersection can
 be retained as one typed `TypeTree` at its original source root, including
 parentheses. Reification checks the matching `|` or `&` syntax and uses the
