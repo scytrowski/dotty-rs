@@ -1,4 +1,4 @@
-//! Written names of value declarations, bare term identifiers and explicit selections.
+//! Written declaration, term-expression and type-reference name tokens.
 use dotty_core::{TextRange, TreeId, Untyped};
 
 /// A written expression name such as `count` or the selector in `c.count`.
@@ -24,12 +24,24 @@ pub struct SourceMemberNames {
     pub(super) constructions: Vec<(TreeId<Untyped>, TextRange)>,
     parameters: Vec<(TreeId<Untyped>, TextRange)>,
     type_parameters: Vec<(TreeId<Untyped>, TextRange)>,
+    type_references: Vec<(TreeId<Untyped>, TextRange)>,
     values: Vec<(TreeId<Untyped>, TextRange)>,
     identifiers: Vec<SourceTermName>,
     selections: Vec<SourceSelection>,
 }
 
 impl SourceMemberNames {
+    /// Exact written token for an identifier or dotted selector parsed as a
+    /// type-reference path, including backticks. Supply a tree from this parse.
+    /// Intermediate qualifier segments also have tokens. This is syntax-only
+    /// metadata and does not identify a package, class or other semantic symbol.
+    /// Applications, inferred/synthetic nodes, `#` projection selectors and
+    /// `this`/`super` paths have no entry through this query. An absent tree
+    /// returns `None`; IDs from another arena cannot be authenticated.
+    pub fn type_name(&self, tree: TreeId<Untyped>) -> Option<TextRange> {
+        declaration_name(&self.type_references, tree)
+    }
+
     /// Written name of an ordinary class declaration in this parse, including backticks.
     pub fn class_name(&self, tree: TreeId<Untyped>) -> Option<TextRange> {
         declaration_name(&self.classes, tree)
@@ -105,6 +117,10 @@ impl SourceMemberNames {
         self.type_parameters.push((tree, name));
     }
 
+    pub(crate) fn type_reference(&mut self, tree: TreeId<Untyped>, name: TextRange) {
+        self.type_references.push((tree, name));
+    }
+
     pub(crate) fn parameter(&mut self, tree: TreeId<Untyped>, name: TextRange) {
         self.parameters.push((tree, name));
     }
@@ -167,6 +183,95 @@ fn name_at(entries: &[SourceTermName], offset: u32) -> Option<SourceTermName> {
 mod tests {
     use super::*;
     use dotty_core::{NameInterner, SourceId, SourceText, TreeKind};
+    #[test]
+    fn qualified_type_name_tokens_exclude_qualifiers_trivia_and_application_brackets() {
+        let text = "class Use(input: model./* 😀 */`Café`) {\r\n def copy(x: model.Box[model.Item]): model.Item = id[model.Item](x) }";
+        let mut names = NameInterner::new();
+        let parsed = crate::parse_compilation_unit(
+            SourceText::new(text).unwrap(),
+            SourceId::from_index(7),
+            dotty_lexer::ContextualScanner::new(text).unwrap(),
+            &mut names,
+        );
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let mut tokens = Vec::new();
+        for (tree, node) in parsed.ast.iter() {
+            let Some(token) = parsed.member_names.type_name(tree) else {
+                continue;
+            };
+            let name = match &node.kind {
+                TreeKind::Ident(id) => id.name,
+                TreeKind::Select(select) => {
+                    assert!(!select.is_type_projection);
+                    let qualifier = parsed
+                        .ast
+                        .get(select.qualifier)
+                        .position
+                        .unwrap()
+                        .span()
+                        .range();
+                    assert!(qualifier.end() < token.start());
+                    select.name
+                }
+                _ => panic!("a type-name token belongs only to a path segment"),
+            };
+            assert!(name.is_type());
+            let position = node.position.unwrap();
+            assert_eq!(position.source(), SourceId::from_index(7));
+            assert!(position.span().range().start() <= token.start());
+            assert!(token.end() <= position.span().range().end());
+            let spelling = &text[token.start() as usize..token.end() as usize];
+            assert_eq!(spelling.trim_matches('`'), names.resolve(name.text()));
+            tokens.push((token.start(), spelling));
+        }
+        tokens.sort_by_key(|(start, _)| *start);
+        assert_eq!(
+            tokens.iter().map(|(_, text)| *text).collect::<Vec<_>>(),
+            [
+                "model", "`Café`", "model", "Box", "model", "Item", "model", "Item", "model",
+                "Item"
+            ]
+        );
+        for (tree, node) in parsed.ast.iter() {
+            if matches!(node.kind, TreeKind::AppliedTypeTree(_))
+                || matches!(&node.kind, TreeKind::Ident(id) if id.name.is_term())
+            {
+                assert_eq!(parsed.member_names.type_name(tree), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_type_selector_records_no_invented_token_and_preserves_term_queries() {
+        let text = "class Use(input: model.) { def read: Int = input.member }";
+        let parsed = crate::parse_compilation_unit(
+            SourceText::new(text).unwrap(),
+            SourceId::from_index(7),
+            dotty_lexer::ContextualScanner::new(text).unwrap(),
+            &mut NameInterner::new(),
+        );
+        assert!(parsed.diagnostics.iter().any(|diagnostic| matches!(
+            diagnostic.issue(),
+            crate::ParseIssue::Type(crate::TypeIssue::ExpectedTypeNameAfterDot { .. })
+        )));
+        let selector = parsed
+            .member_names
+            .selection_at(text.find("member").unwrap() as u32)
+            .unwrap();
+        assert_eq!(parsed.member_names.type_name(selector.tree), None);
+        let mut tokens = parsed
+            .ast
+            .iter()
+            .filter_map(|(tree, _)| parsed.member_names.type_name(tree))
+            .map(|r| (r.start(), &text[r.start() as usize..r.end() as usize]))
+            .collect::<Vec<_>>();
+        tokens.sort_by_key(|(start, _)| *start);
+        assert_eq!(
+            tokens.iter().map(|(_, text)| *text).collect::<Vec<_>>(),
+            ["model", "Int"]
+        );
+    }
+
     #[test]
     fn explicit_method_type_identifiers_have_exact_independent_source_ranges() {
         let text =

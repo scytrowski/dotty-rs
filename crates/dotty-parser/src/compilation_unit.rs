@@ -60,7 +60,7 @@ pub struct ParseResult {
     pub root: TreeId<Untyped>,
     /// Recoverable diagnostics collected while constructing the AST.
     pub diagnostics: Vec<ParseDiagnostic>,
-    /// Written bare expression names, selectors, value declaration names and method parameter names from this parse.
+    /// Written expression, declaration and type-reference name tokens from this parse.
     pub member_names: crate::SourceMemberNames,
     /// Shareable syntax ranges for argument-list cursor queries in this source revision.
     pub call_arguments: std::sync::Arc<crate::SourceCallArguments>,

@@ -109,9 +109,13 @@ where
         let Some((name, backquoted)) = self.current_reference_name(namespace) else {
             return Err(QualifiedReferenceError::MissingInitial);
         };
+        let token = self.current().span;
         self.advance();
 
         let mut tree = self.alloc_from(mark, TreeKind::Ident(Ident { name, backquoted }));
+        if namespace == ReferenceNamespace::Type {
+            self.member_names.type_reference(tree, token);
+        }
         while self
             .cursor
             .at(TokenKind::Punctuation(dotty_core::Punctuation::Dot))
@@ -125,6 +129,7 @@ where
             let Some((name, backquoted)) = self.current_reference_name(namespace) else {
                 return Err(QualifiedReferenceError::MissingSegment);
             };
+            let token = self.current().span;
             self.advance();
             tree = self.alloc_from(
                 mark,
@@ -135,6 +140,9 @@ where
                     backquoted,
                 }),
             );
+            if namespace == ReferenceNamespace::Type {
+                self.member_names.type_reference(tree, token);
+            }
         }
 
         Ok(tree)
