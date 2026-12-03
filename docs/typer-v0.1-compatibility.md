@@ -2732,7 +2732,7 @@ source frontend; generic JVM class emission is outside this increment.
 The facade's `ResolvedMemberIndex::type_reference_at` projects canonical symbols,
 owners, exact token ranges, optional source targets, typed roles and owned
 `SourceType` values from completed signatures and committed call evidence.
-The supported syntax is unqualified named/nested applied types in method and
+The supported syntax is unqualified or package-qualified named/nested applied types in method and
 single ordinary primary-constructor parameter signatures, method results,
 completed class-body field annotations and committed ordinary method-local
 annotations, explicit class/method type parameter bounds, and explicit checked method or
@@ -2761,8 +2761,12 @@ there is no new name resolution or inference. Explicit field types survive
 initializer failures. Local annotations require an exact retained source/typed
 binding and matching typed declaration; rolling back the member removes all
 its local occurrences. Missing bodies or typed roots yield no local projection.
-Qualified nested syntax contributes no partial annotation, even when typing
-accepts the underlying program. Inferred placeholders and pattern binders,
+Qualified package-owned types contribute only their terminal class/trait token;
+package prefixes and dots have no occurrence. The original parser name metadata
+supplies exact ranges, including comments and backticks; completed semantic types
+supply canonical identity. Qualifier segments count against the existing walk
+budgets. Aliases, non-package selections and unsupported nested shapes still
+discard the whole annotation, even when the typer accepts the underlying program. Inferred placeholders and pattern binders,
 field-initializer locals and local-method declarations remain outside this view.
 
 Generic class-body field initializers compare class parameters with the matching

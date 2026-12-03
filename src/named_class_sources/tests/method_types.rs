@@ -66,7 +66,7 @@ fn method_type_positions_follow_canonical_formals_and_results() {
 }
 
 #[test]
-fn qualified_names_stay_unindexed_while_curried_simple_annotations_resolve() {
+fn qualified_and_curried_simple_annotations_resolve_only_the_type_name_tokens() {
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
@@ -77,13 +77,14 @@ fn qualified_names_stay_unindexed_while_curried_simple_annotations_resolve() {
     let arena = prepare_bodies(&sources, &mut store, defs, &packages);
     let index =
         ResolvedMemberIndex::build(&sources, &CheckedClassBodies::default(), &arena, &store);
-    for (i, (pos, _)) in text.match_indices("Base").enumerate() {
-        let site = index.method_type_at(caller.source(), pos as u32);
-        if i < 2 {
-            assert!(site.is_none());
-        } else {
-            assert_eq!(site.unwrap().class, model.classes()[0].symbol);
-        }
+    for (pos, token) in text.match_indices("Base") {
+        let site = index.method_type_at(caller.source(), pos as u32).unwrap();
+        assert_eq!(site.class, model.classes()[0].symbol);
+        assert_eq!(site.origin.span().range().start(), pos as u32);
+        assert_eq!(site.origin.span().range().end(), (pos + token.len()) as u32);
+    }
+    for (pos, _) in text.match_indices("model.") {
+        assert!(index.method_type_at(caller.source(), pos as u32).is_none());
     }
 }
 

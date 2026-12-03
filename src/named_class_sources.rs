@@ -542,6 +542,7 @@ mod tests {
     mod own_fields;
     mod parameters;
     mod parent_navigation;
+    mod qualified_types;
     mod receiver_types;
     mod recovered_bodies;
     mod rejected_calls;
