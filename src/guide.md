@@ -2017,7 +2017,51 @@ the contextual type still retains its original binder. Implicit default bounds
 have no written references. Parser name metadata preserves backticks and excludes
 variance markers and comments.
 
-The supported occurrence subset is unqualified and package-qualified named/applied types in completed
+Written unions and intersections expose each named operand through the same
+query, preserving the containing role and each operand's own type. Parentheses,
+`|` and `&` have no symbol occurrence. The complete structural type remains in
+`symbol_info_at`; the index does not create operator declarations or repeat
+conformance checks.
+
+```rust
+use dotty::{parse_source, NamedClassSources, ResolvedMemberIndex,
+    SourceSymbolSignature, SourceTypeKind};
+use dotty::core::{AstArena, Definitions, Packages, SemanticStore, SourceId};
+use dotty::typer::SourceTyper;
+
+let source = SourceId::from_index(7);
+let text = "class A; class B; class Use { def count(x: (A | B)): Int = 1 }";
+let index = {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = parse_source(source, text, Default::default())?.bind(&mut store.names)
+        .name("Use.scala", &mut store, &mut packages)?.into_classes(&store)?;
+    let method = file.classes()[2].methods().next().ok_or("expected count")?;
+    SourceTyper::new(file.ast(), source, file.index(), &mut store, defs, &packages)
+        .complete_symbol(method.symbol)?;
+    let sources = NamedClassSources::new([&file], &store)?;
+    ResolvedMemberIndex::build(&sources, &Default::default(), &AstArena::new(), &store)
+};
+let a = text.find("(A | B)").unwrap() as u32 + 1;
+let b = a + 4;
+let left = index.type_reference_at(source, a).ok_or("expected A")?;
+let right = index.type_reference_at(source, b).ok_or("expected B")?;
+assert_eq!(left.role, right.role);
+assert_eq!(left.ty.as_named().unwrap().name.as_ref(), "A");
+assert_eq!(right.ty.as_named().unwrap().name.as_ref(), "B");
+assert!(index.type_reference_at(source, a + 2).is_none()); // `|`
+let (_, method) = index.symbol_info_at(source, text.find("count").unwrap() as u32)
+    .ok_or("expected method info")?;
+let SourceSymbolSignature::Method { clauses, .. } = &method.signature else {
+    return Err("expected a method signature".into());
+};
+assert!(matches!(clauses[0].parameters[0].ty.kind, SourceTypeKind::Union { .. }));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The supported occurrence subset includes unqualified and package-qualified
+named/applied types, unions, intersections and parentheses in completed
 method and single ordinary primary-constructor signatures, completed class-body
 field annotations, committed ordinary method-local `val`/`var` annotations, explicit class/method
 parameter bounds, and explicit arguments of authenticated checked method calls

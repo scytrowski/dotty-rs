@@ -526,6 +526,7 @@ mod tests {
     }
 
     mod call_bindings;
+    mod compound_types;
     mod constructions;
     mod constructor_parameters;
     mod constructor_types;

@@ -2732,7 +2732,8 @@ source frontend; generic JVM class emission is outside this increment.
 The facade's `ResolvedMemberIndex::type_reference_at` projects canonical symbols,
 owners, exact token ranges, optional source targets, typed roles and owned
 `SourceType` values from completed signatures and committed call evidence.
-The supported syntax is unqualified or package-qualified named/nested applied types in method and
+The supported syntax includes unqualified or package-qualified named/nested
+applied types, unions, intersections and parentheses in method and
 single ordinary primary-constructor parameter signatures, method results,
 completed class-body field annotations and committed ordinary method-local
 annotations, explicit class/method type parameter bounds, and explicit checked method or
@@ -2841,7 +2842,7 @@ references, missing local types, rejected calls and a qualifier edit to another
 package in both URI orders and UTF-8/UTF-16. The pinned Scala 3.9.0 oracle at
 `777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
 artifacts, accepts four controls (all annotation/argument roles, Unicode types,
-a union outside this occurrence view, and the LSP source) and rejects missing
+a nested union, and the LSP source) and rejects missing
 types and a wrong explicit generic operand in both file orders: twelve checks.
 Scala source acceptance and the Rust projection/rollback assertions are separate
 evidence; this adds no source-language or generic JVM emission guarantee.

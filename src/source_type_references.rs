@@ -386,6 +386,38 @@ impl Walk<'_> {
         }
         let origin = node.position.filter(|p| p.source() == self.file.source())?;
         match (&node.kind, self.store.types.try_get(ty)?) {
+            (TreeKind::PhaseSpecific(crate::core::UntypedNode::Parens(parens)), _) => {
+                let inner = parens.inner;
+                annotation_child_range(self.file.ast(), origin, inner)?;
+                // A parenthesized applied constructor still displays the whole
+                // application at its written constructor token.
+                self.visit(inner, ty, display, depth + 1, out)
+            }
+            (
+                TreeKind::PhaseSpecific(crate::core::UntypedNode::InfixOp(infix)),
+                Type::Or { left, right } | Type::And { left, right },
+            ) if display.is_none() => {
+                if self.remaining < 2
+                    || !infix.op.is_type()
+                    || !matches!(
+                        (
+                            self.store.names.try_resolve(infix.op.text()),
+                            self.store.types.try_get(ty)?
+                        ),
+                        (Some("|"), Type::Or { .. }) | (Some("&"), Type::And { .. })
+                    )
+                {
+                    return None;
+                }
+                let (left_tree, right_tree, left, right) = (infix.left, infix.right, *left, *right);
+                let left_range = annotation_child_range(self.file.ast(), origin, left_tree)?;
+                let right_range = annotation_child_range(self.file.ast(), origin, right_tree)?;
+                if left_range.end() >= right_range.start() {
+                    return None;
+                }
+                self.visit(left_tree, left, None, depth + 1, out)?;
+                self.visit(right_tree, right, None, depth + 1, out)
+            }
             (
                 TreeKind::Select(select),
                 Type::TypeRef {
@@ -506,6 +538,22 @@ impl Walk<'_> {
             _ => None,
         }
     }
+}
+
+fn annotation_child_range(
+    ast: &AstArena<Untyped>,
+    parent: SourceSpan,
+    child: TreeId<Untyped>,
+) -> Option<crate::core::TextRange> {
+    let range = ast
+        .try_get(child)?
+        .position
+        .filter(|p| p.source() == parent.source())?
+        .span()
+        .range();
+    let parent = parent.span().range();
+    (!range.is_empty() && parent.start() <= range.start() && range.end() <= parent.end())
+        .then_some(range)
 }
 
 // Validate the original syntax path and its exact recorded terminal token.
