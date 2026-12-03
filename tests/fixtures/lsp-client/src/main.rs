@@ -87,6 +87,37 @@ fn literal_label(value: &dotty::SourceLiteral) -> String {
     }
 }
 
+// Use owned evidence only when the client can present both sides. Projection
+// errors keep the existing fallback; no old TypeId is read from a newer arena.
+fn retained_mismatch_message(types: &dotty::TypeMismatchTypes) -> Option<String> {
+    let actual = types.actual.as_ref().ok()?;
+    let expected = types.expected.as_ref().ok()?;
+    fn has_literal(ty: &dotty::SourceType) -> bool {
+        use dotty::SourceTypeKind as K;
+        match &ty.kind {
+            K::Literal(_) => true,
+            K::Applied {
+                constructor,
+                arguments,
+            } => has_literal(constructor) || arguments.iter().any(has_literal),
+            K::Union { left, right } | K::Intersection { left, right } => {
+                has_literal(left) || has_literal(right)
+            }
+            K::ByName { result } => has_literal(result),
+            K::Repeated { element } => has_literal(element),
+            _ => false,
+        }
+    }
+    if !has_literal(actual) && !has_literal(expected) {
+        return None;
+    }
+    Some(format!(
+        "Expected {}, found {}",
+        type_label(expected),
+        type_label(actual)
+    ))
+}
+
 fn parameter_labels(parameters: &[SourceSignatureParameter]) -> Vec<String> {
     parameters
         .iter()
@@ -553,8 +584,11 @@ impl Workspace {
                 Some(R::ArgumentNonConformance {
                     actual_description,
                     expected_description,
+                    types,
                     ..
-                }) => format!("Expected {expected_description}, found {actual_description}"),
+                }) => retained_mismatch_message(types).unwrap_or_else(|| {
+                    format!("Expected {expected_description}, found {actual_description}")
+                }),
                 Some(R::NamedArgument {
                     reason: N::Unknown(_),
                     ..
@@ -640,6 +674,14 @@ fn render_semantic(report: &dotty::SemanticDiagnostic) -> SourceDiagnostic {
     match &report.issue {
         dotty::SemanticIssue::Typing(error) => {
             use dotty::typer::TyperError;
+            if let Some(message) = error.mismatched_types().and_then(retained_mismatch_message) {
+                return SourceDiagnostic {
+                    code: error.code(),
+                    location: error.location(),
+                    severity: DiagnosticSeverity::Error,
+                    message,
+                };
+            }
             let message = match error.error() {
                 TyperError::AssignmentTargetImmutable { .. } => {
                     "Cannot assign to an immutable value"
