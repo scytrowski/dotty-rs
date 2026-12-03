@@ -5685,3 +5685,234 @@ fn provider_mode_edits_and_repeated_body_failure_preserve_typed_declarations() {
         }
     }
 }
+
+#[test]
+fn literal_signatures_checked_overloads_and_unfinished_calls_refresh_over_stdio() {
+    let model_lines = [
+        "package model",
+        "class Box[T](val value: T)",
+        "class Ops {",
+        " def take(a: 1, b: true, c: 1L, d: 'a'): Int = 1",
+        " def pick(a: Int, b: Boolean, c: 1, d: Int): Int = 1",
+        " def pick(a: Int, b: Boolean, c: 2, d: Boolean): Int = 1",
+        " def one(value: 1): 1 = 1",
+        " def kinds(f: 1.0f, d: 1.0, text: \"Café\\n😀\"): Int = 1",
+        "}",
+    ];
+    let lines = [
+        "package model",
+        "class Use {",
+        " def run(o: Ops): Int = { /* 😀 */ o.take(1, true, 1L, 'a') }",
+        " def good(o: Ops): 1 = o.one(1)",
+        " def make(): Box[1] = new Box[1](1)",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            client.open(provider, &model_lines.join("\r\n"));
+            client.open(consumer, "class Use {}");
+            let text = lines.join("\r\n");
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":5,"character":1}});
+            let width = |s: &str| {
+                if enc == "utf-8" {
+                    s.len()
+                } else {
+                    s.encode_utf16().count()
+                }
+            };
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &text);
+            client.diagnostics(consumer, 2, json!([]));
+            let take_label = "def take(a: 1, b: true, c: 1L, d: 'a'): Int";
+            let at = token_column(enc, model_lines[3], "take(");
+            assert_eq!(
+                client.hover(provider, 3, at)["contents"]["value"],
+                take_label
+            );
+            let at = token_column(enc, model_lines[7], "kinds(");
+            assert_eq!(
+                client.hover(provider, 7, at)["contents"]["value"],
+                "def kinds(f: 1.0f, d: 1.0, text: \"Café\\n\\uD83D\\uDE00\"): Int"
+            );
+            let last = token_column(enc, lines[2], "'a'");
+            let help = client.signature_help(consumer, 2, last);
+            assert_eq!(help["signatures"][0]["label"], take_label);
+            assert_eq!(help["activeParameter"], 3);
+            let boxed = token_column(enc, lines[4], "Box[1]");
+            assert_eq!(
+                client.hover(consumer, 4, boxed)["contents"]["value"],
+                "class Box[1]"
+            );
+            let target = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":consumer},"position":{"line":4,"character":boxed}}),
+            );
+            assert_eq!(target[0]["targetUri"], provider);
+            assert_eq!(target[0]["targetSelectionRange"], range(1, 6, 9));
+            assert_eq!(client.hover(consumer, 4, boxed + 4), Value::Null);
+            let bad = text.replace("o.one(1)", "o.one(2)");
+            client.edit(consumer, 3, whole(), &bad);
+            let line = bad.split("\r\n").nth(3).unwrap();
+            let at = token_column(enc, line, "one(2)") + 4;
+            client.diagnostics(consumer,3,json!([{"range":range(3,at,at+1),"severity":1,"source":"dotty","code":"typer.application_argument_type_mismatch","message":"Expected <literal type>, found <literal type>"}]));
+            assert_eq!(client.hover(consumer, 3, at - 4), Value::Null);
+            assert_eq!(
+                client.signature_help(consumer, 2, last)["signatures"][0]["label"],
+                take_label
+            );
+            client.edit(consumer, 4, whole(), &text);
+            client.diagnostics(consumer, 4, json!([]));
+            for (version, expression, row, label) in [
+                (
+                    5,
+                    "o.pick(1, true, 1, 7)",
+                    4,
+                    "def pick(a: Int, b: Boolean, c: 1, d: Int): Int",
+                ),
+                (
+                    6,
+                    "o.pick(1, true, 2, false)",
+                    5,
+                    "def pick(a: Int, b: Boolean, c: 2, d: Boolean): Int",
+                ),
+            ] {
+                let changed = text.replace("o.take(1, true, 1L, 'a')", expression);
+                client.edit(consumer, version, whole(), &changed);
+                client.diagnostics(consumer, version, json!([]));
+                let line = changed.split("\r\n").nth(2).unwrap();
+                let cursor = token_column(enc, line, expression) + width(expression) - 2;
+                let help = client.signature_help(consumer, 2, cursor);
+                assert_eq!(help["signatures"][0]["label"], label);
+                assert_eq!(help["activeParameter"], 3);
+                let at = token_column(enc, line, "pick(");
+                let target = client.request(
+                    "textDocument/definition",
+                    json!({"textDocument":{"uri":consumer},"position":{"line":2,"character":at}}),
+                );
+                let name = token_column(enc, model_lines[row], "pick(");
+                assert_eq!(target[0]["targetUri"], provider);
+                assert_eq!(
+                    target[0]["targetSelectionRange"],
+                    range(row, name, name + 4)
+                );
+            }
+            for (version, expression, expected) in [
+                (
+                    7,
+                    "o.pick(1, true, 1, ",
+                    Some("def pick(a: Int, b: Boolean, c: 1, d: Int): Int"),
+                ),
+                (8, "o.pick(1, true, 3, ", None),
+                (9, "o.take(1, true, 1L, ", Some(take_label)),
+                (10, "o.take(2, ", None),
+            ] {
+                let changed = text.replace("o.take(1, true, 1L, 'a')", expression);
+                client.edit(consumer, version, whole(), &changed);
+                let Message::Notification(n) = client.receive() else {
+                    panic!("expected parser findings")
+                };
+                assert_eq!(n.method, "textDocument/publishDiagnostics");
+                assert_eq!(n.params["uri"], consumer);
+                assert_eq!(n.params["version"], version);
+                let findings = n.params["diagnostics"].as_array().unwrap();
+                assert!(!findings.is_empty());
+                assert!(
+                    findings
+                        .iter()
+                        .all(|d| d["code"].as_str().unwrap().starts_with("parser."))
+                );
+                let line = changed.split("\r\n").nth(2).unwrap();
+                let help = client.signature_help(
+                    consumer,
+                    2,
+                    token_column(enc, line, expression) + width(expression),
+                );
+                if let Some(label) = expected {
+                    assert_eq!(help["signatures"][0]["label"], label);
+                    assert_eq!(help["activeParameter"], 3);
+                } else {
+                    assert_eq!(help, Value::Null);
+                }
+            }
+            client.edit(consumer, 11, whole(), &text);
+            client.diagnostics(consumer, 11, json!([]));
+            assert_eq!(
+                client.signature_help(consumer, 2, last)["signatures"][0]["label"],
+                take_label
+            );
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn provider_literal_edits_and_rejected_bodies_keep_declarations_and_independent_client_calls() {
+    let lines = [
+        "package model",
+        "class Box[T]",
+        "class Ops {",
+        " def chosen(value: 1): 1 = 1",
+        " def shape(value: Box[1]): Int = 1",
+        " def text(value: \"Café\\n😀\"): Int = 1",
+        " def other(): Int = 7",
+        "}",
+    ];
+    let caller = "package model\r\nclass Use { def run(o: Ops): Int = o.other() }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let original = lines.join("\r\n");
+            client.open(provider, &original);
+            client.open(consumer, caller);
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":7,"character":1}});
+            let at = token_column(enc, lines[3], "chosen(");
+            let snapshot = client.hover(provider, 3, at);
+            let changed = original
+                .replace("chosen(value: 1): 1 = 1", "chosen(value: 2): 2 = 2")
+                .replace("Box[1]", "Box[2]")
+                .replace("Café\\n😀", "different");
+            client.edit(provider, 2, whole(), &changed);
+            client.diagnostics(provider, 2, json!([]));
+            assert_eq!(
+                client.hover(provider, 3, at)["contents"]["value"],
+                "def chosen(value: 2): 2"
+            );
+            let boxed = token_column(enc, lines[4], "Box[1]");
+            assert_eq!(
+                client.hover(provider, 4, boxed)["contents"]["value"],
+                "class Box[2]"
+            );
+            let string = token_column(enc, lines[5], "text(");
+            assert_eq!(
+                client.hover(provider, 5, string)["contents"]["value"],
+                "def text(value: \"different\"): Int"
+            );
+            let broken = changed.replace("chosen(value: 2): 2 = 2", "chosen(value: 2): 2 = 1");
+            client.edit(provider, 3, whole(), &broken);
+            let line = broken.split("\r\n").nth(3).unwrap();
+            let rhs = token_column(enc, line, "= 1") + 2;
+            client.diagnostics(provider,3,json!([{"range":range(3,rhs,rhs+1),"severity":1,"source":"dotty","code":"typer.expected_expression_type_mismatch","message":"Expression does not conform to the expected type"}]));
+            assert_eq!(
+                client.hover(provider, 3, at)["contents"]["value"],
+                "def chosen(value: 2): 2"
+            );
+            let other = token_column(enc, caller.split("\r\n").nth(1).unwrap(), "other(");
+            assert_eq!(
+                client.hover(consumer, 1, other)["contents"]["value"],
+                "def other(): Int"
+            );
+            client.edit(provider, 4, whole(), &changed);
+            client.diagnostics(provider, 4, json!([]));
+            client.edit(provider, 5, whole(), &original);
+            client.diagnostics(provider, 5, json!([]));
+            assert_eq!(client.hover(provider, 3, at), snapshot);
+            client.shutdown();
+        }
+    }
+}
