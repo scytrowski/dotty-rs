@@ -153,6 +153,9 @@ impl SourceDiagnostic {
             TyperError::ExpectedExpressionTypeMismatch { .. } => {
                 "Expression does not conform to the expected type".into()
             }
+            TyperError::ExpectedExpressionConformanceUnsupported { .. } => {
+                "Cannot check expression conformance for these types".into()
+            }
             _ => error.to_string(),
         };
         Self {

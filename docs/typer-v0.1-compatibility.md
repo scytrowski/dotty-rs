@@ -2765,18 +2765,29 @@ Qualified nested syntax contributes no partial annotation, even when typing
 accepts the underlying program. Inferred placeholders and pattern binders,
 field-initializer locals and local-method declarations remain outside this view.
 
-These queries do not extend generic field-initializer conformance. The canonical
-class-parameter annotation can remain available when comparing the constructor's
-copy of that parameter reports `ExpectedExpressionConformanceUnsupported`.
-The generic shadowing regression observes this typed boundary while verifying
-that an independent generic method still commits its local annotation.
+Generic class-body field initializers compare class parameters with the matching
+primary-constructor copies through the store's registered parameter order.
+Typed RHS references retain executable constructor formals. Inferred field
+signatures rebind those copies to class parameters, including in supported
+nested applied types, so receiver substitution specializes an inferred field
+on `Box[Int]` to `Int`. Different ordinals, unrelated classes and shadowing
+method parameters remain distinct; no name-based equivalence or general bound
+inference is introduced. Failed initializers preserve completed field signatures
+and independent committed methods.
+
+An undecidable expected-type comparison keeps
+`ExpectedExpressionConformanceUnsupported` and its nested `TypeRelationError`.
+It has code `typer.expected_expression_conformance_unsupported`, independently
+of the mismatch category, and `typer_error_span` locates the checked expression
+in the original source. Missing, foreign or unpositioned trees retain the ADT
+without a location. Rendering is optional and reads no rolled-back type slots.
 
 The focused Scala 3.9.0 check used revision
 `777528f19a58e794c9954a42f433373472ec57f8` and manifest-verified compiler
 artifacts. Both file orders accepted nested value annotations, the shadowed
 class/method parameter example, and qualified nested annotations. Both rejected
 a wrong field initializer and a missing local type. Scala acceptance does not
-turn the explicitly documented Rust typing/projection boundaries into successes.
+extend the remaining Rust typing/projection boundaries.
 The standalone `value_annotation_api` tests additionally keep owned snapshots
 across type edits, failed members and repair, with a same-named decoy declaration.
 

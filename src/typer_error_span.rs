@@ -28,7 +28,8 @@ enum ErrorSite {
 ///   application identifies its written function and type arguments.
 /// - Constructor bound violations identify the written type argument, or the
 ///   whole call when the constructor arguments were inferred.
-/// - Expected expression type mismatches identify the checked expression.
+/// - Expected expression type mismatches and unsupported conformance checks
+///   identify the checked expression.
 ///   Local value type mismatches identify the initializer.
 /// - [`TyperError::UnsupportedExpression`] identifies the whole expression
 ///   reported by the typer in the original untyped AST.
@@ -70,6 +71,9 @@ pub fn typer_error_span_with<'a>(
             source, tree_index, ..
         }
         | TyperError::ExpectedExpressionTypeMismatch {
+            source, tree_index, ..
+        }
+        | TyperError::ExpectedExpressionConformanceUnsupported {
             source, tree_index, ..
         }
         | TyperError::UnsupportedExpression {
@@ -284,6 +288,63 @@ mod tests {
         .into_session(&mut store.names);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         parsed.ast
+    }
+
+    #[test]
+    fn unsupported_expression_conformance_keeps_its_original_adt_and_authenticated_site() {
+        let source = SourceId::from_index(7);
+        let text = "class Box[A, B](x: A, y: B) { val value: A = y }";
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut ast = parse_ast(text, source, &mut store);
+        let foreign = parse_ast(text, SourceId::from_index(8), &mut store);
+        let tree = ast
+            .iter()
+            .find_map(|(tree, node)| match &node.kind {
+                TreeKind::ValDef(value) if value.rhs.is_some() => Some((tree, value.rhs.unwrap())),
+                _ => None,
+            })
+            .unwrap()
+            .1;
+        let error = || TyperError::ExpectedExpressionConformanceUnsupported {
+            source,
+            tree_index: tree.index(),
+            actual: defs.int,
+            expected: defs.boolean,
+            error: Box::new(crate::typer::TypeRelationError::UnsupportedType {
+                found: defs.int,
+                expected: defs.boolean,
+            }),
+        };
+        let report = crate::ReportedTyperError::from_typer(error(), |_| Some(&ast));
+        let span = report.location().unwrap().span().range();
+        assert_eq!(&text[span.start() as usize..span.end() as usize], "y");
+        assert_eq!(
+            report.code(),
+            Some("typer.expected_expression_conformance_unsupported")
+        );
+        assert!(
+            matches!(report.error(), TyperError::ExpectedExpressionConformanceUnsupported { error, .. }
+            if matches!(**error, crate::typer::TypeRelationError::UnsupportedType { found, expected } if found == defs.int && expected == defs.boolean))
+        );
+        assert_eq!(
+            report.render().message,
+            "Cannot check expression conformance for these types"
+        );
+        for available in [None, Some(&foreign)] {
+            let report = crate::ReportedTyperError::from_typer(error(), |_| available);
+            assert_eq!(report.source(), Some(source));
+            assert_eq!(report.location(), None);
+        }
+        ast.get_mut(tree).position = None;
+        assert_eq!(typer_error_span(&error(), &ast), None);
+        let mut outside = error();
+        if let TyperError::ExpectedExpressionConformanceUnsupported { tree_index, .. } =
+            &mut outside
+        {
+            *tree_index = u32::MAX;
+        }
+        assert_eq!(typer_error_span(&outside, &ast), None);
     }
 
     #[test]
