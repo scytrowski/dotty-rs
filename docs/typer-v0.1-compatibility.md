@@ -3157,15 +3157,17 @@ Original IDs cannot be used to recover discarded state: rollback can reuse
 their slots. Evidence must be captured before that rollback, not reconstructed
 from an old error ID afterward.
 
-`ApplicationArgumentTypeMismatch`, `ExpectedExpressionTypeMismatch`, and each
+`ApplicationArgumentTypeMismatch`, `ExpectedExpressionTypeMismatch`, the
+specialized condition/return/local-initializer variants described below, and each
 `OverloadRejection::ArgumentNonConformance` carry the pair. The typer and
 reported facade errors expose `mismatched_types()` without allocation or arena
 access. Overload failure as a whole returns `None`; its candidates retain their
 own comparisons and existing written/formal ordinals. Candidate reasons are
 captured when retained after the overload set fails. Generic inference moves
 an already captured error pair rather than recapturing discarded type slots.
-Specialized condition, return, assignment and unsupported-conformance errors
-remain outside this getter's subset. Optional legacy descriptions and library
+Assignment-target failures, branch joins and unsupported-conformance errors
+remain outside this getter's subset. An assignment RHS mismatch already uses
+`ExpectedExpressionTypeMismatch`. Optional legacy descriptions and library
 default messages stay available; formatting is a compiler/LSP decision.
 
 Unit regressions force type-slot reuse after rollback and retain the original
@@ -3188,3 +3190,49 @@ argument, field, result, overload-set and nested applied-type mismatches in both
 file orders: sixteen checks. Scala acceptance is separate evidence from Rust's
 rollback, ownership, ID, diagnostic-range and revision assertions. This API
 change adds no source-language acceptance, conformance or JVM lowering rule.
+
+### Specialized condition, return and local-initializer evidence
+
+`IfConditionTypeMismatch`, `WhileConditionTypeMismatch`,
+`ReturnExpressionTypeMismatch` and `LocalValueTypeMismatch` retain the same
+`TypeMismatchTypes` through `mismatched_types()`. Condition and explicit-value
+return adapters move the already captured pair without re-reading discarded
+IDs. Bare returns capture canonical `Unit` against the declared result. Local
+`val`/`var` initializers capture their adapted type and annotation before the
+enclosing attempt restores allocations, scopes and typed mappings. Their
+original variants, source/tree identities and actual/expected IDs remain intact.
+The new public `types` field is required for downstream manual construction.
+
+The four stable categories are `typer.if_condition_type_mismatch`,
+`typer.while_condition_type_mismatch`, `typer.return_expression_type_mismatch`
+and `typer.local_value_type_mismatch`. Facade reports retain codes, enclosing
+class/member ownership and views after arena release, even without an AST.
+Locations still validate the original condition, return value/bare return, or
+local initializer. Missing/unpositioned children and wrong-source trees do not
+produce guessed ranges. Unsupported relations keep their typed causes and
+remain separate from a proven mismatch and from a failed type projection.
+Library default formatting remains optional; the LSP fixture chooses messages
+from the typed views.
+
+Unit regressions include transient union condition types, forced discarded-slot
+reuse, retry stability, explicit and bare returns, literal local `val`/`var`
+initializers, applied literal arguments and unsupported parameter relations.
+Facade tests retain ownership, codes and comparisons with original, foreign or
+absent trees. The sole-dependency compiler fixture covers all four variants,
+the existing assignment RHS path, exact spans, canonical provider identity,
+independent calls, failed-local absence, repair and readable old snapshots in
+both source orders. LSP stdio tests cover consumer errors and repairs, provider
+errors and partial repair, changing `Box[2]` to `Box[1]`, surviving declarations
+and independent calls in both URI orders and UTF-8/UTF-16 with CRLF, non-BMP text
+and an accented local name. Two inline JVM control expectations gain only the
+new owned evidence in their error detail; rejection categories and original
+IDs remain unchanged. Revision-specific oracle reports are not regenerated.
+
+A focused Scala 3.9.0 oracle at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts and the real standard library, rejects each consumer's condition,
+explicit/bare/literal return, local `val`/`var`, assignment RHS and applied-local
+mismatch and accepts its repaired source in both file orders: thirty-six checks.
+This verifies source acceptance independently of Rust's typed-error payloads,
+rollback, ownership, range validation and edit tests. No source-language,
+conformance or JVM lowering rule changes in this increment.
