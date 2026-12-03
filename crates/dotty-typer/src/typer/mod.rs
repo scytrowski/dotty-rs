@@ -502,6 +502,13 @@ impl<'a> SourceTyper<'a> {
     /// A root already produced by field inference in this driver is reused. When only
     /// the field type survives from an earlier driver, this driver types the RHS anew.
     /// Failure rolls back both completion and expression typing.
+    ///
+    /// Generic class parameters and their primary-constructor copies use the
+    /// correspondence registered in the semantic store. The typed RHS retains
+    /// executable formal identities; inferred field signatures use class-owned
+    /// parameters, including inside supported applied types, so later receiver
+    /// substitution can specialize them. Unrelated or shadowing parameters do
+    /// not become equal merely because their names or bounds match.
     pub fn type_field_initializer(&mut self, field: SymbolId) -> Result<TreeId<Typed>, TyperError> {
         let (rhs, context) = self.field_initializer_and_context(field)?;
         self.run_expression_transaction(|typer, journal, mappings| {
@@ -1286,6 +1293,8 @@ mod tests {
     // exposing a production mutable accessor.
     mod application_function;
     mod explicit_application;
+    #[path = "generic_field_initializers.rs"]
+    mod generic_field_initializers;
     mod generic_named;
     #[path = "issue_2076_product2_recovery.rs"]
     mod issue_2076_product2_recovery;

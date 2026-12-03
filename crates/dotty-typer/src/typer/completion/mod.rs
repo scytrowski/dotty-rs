@@ -334,6 +334,9 @@ impl SourceTyper<'_> {
             self.type_value_expression_inner(rhs, context, info_journal, &mut new_mappings)?;
         let rhs_type = self.typed_arena.get(typed_rhs).ty;
         let inferred = self.widen_expression_type_journaled(rhs_type, info_journal, 0)?;
+        // Keep executable formals in the RHS, but class-owned parameters in
+        // the field signature so receiver substitution can specialize it.
+        let inferred = self.inferred_field_type_in_class(field, inferred, field_tree)?;
         if !self.is_valid_inferred_value_type(inferred) {
             return Err(TyperError::InvalidInferredFieldType {
                 field,
@@ -370,6 +373,49 @@ impl SourceTyper<'_> {
             .symbols
             .set_info(field, SymbolInfo::Complete(inferred));
         Ok(inferred)
+    }
+
+    fn inferred_field_type_in_class(
+        &mut self,
+        field: SymbolId,
+        inferred: TypeId,
+        tree: TreeId<Untyped>,
+    ) -> Result<TypeId, TyperError> {
+        let Some(class) = self.store.symbols.owner(field) else {
+            return Ok(inferred);
+        };
+        let Some(primary) = self.store.source_primary_constructor(class) else {
+            return Ok(inferred);
+        };
+        let Some(parameters) = self.store.source_class_type_parameters(class) else {
+            return Ok(inferred);
+        };
+        let pairs = primary
+            .type_parameters
+            .iter()
+            .copied()
+            .zip(parameters.iter().map(|parameter| parameter.symbol))
+            .collect::<Vec<_>>();
+        if pairs.is_empty() {
+            return Ok(inferred);
+        }
+        let substitutions = pairs
+            .into_iter()
+            .map(|(constructor, class)| {
+                let replacement = self.store.types.alloc(Type::TypeRef {
+                    prefix: self.definitions.no_prefix,
+                    target: TypeRefTarget::Symbol(class),
+                });
+                (constructor, replacement)
+            })
+            .collect::<Vec<_>>();
+        dotty_core::types::substitute_type_symbols(self.store, inferred, &substitutions).map_err(
+            |error| TyperError::TypeRebinding {
+                source: self.source,
+                tree_index: tree.index(),
+                error,
+            },
+        )
     }
 
     pub(super) fn with_inferred_field_type<T>(

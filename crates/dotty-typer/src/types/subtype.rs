@@ -208,6 +208,10 @@ impl SourceTyper<'_> {
     /// Conformance uses [`Self::is_subtype`], including bounded rules for
     /// `Or` types created by expression joins. Implicit conversions and
     /// numeric adaptations are intentionally absent.
+    /// Source primary-constructor type parameter copies compare as their
+    /// corresponding class parameters using the store's registered declaration
+    /// order. This does not equate unrelated parameters with the same name or
+    /// infer additional relationships from their bounds.
     pub fn conforms(&mut self, found: TypeId, expected: TypeId) -> Result<bool, TypeRelationError> {
         self.is_subtype(found, expected)
     }
@@ -299,6 +303,38 @@ impl<'typer, 'store> TypeRelation<'typer, 'store> {
         result
     }
 
+    // Naming explicitly records this correspondence. Do not recover it from
+    // spelling, symbol allocation order, or a method's own Poly binder.
+    fn canonical_source_type_parameter(&self, symbol: SymbolId) -> SymbolId {
+        let store = &self.typer.store;
+        let Some(constructor) = store.symbols.get(symbol).owner else {
+            return symbol;
+        };
+        if !store.symbols.contains(constructor) {
+            return symbol;
+        }
+        let Some(class) = store.symbols.owner(constructor) else {
+            return symbol;
+        };
+        let Some(primary) = store.source_primary_constructor(class) else {
+            return symbol;
+        };
+        if primary.constructor != constructor {
+            return symbol;
+        }
+        let Some(parameters) = store.source_class_type_parameters(class) else {
+            return symbol;
+        };
+        if parameters.len() != primary.type_parameters.len() {
+            return symbol;
+        }
+        primary
+            .type_parameters
+            .iter()
+            .position(|&parameter| parameter == symbol)
+            .map_or(symbol, |index| parameters[index].symbol)
+    }
+
     fn is_subtype_inner(
         &mut self,
         found: TypeId,
@@ -320,7 +356,9 @@ impl<'typer, 'store> TypeRelation<'typer, 'store> {
         if let (Some(found_parameter), Some(expected_parameter)) =
             (found_parameter, expected_parameter)
         {
-            if found_parameter == expected_parameter {
+            if self.canonical_source_type_parameter(found_parameter)
+                == self.canonical_source_type_parameter(expected_parameter)
+            {
                 // Type-parameter symbols are canonical declaration identities.
                 // Their prefixes are not independent nominal types and may
                 // contain the recursive generic parent view being checked.
@@ -1372,6 +1410,14 @@ impl<'typer, 'store> TypeRelation<'typer, 'store> {
                     target: TypeRefTarget::Symbol(right_symbol),
                 },
             ) => {
+                if self.typer.store.symbols.contains(left_symbol)
+                    && self.typer.store.symbols.contains(right_symbol)
+                    && self.typer.store.symbols.get(left_symbol).kind == SymbolKind::TypeParameter
+                    && self.typer.store.symbols.get(right_symbol).kind == SymbolKind::TypeParameter
+                {
+                    return Ok(self.canonical_source_type_parameter(left_symbol)
+                        == self.canonical_source_type_parameter(right_symbol));
+                }
                 if left_symbol != right_symbol {
                     return Ok(false);
                 }

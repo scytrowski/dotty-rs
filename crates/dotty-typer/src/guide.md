@@ -90,6 +90,17 @@ resolver contract. Loading class files, discovering JDK modules, and decoding
 TASTy remain adapter responsibilities. Signature completion, expression typing,
 whole-class checking, and producer support have different supported subsets.
 
+`SourceTyper::type_field_initializer` also checks generic class-body fields such
+as `class Box[T](x: T) { val value: T = x; val inferred = x }`. The store's
+registered primary-constructor parameter order connects executable parameter
+copies to their class declarations. RHS trees retain the original constructor
+formals; inferred field signatures use class-owned type parameters, including
+inside supported applied types, so a later `Box[Int]` receiver specializes the
+field to `Int`. This does not equate unrelated or shadowing parameters or add
+general inference from parameter bounds. Failure preserves earlier committed
+work and rolls back the failed initializer. These frontend contracts do not
+establish generic JVM emission support.
+
 Each [`TypedLocalBinding`] in [`TypedSourceOutput::local_bindings`] identifies
 the original file and declaration tree, its typed declaration, its symbol and
 its block scope. Resolve the written name against that file’s original parse.
