@@ -960,10 +960,11 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// including nested wrappers and If conditions/branches. The source/typed wrapper,
 /// TypeTree and canonical callee category are authenticated; TASTy retains TYPED
 /// while JVM instructions, result width and stack usage remain unchanged.
-/// Int match arguments admit ordered exact signed literal cases with optional
+/// Int match arguments admit ordered exact signed literal or nested literal-alternative cases with optional
 /// Boolean guards and a final unguarded plain wildcard. A false guard continues
 /// at the next case; a selected body skips all remaining cases. Repeated literals
-/// and nested bounded matches retain source identity and ordering. The existing
+/// and nested bounded matches retain source identity and ordering. Alternative
+/// hits share one guard/body, and a false guard skips the entire case. The existing
 /// node/depth/output limits bound case lists. Boolean argument matches retain
 /// their two-case contract; other patterns and selector families remain excluded.
 /// Preserve

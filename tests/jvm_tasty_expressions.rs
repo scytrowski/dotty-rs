@@ -473,3 +473,6 @@ mod int_match_call_arguments;
 
 #[path = "support/multi_int_match_call_arguments.rs"]
 mod multi_int_match_call_arguments;
+
+#[path = "support/int_alternative_call_arguments.rs"]
+mod int_alternative_call_arguments;

@@ -327,7 +327,7 @@ impl Validator<'_, '_> {
     // Return irrefutability and a two-bit Boolean coverage summary obtained
     // during the same authenticated, budgeted traversal (false=1, true=2).
     #[allow(clippy::too_many_arguments)]
-    fn validate_case_pattern(
+    pub(super) fn validate_case_pattern(
         &mut self,
         source_id: TreeId<Untyped>,
         typed_id: TreeId<Typed>,

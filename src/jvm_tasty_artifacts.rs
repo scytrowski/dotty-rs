@@ -255,22 +255,24 @@ pub fn emit_paired_jvm_tasty_class(
 /// Block/local/nested-call arguments and other Match shapes remain excluded.
 /// Boolean match arguments retain two opposite unguarded literals, or a literal
 /// with an optional guard and final unguarded plain wildcard. Int selectors admit
-/// one or more exact signed Int literal cases, each with an optional Boolean guard,
+/// ordered exact signed literal or nested literal-alternative cases with optional Boolean guards,
 /// and a final unguarded plain wildcard. Repeated literals retain source order.
+/// All alternative hits enter one guard/body; a false guard skips the entire case.
 /// Bounded selectors, guards and bodies may contain nested Int/Boolean matches.
 /// A guard runs only on a pattern hit; mismatch and false-guard edges reach the
 /// next case, including a repeated literal. Selected bodies share one result join.
-/// TASTy retains original patterns/order/guards. The JVM audit
+/// TASTy retains original patterns/order/guards and nested ALTERNATIVE nodes.
+/// Parentheses within alternative patterns retain their source bindings. The JVM audit
 /// checks all signed Int bits and push widths, selector slots, branches/joins and
 /// stack/local bounds. Int matches without a wildcard, guarded final
-/// wildcards, binders, alternatives and typed/parenthesized patterns remain excluded.
+/// wildcards, binders, typed patterns and parenthesized standalone literal patterns remain excluded.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val mask: Int = 255;
-///       def send(x: Double,target: Sink): Double = target.accept((((mask & 1): Int) match {case 1 if true => (x: Double); case 0 if false => 4.9e-324; case 0 => -0.0d; case _ => x}): Double)}";
+///       def send(x: Double,target: Sink): Double = target.accept((((mask & 1): Int) match {case (1 | 3) | 5 if true => (x: Double); case 0 | 0 if false => 4.9e-324; case 0 | 2 => -0.0d; case _ => x}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
