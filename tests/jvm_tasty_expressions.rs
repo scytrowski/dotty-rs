@@ -482,3 +482,6 @@ mod long_match_call_arguments;
 
 #[path = "support/floating_match_call_arguments.rs"]
 mod floating_match_call_arguments;
+
+#[path = "support/typed_match_fallbacks.rs"]
+mod typed_match_fallbacks;
