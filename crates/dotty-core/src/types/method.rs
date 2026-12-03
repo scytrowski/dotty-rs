@@ -17,11 +17,12 @@ pub struct MethodParam {
     pub ty: TypeId,
     /// Whether this parameter is erased from runtime argument passing.
     pub erased: bool,
-    /// Whether this is a JVM `ACC_VARARGS` trailing array parameter (Java
-    /// `T... xs`). Without this, `void f(String... xs)` and
-    /// `void f(String[] xs)` would lower to the exact same `MethodParam` and
-    /// become semantically indistinguishable, even though only the former
-    /// permits call sites to pass loose trailing arguments.
+    /// Whether this is a repeated formal. For canonical source Scala `T*`,
+    /// `ty` is the element type; its parameter symbol keeps `Type::Repeated`.
+    /// Binary Java adapters use this flag for the trailing `ACC_VARARGS` array
+    /// parameter, retaining the array type in `ty`. A plain array parameter
+    /// leaves the flag false. The flag preserves that distinction without
+    /// implementing argument packing or sequence adaptation.
     pub varargs: bool,
 }
 

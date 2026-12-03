@@ -48,7 +48,8 @@ fn parameter_labels(parameters: &[SourceSignatureParameter]) -> Vec<String> {
             } else {
                 ""
             };
-            format!("{}: {}{default}", p.name, type_label(&p.ty))
+            let repeated = if p.varargs { "*" } else { "" };
+            format!("{}: {}{repeated}{default}", p.name, type_label(&p.ty))
         })
         .collect()
 }

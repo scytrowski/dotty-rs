@@ -646,6 +646,15 @@ fn capture_candidate_signature(
     else {
         return None;
     };
+    // Retaining a declaration with a repeated formal does not certify
+    // sequence adaptation or an unfinished repeated application.
+    if clauses
+        .iter()
+        .flat_map(|c| c.parameters.iter())
+        .any(|p| p.varargs)
+    {
+        return None;
+    }
     let substitution = match instantiation {
         Some(CandidateSubstitution::Checked(e)) => {
             Some((e.binder, e.callable, e.arguments.as_ref(), e.origin))

@@ -1,6 +1,6 @@
 use super::*;
 
-fn probe(
+pub(super) fn probe(
     provider: &str,
     expression: &str,
     receiver: &str,
