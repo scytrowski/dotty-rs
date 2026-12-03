@@ -71,20 +71,33 @@ impl ArgumentAudit<'_> {
                 let Some(TreeKind::CaseDef(case)) = self.ast.try_get(case).map(|n| &n.kind) else {
                     return Err("match argument has no canonical case".into());
                 };
-                let Some(TreeKind::Literal(literal)) =
-                    self.ast.try_get(case.pattern).map(|n| &n.kind)
-                else {
-                    return Err("match argument has no Boolean literal pattern".into());
+                let pattern = self
+                    .ast
+                    .try_get(case.pattern)
+                    .ok_or("stale match argument pattern")?;
+                let value = match &pattern.kind {
+                    TreeKind::Literal(literal) => {
+                        let dotty_core::Constant::Boolean(value) = literal.value else {
+                            return Err("match argument has a non-Boolean pattern".into());
+                        };
+                        Some(value)
+                    }
+                    TreeKind::Ident(ident)
+                        if cases.len() == 1
+                            && !ident.backquoted
+                            && ident.name.is_term()
+                            && self.store.names.try_resolve(ident.name.text()) == Some("_") =>
+                    {
+                        None
+                    }
+                    _ => return Err("match argument has an unsupported pattern".into()),
                 };
-                let dotty_core::Constant::Boolean(value) = literal.value else {
-                    return Err("match argument has a non-Boolean pattern".into());
-                };
-                if case.guard.is_some() {
-                    return Err("match argument has a guard".into());
+                if case.guard.is_some() && cases.len() == 1 {
+                    return Err("match argument has a guarded final case".into());
                 }
-                cases.push((value, case.body));
+                cases.push((value, case.body, case.guard));
             }
-            if cases[0].0 == cases[1].0 {
+            if cases[1].0.is_some() && (cases[0].0 == cases[1].0 || cases[0].2.is_some()) {
                 return Err("match argument is not exhaustive".into());
             }
             let selector = self.take(matched.selector, &JvmType::Boolean, pc, depth + 1)?;
@@ -111,12 +124,27 @@ impl ArgumentAudit<'_> {
             take_factory_call_opcode(
                 self.code,
                 pc,
-                if cases[0].0 { 0x04 } else { 0x03 },
+                if cases[0].0.ok_or("match prefix is not a literal")? {
+                    0x04
+                } else {
+                    0x03
+                },
                 "match pattern constant",
             )?;
             let branch_pc = *pc;
             take_factory_call_opcode(self.code, pc, 0xa0, "match pattern if_icmpne")?;
             let next = take_factory_branch_target(self.code, pc, branch_pc)?;
+            let guard_peak = if let Some(guard) = cases[0].2 {
+                let peak = self.take(guard, &JvmType::Boolean, pc, depth + 2)?;
+                let guard_pc = *pc;
+                take_factory_call_opcode(self.code, pc, 0x99, "match guard ifeq")?;
+                if take_factory_branch_target(self.code, pc, guard_pc)? != next {
+                    return Err("match guard differs from canonical fallback target".into());
+                }
+                peak
+            } else {
+                0
+            };
             let first_peak = self.take_case_body(cases[0].1, expected, pc, depth + 2)?;
             let goto_pc = *pc;
             take_factory_call_opcode(self.code, pc, 0xa7, "match result goto")?;
@@ -129,7 +157,11 @@ impl ArgumentAudit<'_> {
                 return Err("match join differs from canonical target".into());
             }
             self.next_local = slot;
-            return Ok(selector.max(2).max(first_peak).max(last_peak));
+            return Ok(selector
+                .max(2)
+                .max(guard_peak)
+                .max(first_peak)
+                .max(last_peak));
         }
         if let TreeKind::Typed(ascription) = &node.kind {
             let category = match expected {

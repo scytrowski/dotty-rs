@@ -1,5 +1,9 @@
 # Exhaustive Boolean matches in primitive call arguments
 
+This document records the original unguarded-literal increment and its evidence.
+The [guarded/wildcard follow-up](jvm-guarded-match-call-arguments.md) extends the
+current argument subset while preserving these original guarantees.
+
 Base main: `64b585056a`. Reference Scala 3.9.0 revision
 `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0, JVM major 65.
 
@@ -29,9 +33,9 @@ TASTy retains original ordered MATCH/CASEDEF/literal nodes, without a synthetic
 wildcard. Existing one/two-argument, receiver, caller-formal and result restrictions
 remain in force, including Unit call results with primitive operands.
 
-Guards, binders, alternatives, wildcard/default cases, non-Boolean selectors,
+The original increment excluded guards, binders, alternatives, wildcard/default cases, non-Boolean selectors,
 partial or repeated coverage, source locals/general blocks, returns and nested calls in
-arguments remain excluded. This increment does not expand general match support.
+arguments. General match support is unchanged.
 Canonical session identity, source/typed bindings and source spans remain mandatory;
 validation is read-only and failure publishes no artifacts.
 
