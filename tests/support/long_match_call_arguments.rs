@@ -60,3 +60,35 @@ fn long_match_arguments_preserve_full_width_patterns_alternatives_and_guards() {
         .collect();
     assert_eq!(values, [0, i64::MIN]);
 }
+
+#[test]
+fn long_match_arguments_compose_across_results_receivers_and_slots() {
+    for (ty, _, _) in super::if_call_arguments::TYPES {
+        for expression in [
+            SIMPLE.to_owned(),
+            "(4294967297L:Long) match {case 4294967297L => this.seed;case _ => value}".to_owned(),
+            "(x:Long) match {case 0L if flag => value;case -9223372036854775808L => this.seed;case _ => value}".to_owned(),
+            "(if (flag) 0L else x) match {case (0L) | (-1L) if other => this.seed;case (4294967296L | 1L) => value;case _ => this.seed}".to_owned(),
+            format!("(if (other) ({SIMPLE}) else value):{ty}"),
+            format!("(x match {{case 0L | 1L => 4294967296L;case _ => x}}) match {{case 4294967296L | -1L if (x match {{case 0L | 1L if flag => other;case _ => flag}}) => ({SIMPLE});case _ => value}}"),
+        ] {
+            for injected in [false,true] {
+                for style in 0..6 {
+                    let text=source(ty,&expression,injected,style);
+                    let output=emit(&text);let again=emit(&text);
+                    for (left,right) in output.classes().iter().zip(again.classes()) {
+                        assert_eq!(left.classfile_bytes(),right.classfile_bytes());
+                        assert_eq!(left.tasty_bytes(),right.tasty_bytes());
+                    }
+                }
+            }
+        }
+        let text = source(ty, SIMPLE, false, 0)
+            .replace(
+                &format!("def accept(b: {ty}): {ty} = b"),
+                &format!("def accept(b: {ty}): Unit = {{}}"),
+            )
+            .replace(&format!("target: Target): {ty}"), "target: Target): Unit");
+        emit(&text);
+    }
+}

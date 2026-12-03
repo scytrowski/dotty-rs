@@ -16,7 +16,7 @@ pub(super) struct ArgumentAudit<'a> {
     pub parameters: &'a [JvmParameterLocal],
     pub remaining: usize,
     // The local layout contains only this/formals in this bounded call shape.
-    // Match selectors reserve one slot after evaluating their selector, release
+    // Match selectors reserve their primitive width after evaluating their selector, release
     // it after all bodies, and retain the high-water mark across sibling arms.
     pub next_local: u16,
     pub max_locals: u16,
@@ -24,10 +24,11 @@ pub(super) struct ArgumentAudit<'a> {
 
 impl ArgumentAudit<'_> {
     // The caller charged the root pattern. Charge each descendant before
-    // following it, and flatten only authenticated Int literals in source order.
-    fn collect_int_alternatives(
+    // following it, and flatten only authenticated Int/Long literals in source order.
+    fn collect_integer_alternatives(
         &mut self,
         pattern: TreeId<Typed>,
+        family: dotty_core::TypeId,
         depth: usize,
         values: &mut Vec<dotty_core::Constant>,
     ) -> Result<(), String> {
@@ -37,13 +38,16 @@ impl ArgumentAudit<'_> {
         let node = self.ast.try_get(pattern).ok_or("stale match alternative")?;
         match &node.kind {
             TreeKind::Literal(literal)
-                if matches!(literal.value, dotty_core::Constant::Int(_))
+                if ((family == self.definitions.int
+                    && matches!(literal.value, dotty_core::Constant::Int(_)))
+                    || (family == self.definitions.long
+                        && matches!(literal.value, dotty_core::Constant::Long(_))))
                     && matches!(self.store.types.try_get(node.ty), Some(Type::Constant(value)) if *value == literal.value) =>
             {
                 values.push(literal.value.clone());
             }
             TreeKind::Alternative(alternative)
-                if node.ty == self.definitions.int
+                if node.ty == family
                     && !alternative.alternatives.is_empty()
                     && alternative.alternatives.len() <= self.remaining =>
             {
@@ -52,10 +56,14 @@ impl ArgumentAudit<'_> {
                         return Err("match alternative exceeds the JVM node budget".into());
                     }
                     self.remaining -= 1;
-                    self.collect_int_alternatives(child, depth + 1, values)?;
+                    self.collect_integer_alternatives(child, family, depth + 1, values)?;
                 }
             }
-            _ => return Err("match argument has an invalid or oversized Int alternative".into()),
+            _ => {
+                return Err(
+                    "match argument has an invalid or oversized integer alternative".into(),
+                );
+            }
         }
         Ok(())
     }
@@ -118,15 +126,25 @@ impl ArgumentAudit<'_> {
                     TreeKind::Literal(literal) => {
                         if !matches!(
                             literal.value,
-                            dotty_core::Constant::Boolean(_) | dotty_core::Constant::Int(_)
+                            dotty_core::Constant::Boolean(_)
+                                | dotty_core::Constant::Int(_)
+                                | dotty_core::Constant::Long(_)
                         ) {
-                            return Err("match argument has a non-Int/Boolean pattern".into());
+                            return Err("match argument has a non-integer/Boolean pattern".into());
                         }
                         vec![literal.value.clone()]
                     }
                     TreeKind::Alternative(_) if cases.len() + 1 < count => {
                         let mut values = Vec::new();
-                        self.collect_int_alternatives(case.pattern, depth + 2, &mut values)?;
+                        if ![self.definitions.int, self.definitions.long].contains(&pattern.ty) {
+                            return Err("match alternative is not an integer family".into());
+                        }
+                        self.collect_integer_alternatives(
+                            case.pattern,
+                            pattern.ty,
+                            depth + 2,
+                            &mut values,
+                        )?;
                         values
                     }
                     TreeKind::Ident(ident)
@@ -147,15 +165,18 @@ impl ArgumentAudit<'_> {
             let pattern = cases[0].0.first().ok_or("match prefix is not a literal")?;
             let selector_type = if matches!(pattern, dotty_core::Constant::Int(_)) {
                 JvmType::Int
+            } else if matches!(pattern, dotty_core::Constant::Long(_)) {
+                JvmType::Long
             } else {
                 JvmType::Boolean
             };
-            if selector_type == JvmType::Int {
+            if matches!(selector_type, JvmType::Int | JvmType::Long) {
                 if !cases[count - 1].0.is_empty()
                     || cases[..count - 1].iter().any(|(values, _, _)|
-                        values.is_empty() || values.iter().any(|value| !matches!(value, dotty_core::Constant::Int(_))))
+                        values.is_empty() || values.iter().any(|value|
+                            !matches!((pattern,value),(dotty_core::Constant::Int(_),dotty_core::Constant::Int(_)) | (dotty_core::Constant::Long(_),dotty_core::Constant::Long(_)))))
                 {
-                    return Err("Int match argument requires literal prefixes and a final wildcard".into());
+                    return Err("integer match argument requires same-family literal prefixes and a final wildcard".into());
                 }
             } else if count != 2
                 || cases[1].0.first().is_some_and(|last_pattern|
@@ -166,17 +187,25 @@ impl ArgumentAudit<'_> {
             }
             let selector = self.take(matched.selector, &selector_type, pc, depth + 1)?;
             let slot = self.next_local;
-            self.next_local = slot.checked_add(1).ok_or("match argument local overflow")?;
+            let wide = selector_type == JvmType::Long;
+            self.next_local = slot
+                .checked_add(u16::from(selector_type.slot_width()))
+                .ok_or("match argument local overflow")?;
+            let (store, compact_store, load, compact_load) = if wide {
+                (0x37, 0x3f, 0x16, 0x1e)
+            } else {
+                (0x36, 0x3b, 0x15, 0x1a)
+            };
             self.max_locals = self.max_locals.max(self.next_local);
             if slot <= 3 {
                 take_factory_call_opcode(
                     self.code,
                     pc,
-                    0x3b + slot as u8,
-                    "match selector istore",
+                    compact_store + slot as u8,
+                    "match selector store",
                 )?;
             } else {
-                take_factory_call_opcode(self.code, pc, 0x36, "match selector istore")?;
+                take_factory_call_opcode(self.code, pc, store, "match selector store")?;
                 take_factory_call_opcode(
                     self.code,
                     pc,
@@ -184,20 +213,44 @@ impl ArgumentAudit<'_> {
                     "match selector slot",
                 )?;
             }
-            let mut peak = selector.max(2);
+            let mut peak = selector.max(if wide { 4 } else { 2 });
             let mut join = None;
             for (patterns, body, guard) in &cases[..count - 1] {
                 let mut hit = None;
                 let mut next = None;
                 for (ordinal, pattern) in patterns.iter().enumerate() {
-                    take_int_local(self.code, pc, slot)?;
+                    if slot <= 3 {
+                        take_factory_call_opcode(
+                            self.code,
+                            pc,
+                            compact_load + slot as u8,
+                            "match selector load",
+                        )?;
+                    } else {
+                        take_factory_call_opcode(self.code, pc, load, "match selector load")?;
+                        take_factory_call_opcode(
+                            self.code,
+                            pc,
+                            u8::try_from(slot)
+                                .map_err(|_| "match selector slot exceeds bounded layout")?,
+                            "match selector slot",
+                        )?;
+                    }
                     literal_call_argument::take_literal(self.pool, self.code, pc, pattern)?;
+                    if wide {
+                        take_factory_call_opcode(self.code, pc, 0x94, "Long match lcmp")?;
+                    }
                     let branch_pc = *pc;
                     let last = ordinal + 1 == patterns.len();
                     take_factory_call_opcode(
                         self.code,
                         pc,
-                        if last { 0xa0 } else { 0x9f },
+                        match (wide, last) {
+                            (true, true) => 0x9a,
+                            (true, false) => 0x99,
+                            (false, true) => 0xa0,
+                            (false, false) => 0x9f,
+                        },
                         "match alternative comparison",
                     )?;
                     let target = take_factory_branch_target(self.code, pc, branch_pc)?;
