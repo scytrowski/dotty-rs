@@ -417,6 +417,10 @@ fn expected_type_evidence_survives_failed_field_and_method_attempts() {
             else {
                 panic!()
             };
+            assert!(std::ptr::eq(
+                report.mismatched_types().unwrap(),
+                types.as_ref()
+            ));
             assert_eq!(
                 types.actual.as_ref().unwrap().kind,
                 SourceTypeKind::Literal(actual)
@@ -462,6 +466,7 @@ fn every_rejected_overload_retains_its_own_literal_comparison_after_the_session(
             panic!()
         };
         assert_eq!(candidates.len(), 2);
+        assert!(report.mismatched_types().is_none());
         for ((_, reason), expected) in candidates.iter().zip([1, 2]) {
             let crate::typer::OverloadRejection::ArgumentNonConformance {
                 argument_index: 0,
@@ -471,6 +476,10 @@ fn every_rejected_overload_retains_its_own_literal_comparison_after_the_session(
             else {
                 panic!("{reason:?}")
             };
+            assert!(std::ptr::eq(
+                reason.mismatched_types().unwrap(),
+                types.as_ref()
+            ));
             assert_eq!(
                 types.actual.as_ref().unwrap().kind,
                 SourceTypeKind::Literal(SourceLiteral::Int(3))

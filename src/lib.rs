@@ -26,6 +26,9 @@ pub use dotty_namer as namer;
 /// Source signature completion and expression typing.
 pub use dotty_typer as typer;
 
+/// Owned observed/expected type evidence retained before a typing rollback.
+pub use dotty_typer::TypeMismatchTypes;
+
 /// JVM class planning and emission from typed trees.
 pub use dotty_jvm as jvm;
 

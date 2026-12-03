@@ -31,6 +31,19 @@ impl TypeMismatchTypes {
 }
 
 impl TyperError {
+    /// Borrows retained type evidence for a direct argument or expected-expression
+    /// mismatch. No arena access, formatting or allocation occurs. An overload
+    /// failure has no unique comparison: inspect its candidates and call
+    /// [`super::OverloadRejection::mismatched_types`] instead. Other variants
+    /// return `None`; projection errors inside the pair remain observable.
+    pub fn mismatched_types(&self) -> Option<&TypeMismatchTypes> {
+        match self {
+            Self::ApplicationArgumentTypeMismatch { types, .. }
+            | Self::ExpectedExpressionTypeMismatch { types, .. } => Some(types),
+            _ => None,
+        }
+    }
+
     /// Stable category for supported source diagnostics. Covers unresolved type
     /// and term names, expected expression mismatches or unsupported conformance,
     /// ordinary call failures, and unsupported method/constructor type-argument
@@ -119,6 +132,18 @@ impl TyperError {
             actual_description: type_description(store, actual),
             expected_description: type_description(store, expected),
             types: Box::new(TypeMismatchTypes::capture(store, actual, expected)),
+        }
+    }
+}
+
+impl super::OverloadRejection {
+    /// Borrows this candidate's retained argument comparison without consulting
+    /// arenas. Arity, name, bounds and other rejections have no pair and return
+    /// `None`. Candidate identity and written/formal ordinals stay on the rejection.
+    pub fn mismatched_types(&self) -> Option<&TypeMismatchTypes> {
+        match self {
+            Self::ArgumentNonConformance { types, .. } => Some(types),
+            _ => None,
         }
     }
 }
