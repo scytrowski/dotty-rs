@@ -175,3 +175,35 @@ fn local_applied_comparison_keeps_both_ordered_literal_arguments_and_one_constru
     }
     assert_eq!(constructors[0], constructors[1]);
 }
+
+#[test]
+fn unsupported_condition_and_local_relations_do_not_acquire_mismatch_evidence_or_codes() {
+    for (text, category) in [
+        ("def bad[T](value: T): Int = if value then 1 else 0", "if"),
+        ("def bad[T](value: T): Unit = while value do ()", "while"),
+        (
+            "def bad[T](value: T): Int = { val n: Int = value; 7 }",
+            "local",
+        ),
+    ] {
+        let (error, _) = failed_expression(text);
+        assert!(error.mismatched_types().is_none());
+        let relation = match (&error, category) {
+            (TyperError::IfConditionConformanceUnsupported { error, .. }, "if")
+            | (TyperError::WhileConditionConformanceUnsupported { error, .. }, "while")
+            | (TyperError::LocalValueConformanceUnsupported { error, .. }, "local") => error,
+            _ => panic!("{error:?}"),
+        };
+        assert!(
+            matches!(
+                **relation,
+                TypeRelationError::NonClassLikeSymbol {
+                    kind: SymbolKind::TypeParameter,
+                    ..
+                }
+            ),
+            "{category}: {error:?}"
+        );
+        assert_eq!(error.diagnostic_code(), None);
+    }
+}

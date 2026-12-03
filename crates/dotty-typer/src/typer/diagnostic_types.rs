@@ -69,7 +69,8 @@ impl TyperError {
     }
 
     /// Stable category for supported source diagnostics. Covers unresolved type
-    /// and term names, expected expression mismatches or unsupported conformance,
+    /// and term names, expression/condition/return/local-initializer mismatches
+    /// or unsupported expected-expression conformance,
     /// ordinary call failures, and unsupported method/constructor type-argument
     /// bound checks, repeated parameter reads/calls and unsupported polymorphic
     /// application shapes. Unsupported checks remain distinct from bound violations.
@@ -81,6 +82,12 @@ impl TyperError {
             Self::ExpectedExpressionTypeMismatch { .. } => {
                 Some("typer.expected_expression_type_mismatch")
             }
+            Self::IfConditionTypeMismatch { .. } => Some("typer.if_condition_type_mismatch"),
+            Self::WhileConditionTypeMismatch { .. } => Some("typer.while_condition_type_mismatch"),
+            Self::ReturnExpressionTypeMismatch { .. } => {
+                Some("typer.return_expression_type_mismatch")
+            }
+            Self::LocalValueTypeMismatch { .. } => Some("typer.local_value_type_mismatch"),
             Self::ExpectedExpressionConformanceUnsupported { .. } => {
                 Some("typer.expected_expression_conformance_unsupported")
             }
