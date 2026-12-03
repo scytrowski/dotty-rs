@@ -411,7 +411,9 @@ impl IncompleteCallIndex {
     /// formal's result type. Repeated candidates, named by-name arguments and
     /// overload sets containing non-strict modes are outside this query. A
     /// generic prefix with by-name clauses requires actual checked instantiation
-    /// evidence from an earlier completed application.
+    /// evidence from an earlier completed application. Completed operands use
+    /// the typer's expected-type adaptation, preserving literal singleton values
+    /// when a candidate requires them; no inference is repeated by the client.
     pub fn at(&self, source: SourceId, offset: u32) -> Option<CallSignatureCandidates<'_>> {
         let file = self.files.get(&source)?;
         let list = file
@@ -951,7 +953,8 @@ fn written_types(
                 TreeKind::NamedArg(named) => named.arg,
                 _ => arg,
             };
-            value_type(typer, value, context)
+            let typed = typer.type_expression(value, context).ok()?;
+            Some(typer.typed_ast().get(typed).ty)
         })
         .collect()
 }
@@ -982,7 +985,10 @@ impl PrefixMatch {
                         crate::SourceTypeKind::ByName { result } => result.ty,
                         _ => p.ty.ty,
                     };
-                    typer.conforms(**arg, expected).unwrap_or(false)
+                    typer
+                        .expression_type_for_expected(**arg, expected)
+                        .ok()
+                        .is_some_and(|actual| typer.conforms(actual, expected).unwrap_or(false))
                 })
             })
             .count();

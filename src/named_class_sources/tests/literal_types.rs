@@ -280,3 +280,112 @@ fn function_tuple_and_union_components_do_not_lose_named_siblings_of_literals() 
         }
     }
 }
+
+#[test]
+fn unfinished_calls_preserve_literal_operands_through_all_four_slots() {
+    let provider = "class Box[T] { def take(a: 1, b: true, c: 1L, d: 'a'): Int = 1; def pick(a: Int, b: Boolean, c: 1, d: Int): Int = 1; def pick(a: Int, b: Boolean, c: 2, d: Boolean): Int = 1; def either(a: 1 | 2, b: Boolean): Int = 1; def lazyValue(a: => 1, b: Int): Int = 1; def more(a: 1)(b: true, c: Int): Int = 1; def generic[U](a: U, b: Int): Int = 1 }";
+    for reverse in [false, true] {
+        for (expression, slot, count, last) in [
+            ("b.take(", 0, 1, None),
+            ("b.take(1,", 1, 1, None),
+            ("b.take(1,true,", 2, 1, None),
+            ("b.take(1,true,1L,", 3, 1, None),
+            ("b.take(2,", 1, 0, None),
+            ("b.take(1,false,", 2, 0, None),
+            ("b.take(1,true,1,", 3, 0, None),
+            ("b.pick(1,true,", 2, 2, None),
+            ("b.pick(1,true,1,", 3, 1, Some("Int")),
+            ("b.pick(1,true,2,", 3, 1, Some("Boolean")),
+            ("b.pick(1,true,3,", 3, 0, None),
+            ("b.either(2,", 1, 1, None),
+            ("b.either(3,", 1, 0, None),
+            ("b.lazyValue(1,", 1, 1, None),
+            ("b.more(1)(true,", 1, 1, None),
+            ("b.generic[1](1,", 1, 1, None),
+            ("b.generic[1](2,", 1, 0, None),
+        ] {
+            let (index, text) =
+                super::unfinished_receivers::probe(provider, expression, "Box[Int]", reverse);
+            let help = index.at(
+                SourceId::from_index(2),
+                (text.find(expression).unwrap() + expression.len()) as u32,
+            );
+            assert_eq!(
+                help.as_ref().map_or(0, |h| h.candidates.len()),
+                count,
+                "{expression}"
+            );
+            if let Some(help) = help {
+                assert_eq!(help.active_parameter, slot);
+                assert!(
+                    help.candidates
+                        .iter()
+                        .all(|c| c.active_parameter == Some(slot))
+                );
+                if let Some(last) = last {
+                    assert_eq!(
+                        help.candidates[0].parameters[3]
+                            .ty
+                            .as_named()
+                            .unwrap()
+                            .name
+                            .as_ref(),
+                        last
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn checked_literal_overloads_agree_with_help_and_unfinished_primary_constructors_keep_values() {
+    let provider = "class Ops { def pick(a: Int, b: Boolean, c: 1, d: Int): Int = 1; def pick(a: Int, b: Boolean, c: 2, d: Boolean): Int = 1 }";
+    let caller = "class Use { def first(o: Ops): Int = o.pick(1,true,1,7); def second(o: Ops): Int = o.pick(1,true,2,false) }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values(provider, caller, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        for (nth, needle) in [(0, "pick(1,true,1,7)"), (1, "pick(1,true,2,false)")] {
+            let help = index
+                .call_signature_at(
+                    SourceId::from_index(2),
+                    caller.find(needle).unwrap() as u32 + 14,
+                )
+                .unwrap();
+            assert_eq!(
+                help.call.method,
+                index
+                    .symbol_at(
+                        SourceId::from_index(7),
+                        provider.match_indices("pick(").nth(nth).unwrap().0 as u32
+                    )
+                    .unwrap()
+                    .symbol
+            );
+            assert_eq!(
+                help.parameters[2].ty.kind,
+                SourceTypeKind::Literal(SourceLiteral::Int(nth as i32 + 1))
+            );
+        }
+        for (expression, supported) in [("new Box(1,true,1L,", true), ("new Box(2,", false)] {
+            let (pending, text) = super::unfinished_receivers::probe(
+                "class Box(a: 1,b: true,c: 1L,d: 'a')",
+                expression,
+                "Int",
+                reverse,
+            );
+            let help = pending.primary_constructor_at(
+                SourceId::from_index(2),
+                (text.find(expression).unwrap() + expression.len()) as u32,
+            );
+            assert_eq!(help.is_some(), supported);
+            if let Some(help) = help {
+                assert_eq!(help.active_parameter, 3);
+                assert_eq!(
+                    help.parameters[3].ty.kind,
+                    SourceTypeKind::Literal(SourceLiteral::Char(0x61))
+                );
+            }
+        }
+    }
+}

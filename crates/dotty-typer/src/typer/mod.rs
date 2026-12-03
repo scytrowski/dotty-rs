@@ -724,6 +724,59 @@ impl<'a> SourceTyper<'a> {
     /// Adapting a reference may complete source symbols and allocate semantic
     /// types; failures roll those changes back.
     pub fn widen_expression_type(&mut self, ty: TypeId) -> Result<TypeId, TyperError> {
+        self.expression_type_transaction(ty, None)
+    }
+
+    /// Selects the value type used to check an already-typed expression against
+    /// `expected`, using the same adaptation as ordinary expression checking.
+    /// A direct constant keeps its exact identity when the normalized expected
+    /// type contains a constant or union alternative; otherwise it is widened
+    /// by [`Self::widen_expression_type`]. This does not test conformance: a
+    /// different constant is still returned and [`Self::conforms`] can reject it.
+    /// No source expression is retyped and no overload, conversion, thunk or
+    /// Unit-discard tree is synthesized. Ordinary term references retain the
+    /// existing widening rules, rather than acquiring new singleton adaptation.
+    ///
+    /// Both IDs must belong to this session. Same-slot foreign IDs cannot be
+    /// authenticated. Symbol completion, resolver materialization and semantic
+    /// allocations can be retained on success. A typed error restores semantic
+    /// and resolver state, source type caches and source symbol information.
+    /// Expected-type traversal uses the existing normalization/depth limits;
+    /// repeated union subgraphs share completed searches at each depth.
+    ///
+    /// ```
+    /// use dotty_core::{AstArena, Constant, Definitions, Packages, SemanticStore,
+    ///     SourceId, SourceSemanticIndex, Type};
+    /// use dotty_typer::SourceTyper;
+    /// let mut store = SemanticStore::new();
+    /// let defs = Definitions::bootstrap(&mut store);
+    /// let one = store.types.alloc(Type::Constant(Constant::Int(1)));
+    /// let two = store.types.alloc(Type::Constant(Constant::Int(2)));
+    /// let arena = AstArena::new();
+    /// let index = SourceSemanticIndex::new();
+    /// let packages = Packages::new();
+    /// let mut typer = SourceTyper::new(&arena, SourceId::from_index(1), &index,
+    ///     &mut store, defs, &packages);
+    /// assert_eq!(typer.expression_type_for_expected(one, one)?, one);
+    /// assert_eq!(typer.expression_type_for_expected(one, defs.int)?, defs.int);
+    /// let actual = typer.expression_type_for_expected(two, one)?;
+    /// assert_eq!(actual, two);
+    /// assert!(!typer.conforms(actual, one)?);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn expression_type_for_expected(
+        &mut self,
+        expression_type: TypeId,
+        expected: TypeId,
+    ) -> Result<TypeId, TyperError> {
+        self.expression_type_transaction(expression_type, Some(expected))
+    }
+
+    fn expression_type_transaction(
+        &mut self,
+        ty: TypeId,
+        expected: Option<TypeId>,
+    ) -> Result<TypeId, TyperError> {
         let store_checkpoint = self.store.checkpoint();
         let resolver_checkpoint = self.resolver.checkpoint();
         let package_entry_checkpoint = self.synthetic_package_entries.len();
@@ -731,7 +784,12 @@ impl<'a> SourceTyper<'a> {
         let type_index_checkpoint = self.type_index.checkpoint();
         let inferred_field_types_checkpoint = self.inferred_field_types_in_progress.clone();
         let mut info_journal = Vec::new();
-        let result = self.widen_expression_type_journaled(ty, &mut info_journal, 0);
+        let result = match expected {
+            Some(expected) => {
+                self.adapt_expression_type_to_expected(ty, expected, &mut info_journal)
+            }
+            None => self.widen_expression_type_journaled(ty, &mut info_journal, 0),
+        };
         if result.is_err() {
             for (symbol, previous) in info_journal.into_iter().rev() {
                 if self.store.symbols.contains(symbol) {
@@ -36532,6 +36590,158 @@ mod tests {
             typer.store().types.get(typer.typed_ast().get(typed).ty),
             Type::TermRef { .. }
         ));
+    }
+
+    #[test]
+    fn expected_expression_type_api_uses_existing_adaptation_without_checking_conformance() {
+        let (parsed, mut store, packages, definitions, index, source) = parse_and_name("class C");
+        let one = store
+            .types
+            .alloc(Type::Constant(dotty_core::Constant::Int(1)));
+        let two = store
+            .types
+            .alloc(Type::Constant(dotty_core::Constant::Int(2)));
+        let union = store.types.alloc(Type::Or {
+            left: one,
+            right: definitions.boolean,
+        });
+        let unfilled = store.types.reserve();
+        let mut deep = definitions.int;
+        for _ in 0..crate::types::MAX_TYPE_NORMALIZATION_DEPTH + 1 {
+            deep = store.types.alloc(Type::Or {
+                left: definitions.int,
+                right: deep,
+            });
+        }
+        let mut typer = SourceTyper::new(
+            &parsed.ast,
+            source,
+            &index,
+            &mut store,
+            definitions,
+            &packages,
+        );
+        let checkpoint = typer.store().checkpoint();
+        for (actual, expected, result) in [
+            (one, one, one),
+            (two, one, two),
+            (one, union, one),
+            (one, definitions.int, definitions.int),
+            (one, definitions.boolean, definitions.int),
+        ] {
+            assert_eq!(
+                typer
+                    .expression_type_for_expected(actual, expected)
+                    .unwrap(),
+                result
+            );
+        }
+        assert_eq!(typer.store().checkpoint(), checkpoint);
+        assert!(typer.typed_ast().iter().next().is_none());
+        assert!(
+            matches!(typer.expression_type_for_expected(one, unfilled.id()),
+            Err(TyperError::TypeNormalization(crate::types::TypeNormalizeError::UnfilledType {ty})) if ty == unfilled.id())
+        );
+        assert!(matches!(
+            typer.expression_type_for_expected(one, deep),
+            Err(TyperError::TypeNormalization(
+                crate::types::TypeNormalizeError::TooDeep
+            ))
+        ));
+        assert_eq!(typer.store().checkpoint(), checkpoint);
+        assert_eq!(typer.expression_type_for_expected(one, one).unwrap(), one);
+    }
+
+    #[test]
+    fn expected_expression_type_api_visits_shared_union_dags_without_hiding_depth_errors() {
+        let (parsed, mut store, packages, definitions, index, source) = parse_and_name("class C");
+        let one = store
+            .types
+            .alloc(Type::Constant(dotty_core::Constant::Int(1)));
+        let mut shared = definitions.int;
+        // A tree expansion would need more than 2^64 visits for these 64 nodes.
+        for _ in 0..64 {
+            shared = store.types.alloc(Type::Or {
+                left: shared,
+                right: shared,
+            });
+        }
+        let with_literal = store.types.alloc(Type::Or {
+            left: shared,
+            right: one,
+        });
+        let mut too_deep = shared;
+        for _ in 0..crate::types::MAX_TYPE_NORMALIZATION_DEPTH - 63 {
+            too_deep = store.types.alloc(Type::Or {
+                left: definitions.int,
+                right: too_deep,
+            });
+        }
+        let too_deep = store.types.alloc(Type::Or {
+            left: shared,
+            right: too_deep,
+        });
+        let checkpoint = store.checkpoint();
+        let mut typer = SourceTyper::new(
+            &parsed.ast,
+            source,
+            &index,
+            &mut store,
+            definitions,
+            &packages,
+        );
+        assert_eq!(
+            typer.expression_type_for_expected(one, shared).unwrap(),
+            definitions.int
+        );
+        assert_eq!(
+            typer
+                .expression_type_for_expected(one, with_literal)
+                .unwrap(),
+            one
+        );
+        assert!(matches!(
+            typer.expression_type_for_expected(one, too_deep),
+            Err(TyperError::TypeNormalization(
+                crate::types::TypeNormalizeError::TooDeep
+            ))
+        ));
+        assert_eq!(typer.store().checkpoint(), checkpoint);
+    }
+
+    #[test]
+    fn expected_expression_type_api_rolls_back_failed_symbol_completion() {
+        let (parsed, mut store, packages, definitions, index, source) =
+            parse_and_name("class C { val bad: Missing = 1 }");
+        let (bad, annotation) = val_symbol(&parsed, &store, &index, source, "bad");
+        let reference = store.types.alloc(Type::TermRef {
+            prefix: definitions.no_prefix,
+            target: dotty_core::TermRefTarget::Symbol(bad),
+        });
+        let previous = *store.symbols.info(bad);
+        let checkpoint = store.checkpoint();
+        let mut typer = SourceTyper::new(
+            &parsed.ast,
+            source,
+            &index,
+            &mut store,
+            definitions,
+            &packages,
+        );
+        assert!(matches!(
+            typer.expression_type_for_expected(reference, definitions.int),
+            Err(TyperError::TypeNameNotFound { .. })
+        ));
+        assert_eq!(typer.store().checkpoint(), checkpoint);
+        assert_eq!(typer.store().symbols.info(bad), &previous);
+        assert_eq!(typer.source_type_index().type_at(source, annotation), None);
+        assert!(typer.typed_ast().iter().next().is_none());
+        assert_eq!(
+            typer
+                .expression_type_for_expected(definitions.int, definitions.int)
+                .unwrap(),
+            definitions.int
+        );
     }
 
     #[test]
