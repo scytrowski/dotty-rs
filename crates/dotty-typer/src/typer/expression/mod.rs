@@ -1,5 +1,7 @@
 //! Expression typing orchestration and shared expression helpers.
 
+use std::collections::HashSet;
+
 use super::application::{
     InfixApplicationRequest, ResolvedApplication, ZeroArgumentSelectionError,
 };
@@ -887,10 +889,26 @@ impl SourceTyper<'_> {
         expected: TypeId,
         depth: usize,
     ) -> Result<bool, TyperError> {
+        self.expected_type_contains_constant_inner(expected, depth, &mut HashSet::new())
+    }
+
+    fn expected_type_contains_constant_inner(
+        &mut self,
+        expected: TypeId,
+        depth: usize,
+        absent: &mut HashSet<(TypeId, usize)>,
+    ) -> Result<bool, TyperError> {
         if depth >= crate::types::MAX_TYPE_NORMALIZATION_DEPTH {
             return Err(TyperError::TypeNormalization(
                 crate::types::TypeNormalizeError::TooDeep,
             ));
+        }
+        // Memoize only completed negative searches. Include the depth so a
+        // shallower visit cannot hide an error on a deeper reuse of that node.
+        // Shared union DAGs otherwise expand into exponentially many visits.
+        let key = (expected, depth);
+        if absent.contains(&key) {
+            return Ok(false);
         }
         let expected = crate::types::TypeNormalizer::new(self.store)
             .normalize_for_lookup(expected)
@@ -904,13 +922,16 @@ impl SourceTyper<'_> {
                 },
             ));
         };
-        match node {
-            Type::Constant(_) => Ok(true),
-            Type::Or { left, right } => Ok(self
-                .expected_type_contains_constant(left, depth + 1)?
-                || self.expected_type_contains_constant(right, depth + 1)?),
-            _ => Ok(false),
+        let Type::Or { left, right } = node else {
+            // Simple expectations need no memo table allocation.
+            return Ok(matches!(node, Type::Constant(_)));
+        };
+        let found = self.expected_type_contains_constant_inner(left, depth + 1, absent)?
+            || self.expected_type_contains_constant_inner(right, depth + 1, absent)?;
+        if !found {
+            absent.insert(key);
         }
+        Ok(found)
     }
 
     pub(in crate::typer) fn retain_member_type(&mut self, reference: TypeId, ty: TypeId) {

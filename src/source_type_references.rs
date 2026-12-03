@@ -403,6 +403,26 @@ impl Walk<'_> {
         }
         let origin = node.position.filter(|p| p.source() == self.file.source())?;
         match (&node.kind, self.store.types.try_get(ty)?) {
+            (TreeKind::SingletonTypeTree(singleton), Type::Constant(constant))
+                if display.is_none() =>
+            {
+                // A literal has no declaration symbol. Authenticate its exact
+                // decoded payload and original positioned child before keeping
+                // surrounding named occurrences; never widen or resolve it.
+                if depth + 1 >= 64 || self.remaining == 0 {
+                    return None;
+                }
+                self.remaining -= 1;
+                annotation_child_range(self.file.ast(), origin, singleton.reference)?;
+                let TreeKind::Literal(literal) =
+                    &self.file.ast().try_get(singleton.reference)?.kind
+                else {
+                    return None;
+                };
+                (literal.value == *constant
+                    && crate::SourceLiteral::capture(self.store, constant).is_some())
+                .then_some(())
+            }
             (TreeKind::ByNameTypeTree(by_name), Type::ByName { result }) if display.is_none() => {
                 annotation_child_range(self.file.ast(), origin, by_name.result)?;
                 self.visit(by_name.result, *result, None, depth + 1, out)
@@ -1213,6 +1233,101 @@ mod tests {
             assert_eq!(
                 walk.visit(tree, ty, None, depth, &mut Vec::new()).is_some(),
                 accepted
+            );
+        }
+    }
+
+    #[test]
+    fn literal_components_authenticate_payloads_without_partial_references_or_extra_budget() {
+        use crate::core::Constant;
+        let source = SourceId::from_index(7);
+        let mut store = SemanticStore::new();
+        let defs = crate::core::Definitions::bootstrap(&mut store);
+        let mut packages = crate::core::Packages::new();
+        let file = crate::parse_source(
+            source,
+            "class A; class Pair[X, Y]; class Use { def f(x: Pair[1, A]): Int = 1 }",
+            Default::default(),
+        )
+        .unwrap()
+        .bind(&mut store.names)
+        .name("Use.scala", &mut store, &mut packages)
+        .unwrap()
+        .into_classes(&store)
+        .unwrap();
+        let method = file.classes()[2].methods().next().unwrap();
+        let info = crate::typer::SourceTyper::new(
+            file.ast(),
+            source,
+            file.index(),
+            &mut store,
+            defs,
+            &packages,
+        )
+        .complete_symbol(method.symbol)
+        .unwrap();
+        let Type::Method(info) = store.types.get(info) else {
+            panic!()
+        };
+        let ty = info.params[0].ty;
+        let Type::Applied { tycon, args } = store.types.get(ty) else {
+            panic!()
+        };
+        let tycon = *tycon;
+        let args = args.clone();
+        let TreeKind::DefDef(def) = &file.ast().get(method.tree).kind else {
+            panic!()
+        };
+        let TreeKind::ValDef(param) = &file.ast().get(def.value_param_clauses[0][0]).kind else {
+            panic!()
+        };
+        let tree = param.tpt;
+        let targets = HashMap::new();
+        let parameters = crate::source_type_parameters::TypeParameters::default();
+        let role = TypeReferenceRole::MethodParameter {
+            method: method.symbol,
+            parameter: file
+                .index()
+                .symbol_at(source, def.value_param_clauses[0][0])
+                .unwrap(),
+        };
+        let refs =
+            capture_annotation(&file, &targets, &store, tree, ty, role, &parameters).unwrap();
+        assert_eq!(refs.len(), 2);
+        assert_eq!(refs[0].ty.ty, ty);
+        assert_eq!(refs[1].ty.ty, args[1]);
+        for value in [
+            Constant::Int(2),
+            Constant::Long(1),
+            Constant::FloatBits(1.0f32.to_bits()),
+        ] {
+            let wrong_value = store.types.alloc(Type::Constant(value));
+            let wrong = store.types.alloc(Type::Applied {
+                tycon,
+                args: vec![wrong_value, args[1]],
+            });
+            let checkpoint = store.checkpoint();
+            assert_eq!(
+                capture_annotation(&file, &targets, &store, tree, wrong, role, &parameters),
+                None
+            );
+            assert_eq!(store.checkpoint(), checkpoint);
+        }
+        for (remaining, depth, accepted) in
+            [(5, 0, true), (4, 0, false), (5, 61, true), (5, 62, false)]
+        {
+            let mut walk = Walk {
+                file: &file,
+                targets: &targets,
+                store: &store,
+                remaining,
+                role,
+                parameters: &parameters,
+            };
+            assert_eq!(
+                walk.visit(tree, ty, None, depth, &mut Vec::new()).is_some(),
+                accepted,
+                "budget={remaining}, depth={depth}"
             );
         }
     }

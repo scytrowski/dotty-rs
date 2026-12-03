@@ -1144,7 +1144,7 @@ for (text, param_class) in [(original, 0), (edit.as_str(), 1), (original, 0)] {
 The type fields of [`SourceSignatureParameter`], [`SourceSymbolSignature::Value`]
 and method results use [`SourceType`]. Match [`SourceType::kind`] to read
 simple named references, ordered type applications such as `Box[Box[Int]]`,
-unions, intersections, by-name/repeated parameter wrappers, canonical class-owned
+unions, intersections, literal singleton values, by-name/repeated parameter wrappers, canonical class-owned
 type parameters, or polymorphic method parameter references. [`SourceType::as_named`] exposes the
 [`SourceNamedType`] leaf for clients using the simple named subset.
 Constructor instance views also use `SourceType`. Consumers previously reading
@@ -2376,3 +2376,91 @@ call occurrences, while independent members and completed declarations remain
 queryable. Rebuild indexes after edits; IDs still belong only to their original
 session. This API increment adds no thunk, sequence, overload inference or JVM
 lowering implementation.
+
+## Retain exact literal singleton types
+
+`SourceTypeKind::Literal` contains a typed `SourceLiteral` payload for Boolean,
+Char, Int, Long, Float, Double and UTF-8-representable String singleton types.
+The original `TypeId` stays on `SourceType`; its owned value remains readable
+after the type arena and name table are released. `Char` retains one UTF-16 code
+unit, floating values retain their IEEE-754 bits, and strings retain decoded
+text rather than quotes or escape spelling. Equality of these snapshots is
+bitwise for floating values; it does not implement Scala type conformance.
+Clients choose their own labels and escape rules.
+
+This signature-only example does not need a JDK or source bodies to be checked:
+
+```rust
+use dotty::{parse_source, NamedClassSources, ResolvedMemberIndex,
+    SourceLiteral, SourceSymbolSignature, SourceTypeKind};
+use dotty::core::{AstArena, Definitions, Packages, SemanticStore, SourceId};
+use dotty::typer::SourceTyper;
+let source = SourceId::from_index(7);
+let text = r#"class Ops { def take(a: 1, b: true, c: 1L, d: 'a'): Int = 1; def label(value: "Café\n😀"): Int = 1 }"#;
+let index = {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = parse_source(source, text, Default::default())?.bind(&mut store.names)
+        .name("Literals.scala", &mut store, &mut packages)?.into_classes(&store)?;
+    for method in file.classes()[0].methods() {
+        SourceTyper::new(file.ast(), source, file.index(), &mut store, defs, &packages)
+            .complete_symbol(method.symbol)?;
+    }
+    let files = [file];
+    let sources = NamedClassSources::new(&files, &store)?;
+    ResolvedMemberIndex::build(&sources, &Default::default(), &AstArena::new(), &store)
+};
+let method = |name| index.symbol_info_at(source, text.find(name).unwrap() as u32)
+    .map(|(_, info)| info);
+let SourceSymbolSignature::Method { clauses, .. } = &method("take(")
+    .ok_or("expected take")?.signature else { return Err("expected a method".into()); };
+assert_eq!(clauses[0].parameters[0].ty.kind, SourceTypeKind::Literal(SourceLiteral::Int(1)));
+assert_eq!(clauses[0].parameters[1].ty.kind, SourceTypeKind::Literal(SourceLiteral::Boolean(true)));
+assert_eq!(clauses[0].parameters[2].ty.kind, SourceTypeKind::Literal(SourceLiteral::Long(1)));
+assert_eq!(clauses[0].parameters[3].ty.kind, SourceTypeKind::Literal(SourceLiteral::Char(0x61)));
+let SourceSymbolSignature::Method { clauses, .. } = &method("label(")
+    .ok_or("expected label")?.signature else { return Err("expected a method".into()); };
+assert_eq!(clauses[0].parameters[0].ty.kind,
+    SourceTypeKind::Literal(SourceLiteral::String("Café\n😀".into())));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Completed fields, locals, method signatures and checked call/constructor
+instantiations use the same literal views, including nested applications and
+unions. The existing per-view depth/node limits and read-only capture contract
+still apply. Unsupported semantic constants (Unit, Null, Byte, Short, Class and
+UTF-16-only String), or an unavailable interned string, return a typed
+`SourceTypeError`. Source `Unit` and `Null` annotations remain ordinary named
+types. Stable path singletons such as `x.type` retain their existing unsupported
+owned-projection boundary.
+
+Written annotations such as `Box[1]` retain the canonical `Box` occurrence with
+its full applied type. A literal component authenticates its exact decoded
+payload and counts against the shared syntax traversal budget. It contributes
+no symbol, definition or reference occurrence of its own. Named siblings in
+functions, tuples, unions, bounds, value annotations and checked explicit type
+arguments keep their existing identities and containing roles. A mismatch
+suppresses the complete annotation rather than publishing partial references.
+
+For unfinished calls, the typer's
+[`typer::SourceTyper::expression_type_for_expected`] selects between an
+expression's exact constant and its normal widened type. It performs no
+conformance check; a caller can pass its result to `SourceTyper::conforms`.
+The facade uses this operation when checking completed operands against each
+candidate, including explicit generic types, later clauses, by-name result
+types and supported primary constructors. It can therefore distinguish
+four-slot overloads that differ at the third literal without reconstructing
+adaptation in the client. An unfinished generic list still drives no inference.
+Shared negative union searches are reused at the same depth; deeper reuse
+retains the original normalization limit and typed failure. Failed adaptation
+restores symbol completion, semantic allocations, resolver state and type caches.
+
+Literal query data does not broaden value typing or runtime support. In
+particular, typing String values still needs the canonical `java.lang.String`
+identity through the existing resolution path. Mismatches retain their original
+typed error, code and validated source range. Optional argument descriptions
+currently use the generic `<literal type>` label; an owned query snapshot does
+not reconstruct a failed transaction's discarded type allocations. Independent
+members and completed declarations remain queryable after a body error. Rebuild
+indexes after edits and keep IDs within their originating semantic session.

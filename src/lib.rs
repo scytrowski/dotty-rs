@@ -163,6 +163,9 @@ pub use resolved_call_index::{
     SourceSymbolSite,
 };
 
+mod source_literal;
+pub use source_literal::SourceLiteral;
+
 mod source_type;
 pub use source_type::{SourceType, SourceTypeError, SourceTypeKind, SourceTypeParameter};
 
