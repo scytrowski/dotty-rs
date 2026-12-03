@@ -135,17 +135,20 @@ The relative stack peak is max(left peak, 1 + right peak), with receiver/earlier
 arguments accounted for by the enclosing call. Other Int bitwise/shift operators,
 Long operators, conversions and new call/receiver shapes remain excluded.
 
-Exhaustive Boolean matches may also supply primitive call arguments. Exactly two
-unguarded literal cases must cover true and false, in either source order. The
-selector and primitive bodies compose with existing bounded operands, including
-nested matches; the parser's empty-statements case-body wrapper is accepted only
-at that boundary. Original MATCH/CASEDEF patterns and order remain in TASTy.
-The JVM audit authenticates the selector store/load, exact case/join targets and
-peak stack, then checks the local-slot high-water mark: nested bodies reserve
-another slot, nested selectors release theirs before the outer reservation, and
-sequential arguments reuse slots. Guards, binders, alternatives, wildcards,
+Boolean match arguments support exactly two cases: either opposite unguarded
+Boolean literals, or a Boolean literal with an optional guard followed by a final
+unguarded plain wildcard. Selectors, guards and primitive bodies compose with
+existing bounded operands, including nested matches. The guard runs once on a
+pattern hit; a failed literal skips it, and both a pattern mismatch and a false
+guard reach the same fallback. Original patterns/order/guards remain in TASTy as
+MATCH/CASEDEF (pattern, body, optional guard). The JVM audit checks selector
+store/load slots, both fallback branch targets, the result join, exact stack peak
+and local-slot high-water mark. Nested guard/body matches reserve distinct slots;
+sequential arguments reuse slots. Guarded literal pairs without a wildcard,
+guarded final wildcards, extra cases, binders, alternatives, typed patterns,
 non-Boolean selectors and general blocks/locals/returns/nested calls in arguments
-remain excluded. See the Boolean match argument contract in the repository docs.
+remain excluded. The parser's empty-statements case-body wrapper retains its
+bounded handling. See the guarded match argument contract in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators

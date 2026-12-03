@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Guarded Boolean literal matches with a final wildcard in call arguments follow
+[the guarded match argument contract](jvm-guarded-match-call-arguments.md).
+
 Exhaustive Boolean literal matches in primitive sibling-call arguments follow
 [the Boolean match argument contract](jvm-boolean-match-call-arguments.md).
 
