@@ -992,7 +992,9 @@ impl ResolvedMemberIndex {
     /// Looks up the innermost complete method argument list at this UTF-8
     /// insertion offset using committed clause bindings. Covers checked
     /// source methods, including completed generic substitutions, with ordinary,
-    /// implicit and explicit contextual clauses.
+    /// implicit and explicit contextual clauses. Positional non-polymorphic
+    /// by-name calls retain their wrappers and written argument bindings; this
+    /// does not add thunk lowering or enable repeated applications.
     /// The active parameter is local to `active_clause`; all signature clauses
     /// are retained for presentation. Empty written lists have no active parameter.
     /// Named argument ordinals and omitted getters come from the typer's bindings.

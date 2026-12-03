@@ -1144,8 +1144,8 @@ for (text, param_class) in [(original, 0), (edit.as_str(), 1), (original, 0)] {
 The type fields of [`SourceSignatureParameter`], [`SourceSymbolSignature::Value`]
 and method results use [`SourceType`]. Match [`SourceType::kind`] to read
 simple named references, ordered type applications such as `Box[Box[Int]]`,
-unions, intersections, canonical class-owned type parameters, or polymorphic
-method parameter references. [`SourceType::as_named`] exposes the
+unions, intersections, by-name/repeated parameter wrappers, canonical class-owned
+type parameters, or polymorphic method parameter references. [`SourceType::as_named`] exposes the
 [`SourceNamedType`] leaf for clients using the simple named subset.
 Constructor instance views also use `SourceType`. Consumers previously reading
 `.name` or `.symbol` directly can use `as_named()` for a named leaf or match
@@ -1161,7 +1161,11 @@ The ordered `clauses` array preserves each `MethodKind` and its exact `TypeId`
 binder, including empty lists. An empty array denotes a parameterless method;
 `()` has one empty clause and `()()` has two. Matching `Method` now uses `clauses`
 in place of the former optional `parameters` field. Capturing a declaration
-allows at most 64 value clauses and 256 total value parameters.
+allows at most 64 value clauses and 256 total value parameters. A by-name formal
+keeps its `SourceTypeKind::ByName` wrapper. A repeated formal keeps its element
+type with `SourceSignatureParameter::varargs == true`; its parameter symbol
+separately keeps `SourceTypeKind::Repeated`. Neither view supplies thunk or
+runtime sequence semantics.
 
 For complete checked calls, [`ResolvedMemberIndex::call_signature_at`] exposes
 all clauses after any type substitution, the active clause and its clause-local
@@ -2274,3 +2278,101 @@ completed signatures remain queryable. Contextual-value evaluation retains the
 existing contextual argument search, including `MissingContextualArgument` when
 no required value is available. These navigation queries do not extend that
 search, function/tuple conformance, or JVM emission.
+
+
+## Retain parameter modes without implementing adaptation in clients
+
+Completed method declarations expose `=> T` as `SourceTypeKind::ByName { result }`.
+A `T*` method formal exposes the element type and `varargs == true`, following
+its canonical `MethodParam`; the parameter symbol instead retains the exact
+`SourceTypeKind::Repeated { element }` marker. These are different semantic
+identities. For generic methods, use the method formal's original `Poly` binder
+and `ParamRef` ordinal; do not reconstruct it from the symbol marker or a name.
+
+Written components inside these two method parameter annotations use
+`type_reference_at` with the containing `MethodParameter` role. Nested applied,
+qualified, union/intersection and type-parameter components retain their existing
+projection rules. The `=>` and `*` tokens have no symbol occurrence. The wrapper
+counts against the shared traversal budget, and inconsistent parameter markers
+and method flags produce no partial annotation.
+
+This example retains both forms after dropping the semantic session. It needs
+only the library and performs no JVM emission or external resource loading:
+
+```rust
+use dotty::{parse_source, NamedClassSources, ResolvedMemberIndex,
+    SourceSymbolSignature, SourceTypeKind};
+use dotty::core::{AstArena, Definitions, Packages, SemanticStore, SourceId};
+use dotty::typer::SourceTyper;
+
+let source = SourceId::from_index(7);
+let text = "class Item; class Ops { def force(value: => Item): Item = value; def many(values: Item*): Int = 1 }";
+let index = {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = parse_source(source, text, Default::default())?.bind(&mut store.names)
+        .name("Modes.scala", &mut store, &mut packages)?.into_classes(&store)?;
+    for method in file.classes()[1].methods() {
+        SourceTyper::new(file.ast(), source, file.index(), &mut store, defs, &packages)
+            .complete_symbol(method.symbol)?;
+    }
+    let files = [file];
+    let sources = NamedClassSources::new(&files, &store)?;
+    ResolvedMemberIndex::build(&sources, &Default::default(), &AstArena::new(), &store)
+};
+let force = index.symbol_info_at(source, text.find("force(").unwrap() as u32)
+    .ok_or("expected force")?.1;
+let SourceSymbolSignature::Method { clauses, .. } = &force.signature else {
+    return Err("expected a method".into());
+};
+assert!(!clauses[0].parameters[0].varargs);
+let SourceTypeKind::ByName { result } = &clauses[0].parameters[0].ty.kind else {
+    return Err("expected a by-name formal".into());
+};
+assert_eq!(result.as_named().unwrap().name.as_ref(), "Item");
+let many = index.symbol_info_at(source, text.find("many(").unwrap() as u32)
+    .ok_or("expected many")?.1;
+let SourceSymbolSignature::Method { clauses, .. } = &many.signature else {
+    return Err("expected a method".into());
+};
+assert!(clauses[0].parameters[0].varargs);
+assert_eq!(clauses[0].parameters[0].ty.as_named().unwrap().name.as_ref(), "Item");
+let parameter = index.symbol_info_at(source, text.find("values:").unwrap() as u32)
+    .ok_or("expected parameter")?.1;
+let SourceSymbolSignature::Value(marker) = &parameter.signature else {
+    return Err("expected a parameter type".into());
+};
+let SourceTypeKind::Repeated { element } = &marker.kind else {
+    return Err("expected the original repeated marker".into());
+};
+assert_eq!(**element, clauses[0].parameters[0].ty);
+let written = text.find("Item*").unwrap() as u32;
+assert_eq!(index.type_reference_at(source, written).ok_or("expected Item")?
+    .ty.as_named().unwrap().name.as_ref(), "Item");
+assert!(index.type_reference_at(source, written + 4).is_none());
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Already-checked positional non-polymorphic by-name calls retain signature help
+and exact written argument bindings, including multiple value lists. For
+unfinished calls, the supported unique method uses completed operands against
+the by-name result type while presenting the wrapper. Named by-name calls,
+first-clause generic by-name inference and overload buckets containing
+unsupported modes retain their existing limitations. A generic later-clause
+query needs an actual checked substitution from an earlier clause. Repeated
+applications are not advertised by unfinished help merely because their
+completed declaration is now queryable.
+
+Repeated calls, repeated-parameter reads and unsupported polymorphic application
+shapes retain their original typed `TyperError` values. Their shared diagnostic
+codes are `typer.varargs_application_parameter_deferred`,
+`typer.varargs_parameter_reference_deferred` and
+`typer.unsupported_polymorphic_application_shape`. Given the matching original
+source tree, the location is the whole call or the parameter read; without that
+tree, no range is invented. Optional default rendering is available, and clients
+can choose their own wording from the ADT. Failed bodies contribute no checked
+call occurrences, while independent members and completed declarations remain
+queryable. Rebuild indexes after edits; IDs still belong only to their original
+session. This API increment adds no thunk, sequence, overload inference or JVM
+lowering implementation.

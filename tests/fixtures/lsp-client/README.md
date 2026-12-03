@@ -413,3 +413,18 @@ orders and UTF-8/UTF-16 include backquoted Unicode, CRLF and emoji. The small
 source `scala.FunctionN`/`TupleN` declarations provide nominal identities for
 this isolated API fixture; the pinned Scala oracle uses the real standard
 library. This fixture does not add function or tuple JVM code generation.
+
+
+By-name and repeated method parameters use owned typed signatures rather than
+client-side reconstruction. Method formals keep `ByName` wrappers or an element
+type with `varargs`; parameter-symbol hover keeps the exact `Repeated` marker.
+The client formats these as `=> T` and `T*`, with no thunk or sequence model.
+Protocol regressions check leaf definition inside both annotations, absence of
+operator hover, four-slot checked and unfinished positional by-name help, and
+absence of unfinished repeated-call help. Consumer edits exercise wrong by-name
+operands, repeated-call and polymorphic-shape errors with exact codes/ranges,
+repair and a surviving independent method. Provider edits change both modes,
+reject a repeated read while retaining declaration hover, then repair it. Both
+URI orders and negotiated encodings include backquoted Unicode, CRLF and emoji.
+Shared diagnostic ADTs/codes/locations come from `dotty`; these cases use its
+optional default messages. Label formatting and LSP conversion remain here.

@@ -3009,3 +3009,68 @@ existing typed `MissingContextualArgument` boundary. Source-language acceptance
 is separate evidence from the Rust API identity, rollback, navigation and
 revision tests. Function/tuple invocation semantics, general conformance and
 JVM emission remain outside this change.
+
+
+### Owned by-name/repeated parameter modes and clients
+
+`SourceType::capture` retains the exact `ByName { result }` and
+`Repeated { element }` types as owned `SourceTypeKind` variants. Wrappers share
+the existing 64-level/256-node traversal budget, cycle detection and typed
+unavailable/unsupported failures. Capturing is read-only and yields no partial
+view on failure. Names and structural children remain readable after arena
+release; all IDs keep their original session meaning.
+
+`SourceSignatureParameter::varargs` preserves the canonical method formal flag.
+For source `T*`, the method formal retains its element type and this flag; the
+parameter symbol retains the distinct `Type::Repeated` marker. Generic method
+formals keep the original `Poly`/`ParamRef` binder correspondence, which must not
+be reconstructed by comparing the marker's raw element ID or by spelling.
+Malformed repeated method formals (non-final, contextual/implicit, erased,
+by-name or an embedded `Repeated` type) have no owned signature projection.
+Written type components inside method `=> T` and `T*` annotations preserve their
+canonical identities, token spans and containing `MethodParameter` role.
+Marker/flag mismatch and exhausted shared budgets publish no partial annotation;
+arrows and stars contribute no reference.
+
+Committed positional non-polymorphic by-name calls expose checked signatures,
+argument order and exact formal bindings, including multiple value clauses.
+Unfinished unique-method help checks completed operands against the by-name
+result while preserving its wrapper in the presented signature. Accessible
+unsupported overload buckets are suppressed as a whole; hiding those candidates
+must not select a strict sibling. Named by-name calls and first-clause generic
+by-name inference remain outside this query contract. A generic later clause
+needs a checked substitution from an earlier clause. Repeated declaration
+capture does not enable repeated-call help or sequence typing.
+
+Existing `VarargsApplicationParameterDeferred`,
+`VarargsParameterReferenceDeferred` and `UnsupportedPolymorphicApplicationShape`
+ADTs now have shared stable codes and optional default rendering. Source
+locations authenticate the original tree and source: the whole call for the
+two application failures and the parameter read for the reference failure.
+Missing, mismatched or unpositioned trees retain the typed error without a
+fabricated range. These codes do not acquire call-error deduplication identities.
+Failed bodies publish no checked call evidence, while independent members and
+completed declarations stay queryable.
+
+The sole-dependency `parameter_mode_api` compiler fixture covers exact owned
+method and parameter types, canonical generic binders, checked and unfinished
+four-slot calls, repeated/poly/operand errors, failure/repair, mode edits and
+retained snapshots in both file orders. LSP protocol tests cover provider and
+consumer edits, method/parameter hover, leaf definition, checked/provisional
+signature help, diagnostic removal and independent-member survival in both URI
+orders and UTF-8/UTF-16 with backquoted Unicode, CRLF and emoji. Type formatting
+and protocol conversion remain client responsibilities.
+
+A focused Scala 3.9.0 oracle at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts and the real standard library, accepts eight controls (declaration
+modes, compiler-client sources, LSP sources, strict-mode edits, compatible
+repeated calls, generic by-name calls, named by-name calls and repeated reads
+returned as `Any`) and rejects two (a repeated read returned as `Int` and a
+wrong by-name operand) in both file orders: twenty checks. Scala accepts valid
+repeated, generic by-name and named by-name controls beyond Rust's currently
+supported application subset. The repeated-read control returning `Any` is
+distinct from the invalid `Int` result used to exercise Rust's earlier deferred
+read error. Source-language acceptance is separate evidence from Rust's API
+identity, rollback and revision assertions. No thunk, runtime sequence, overload
+inference or JVM lowering implementation is added by these projections.
