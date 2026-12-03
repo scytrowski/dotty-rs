@@ -35,6 +35,8 @@ enum ErrorSite {
 ///   Local value type mismatches identify the initializer.
 /// - [`TyperError::UnsupportedExpression`] identifies the whole expression
 ///   reported by the typer in the original untyped AST.
+/// - Repeated-application and unsupported polymorphic-shape deferrals identify
+///   the reported whole call. A repeated-parameter read identifies that read.
 /// - An immutable or non-assignable assignment target identifies the left-hand side.
 /// - A condition type mismatch points to the condition of the `if` or `while`.
 ///   A return type mismatch points to the returned expression, or the bare `return`.
@@ -103,6 +105,15 @@ pub fn typer_error_span_with<'a>(
             source, tree_index, ..
         }
         | TyperError::MemberConversionDependency {
+            source, tree_index, ..
+        }
+        | TyperError::VarargsApplicationParameterDeferred {
+            source, tree_index, ..
+        }
+        | TyperError::VarargsParameterReferenceDeferred {
+            source, tree_index, ..
+        }
+        | TyperError::UnsupportedPolymorphicApplicationShape {
             source, tree_index, ..
         }
         | TyperError::MemberNotFound {
@@ -302,6 +313,66 @@ mod tests {
         .into_session(&mut store.names);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         parsed.ast
+    }
+
+    #[test]
+    fn parameter_mode_deferrals_keep_their_adt_without_a_matching_positioned_tree() {
+        let source = SourceId::from_index(7);
+        let text = "class C { def f(xs: Int*): Int = { g(1); xs } }";
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut ast = parse_ast(text, source, &mut store);
+        let foreign = parse_ast(text, SourceId::from_index(8), &mut store);
+        let call = ast
+            .iter()
+            .find(|(_, n)| matches!(n.kind, TreeKind::Apply(_)))
+            .unwrap()
+            .0;
+        let value = ast.iter().find(|(_, n)| matches!(&n.kind, TreeKind::Ident(i) if store.names.resolve(i.name.text()) == "xs")).unwrap().0;
+        for (ordinal, tree, expected) in [(0, call, "g(1)"), (1, call, "g(1)"), (2, value, "xs")] {
+            let error = |tree_index| match ordinal {
+                0 => TyperError::VarargsApplicationParameterDeferred {
+                    source,
+                    tree_index,
+                    parameter_index: 0,
+                },
+                1 => TyperError::UnsupportedPolymorphicApplicationShape {
+                    source,
+                    tree_index,
+                    binder: defs.int,
+                },
+                _ => TyperError::VarargsParameterReferenceDeferred {
+                    source,
+                    tree_index,
+                    symbol: defs.object_class,
+                },
+            };
+            let position = typer_error_span(&error(tree.index()), &ast).unwrap();
+            let r = position.span().range();
+            assert_eq!(&text[r.start() as usize..r.end() as usize], expected);
+            for available in [None, Some(&foreign)] {
+                let report =
+                    crate::ReportedTyperError::from_typer(error(tree.index()), |_| available);
+                assert_eq!(report.source(), Some(source));
+                assert_eq!(report.location(), None);
+                assert_eq!(report.code(), error(tree.index()).diagnostic_code());
+                assert!(matches!(
+                    (ordinal, report.error()),
+                    (
+                        0,
+                        TyperError::VarargsApplicationParameterDeferred {
+                            parameter_index: 0,
+                            ..
+                        }
+                    ) | (1, TyperError::UnsupportedPolymorphicApplicationShape { .. })
+                        | (2, TyperError::VarargsParameterReferenceDeferred { .. })
+                ));
+            }
+            assert_eq!(typer_error_span(&error(u32::MAX), &ast), None);
+            ast.get_mut(tree).position = None;
+            assert_eq!(typer_error_span(&error(tree.index()), &ast), None);
+            ast.get_mut(tree).position = Some(position);
+        }
     }
 
     #[test]

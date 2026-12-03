@@ -54,7 +54,13 @@ pub struct SourceSignatureParameter {
     pub default_getter: Option<SymbolId>,
     /// Semantic name from the selected method's formal parameter.
     pub name: Box<str>,
-    /// Completed type of this formal.
+    /// Whether this formal accepts a repeated argument sequence. For canonical
+    /// source `T*` parameters, `ty` is the element type and this flag is true;
+    /// the parameter symbol separately retains `Type::Repeated`. Capturing this
+    /// flag does not enable repeated calls or supply a runtime sequence type.
+    pub varargs: bool,
+    /// Exact completed type in the method binder. A by-name formal retains its
+    /// wrapper; a repeated formal retains its element type, paired with `varargs`.
     pub ty: crate::SourceType,
 }
 
@@ -173,11 +179,18 @@ pub(crate) fn capture_clauses(
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                if p.erased || p.varargs {
+                if p.erased
+                    || matches!(store.types.try_get(p.ty), Some(Type::Repeated { .. }))
+                    || (p.varargs
+                        && (i + 1 != method.params.len()
+                            || method.kind != MethodKind::Plain
+                            || matches!(store.types.try_get(p.ty), Some(Type::ByName { .. }))))
+                {
                     return None;
                 }
                 Some(SourceSignatureParameter {
                     default_getter: store.default_getter(id, ordinal + i),
+                    varargs: p.varargs,
                     name: store.names.resolve(p.name.as_name().text()).into(),
                     ty: crate::SourceType::capture(store, p.ty).ok()?,
                 })
@@ -195,4 +208,45 @@ pub(crate) fn capture_clauses(
         clauses.into_boxed_slice(),
         crate::SourceType::capture(store, next).ok()?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_repeated_formal_shapes_return_no_partial_signature() {
+        use crate::core::{Definitions, MethodParam, MethodType, TermName};
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let name = TermName::new(store.names.intern("xs"));
+        let repeated = store.types.alloc(Type::Repeated { element: defs.int });
+        let by_name = store.types.alloc(Type::ByName { result: defs.int });
+        let param = |ty, varargs, erased| MethodParam {
+            name,
+            ty,
+            varargs,
+            erased,
+        };
+        for (parameters, kind) in [
+            (
+                vec![param(defs.int, true, false), param(defs.int, false, false)],
+                MethodKind::Plain,
+            ),
+            (vec![param(defs.int, true, false)], MethodKind::Contextual),
+            (vec![param(by_name, true, false)], MethodKind::Plain),
+            (vec![param(repeated, true, false)], MethodKind::Plain),
+            (vec![param(repeated, false, false)], MethodKind::Plain),
+            (vec![param(defs.int, false, true)], MethodKind::Plain),
+        ] {
+            let ty = store.types.alloc(Type::Method(MethodType {
+                params: parameters,
+                result: defs.int,
+                kind,
+            }));
+            let mark = store.checkpoint();
+            assert!(capture_clauses(&store, defs.object_class, ty).is_none());
+            assert_eq!(store.checkpoint(), mark);
+        }
+    }
 }

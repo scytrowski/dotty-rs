@@ -42,6 +42,19 @@ pub enum SourceTypeKind {
         /// Ordered arguments, preserving nesting and original type IDs.
         arguments: Box<[SourceType]>,
     },
+    /// The exact semantic `Type::ByName` wrapper of a parameter. This view
+    /// preserves its result type without evaluating it or constructing a thunk.
+    ByName {
+        /// Expected value type after the by-name parameter is read.
+        result: Box<SourceType>,
+    },
+    /// The exact semantic `Type::Repeated` marker on a source parameter symbol.
+    /// A method's formal instead stores its element type and a separate varargs
+    /// flag. This view does not manufacture a runtime sequence type.
+    Repeated {
+        /// Element type retained by the original parameter marker.
+        element: Box<SourceType>,
+    },
     /// A semantic union with its original operand order and nesting.
     Union {
         /// Left operand in the original type graph.
@@ -158,7 +171,9 @@ impl std::error::Error for SourceTypeError {}
 
 impl SourceType {
     /// Copies the supported type structure and names from the original session.
-    /// Supports simple class and trait references, type applications, unions, intersections and type parameter references. Traversal is bounded
+    /// Supports simple class and trait references, type applications, unions,
+    /// intersections, by-name/repeated parameter wrappers and type parameter
+    /// references. Traversal is bounded
     /// to 64 levels and 256 nodes, counting repeated visits to shared children.
     /// The store is borrowed read-only and an error returns no partial view.
     /// The caller must supply an ID from this store. Same-slot foreign IDs cannot
@@ -277,6 +292,12 @@ impl Capture<'_> {
                     .collect::<Result<Vec<_>, _>>()?
                     .into_boxed_slice(),
             }),
+            Type::ByName { result } => Ok(SourceTypeKind::ByName {
+                result: Box::new(self.capture(*result)?),
+            }),
+            Type::Repeated { element } => Ok(SourceTypeKind::Repeated {
+                element: Box::new(self.capture(*element)?),
+            }),
             Type::Or { left, right } => Ok(SourceTypeKind::Union {
                 left: Box::new(self.capture(*left)?),
                 right: Box::new(self.capture(*right)?),
@@ -296,6 +317,104 @@ impl Capture<'_> {
 mod tests {
     use super::*;
     use crate::core::{Definitions, Type};
+
+    #[test]
+    fn parameter_wrappers_have_owned_structural_views() {
+        let (by_name, repeated, leaf, left, right) = {
+            let mut store = SemanticStore::new();
+            let defs = Definitions::bootstrap(&mut store);
+            let leaf = store.types.alloc(Type::Or {
+                left: defs.int,
+                right: defs.boolean,
+            });
+            let by_name = store.types.alloc(Type::ByName { result: leaf });
+            let repeated = store.types.alloc(Type::Repeated { element: leaf });
+            let mark = store.checkpoint();
+            let result = (
+                by_name,
+                repeated,
+                leaf,
+                SourceType::capture(&store, by_name).unwrap(),
+                SourceType::capture(&store, repeated).unwrap(),
+            );
+            assert_eq!(store.checkpoint(), mark);
+            result
+        };
+        assert_eq!((left.ty, right.ty), (by_name, repeated));
+        assert!(left.as_named().is_none() && right.as_named().is_none());
+        let SourceTypeKind::ByName { result } = left.kind else {
+            panic!()
+        };
+        let SourceTypeKind::Repeated { element } = right.kind else {
+            panic!()
+        };
+        assert_eq!((result.ty, element.ty), (leaf, leaf));
+        assert_eq!(result, element);
+        let SourceTypeKind::Union { left, right } = &result.kind else {
+            panic!()
+        };
+        assert_eq!(left.as_named().unwrap().name.as_ref(), "Int");
+        assert_eq!(right.as_named().unwrap().name.as_ref(), "Boolean");
+    }
+
+    #[test]
+    fn parameter_wrapper_cycles_missing_children_and_shared_limits_are_typed_errors() {
+        for by_name in [true, false] {
+            let mut store = SemanticStore::new();
+            let defs = Definitions::bootstrap(&mut store);
+            let wrap = |child| {
+                if by_name {
+                    Type::ByName { result: child }
+                } else {
+                    Type::Repeated { element: child }
+                }
+            };
+            let recursive = store.types.reserve();
+            store.types.fill(recursive, wrap(recursive.id()));
+            assert_eq!(
+                SourceType::capture(&store, recursive.id()),
+                Err(SourceTypeError::Cycle(recursive.id()))
+            );
+            let missing = store.types.reserve();
+            let outer = store.types.alloc(wrap(missing.id()));
+            assert_eq!(
+                SourceType::capture(&store, outer),
+                Err(SourceTypeError::Unavailable(missing.id()))
+            );
+            let unsupported = store.types.alloc(Type::NoPrefix);
+            let outer = store.types.alloc(wrap(unsupported));
+            assert_eq!(
+                SourceType::capture(&store, outer),
+                Err(SourceTypeError::Unsupported(unsupported))
+            );
+            let mut deep = defs.int;
+            for _ in 0..63 {
+                deep = store.types.alloc(wrap(deep));
+            }
+            assert!(SourceType::capture(&store, deep).is_ok());
+            deep = store.types.alloc(wrap(deep));
+            assert!(matches!(
+                SourceType::capture(&store, deep),
+                Err(SourceTypeError::LimitExceeded(_))
+            ));
+            let shared = store.types.alloc(wrap(defs.int));
+            let good = store.types.alloc(Type::Applied {
+                tycon: defs.object_type,
+                args: vec![shared; 127],
+            });
+            let bad = store.types.alloc(Type::Applied {
+                tycon: defs.object_type,
+                args: vec![shared; 128],
+            });
+            let mark = store.checkpoint();
+            assert!(SourceType::capture(&store, good).is_ok());
+            assert!(matches!(
+                SourceType::capture(&store, bad),
+                Err(SourceTypeError::LimitExceeded(_))
+            ));
+            assert_eq!(store.checkpoint(), mark);
+        }
+    }
 
     #[test]
     fn class_owned_type_parameters_keep_their_canonical_symbol() {

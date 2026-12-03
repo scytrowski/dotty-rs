@@ -407,6 +407,11 @@ impl IncompleteCallIndex {
     /// and nested calls. Their enclosing method remains provisional. Failed or
     /// ambiguous completed prefixes and exhausted arity yield `None`. Once the
     /// file parses cleanly, use [`crate::ResolvedMemberIndex::call_signature_at`].
+    /// A unique non-polymorphic by-name candidate compares operands with each
+    /// formal's result type. Repeated candidates, named by-name arguments and
+    /// overload sets containing non-strict modes are outside this query. A
+    /// generic prefix with by-name clauses requires actual checked instantiation
+    /// evidence from an earlier completed application.
     pub fn at(&self, source: SourceId, offset: u32) -> Option<CallSignatureCandidates<'_>> {
         let file = self.files.get(&source)?;
         let list = file
@@ -559,15 +564,18 @@ fn prefix_candidates(
         }
         _ => return None,
     };
+    let methods: Vec<_> = methods
+        .into_iter()
+        .filter(|(method, _)| {
+            typer
+                .is_member_accessible_at(*method, app.function, context)
+                .unwrap_or(false)
+        })
+        .collect();
+    let overloaded = methods.len() > 1;
     let prefix = written_types(typer, context, file, list, &app.args);
     let mut found = Vec::new();
     for (method, member) in methods {
-        if !typer
-            .is_member_accessible_at(method, app.function, context)
-            .ok()?
-        {
-            continue;
-        }
         let receiver_ty = match member {
             Some(member) => match typer.member_type_on(&member) {
                 Ok(ty) => Some(ty),
@@ -575,6 +583,13 @@ fn prefix_candidates(
             },
             None => None,
         };
+        let callable = receiver_ty.or_else(|| match typer.store().symbols.info(method) {
+            crate::core::SymbolInfo::Complete(ty) => Some(*ty),
+            _ => None,
+        });
+        if overloaded && callable.is_none_or(|ty| has_non_strict_formal(typer.store(), ty)) {
+            return None;
+        }
         let Some(signature) = candidate_signature(method, receiver_ty, None, all, typer.store())
         else {
             continue;
@@ -583,6 +598,9 @@ fn prefix_candidates(
             continue;
         };
         if !clause_accepts(list, clause.kind) {
+            continue;
+        }
+        if !list.named_arguments.is_empty() && signature_has_by_name(&signature) {
             continue;
         }
         let prefix = PrefixMatch::new(list, &clause.parameters, &prefix, typer);
@@ -594,6 +612,41 @@ fn prefix_candidates(
         });
     }
     Some(found)
+}
+
+fn signature_has_by_name(signature: &CallSignatureCandidate) -> bool {
+    signature
+        .clauses
+        .iter()
+        .flat_map(|c| c.parameters.iter())
+        .any(|p| matches!(p.ty.kind, crate::SourceTypeKind::ByName { .. }))
+}
+
+// A non-strict overload cannot be discarded merely because its owned view is
+// unavailable. Keep the whole provisional set unsupported, as the normal typer
+// does for these modes. Unknown or oversized signatures also fail closed.
+fn has_non_strict_formal(store: &SemanticStore, mut ty: TypeId) -> bool {
+    for _ in 0..64 {
+        match store.types.try_get(ty) {
+            Some(crate::core::Type::Poly(poly)) => ty = poly.result,
+            Some(crate::core::Type::Method(method)) => {
+                if method.params.iter().any(|p| {
+                    p.erased
+                        || p.varargs
+                        || matches!(
+                            store.types.try_get(p.ty),
+                            Some(crate::core::Type::ByName { .. })
+                        )
+                }) {
+                    return true;
+                }
+                ty = method.result;
+            }
+            Some(_) => return false,
+            None => return true,
+        }
+    }
+    true
 }
 
 enum CandidateSubstitution<'a> {
@@ -646,6 +699,24 @@ fn capture_candidate_signature(
     else {
         return None;
     };
+    // Retaining a declaration with a repeated formal does not certify
+    // sequence adaptation or an unfinished repeated application.
+    if clauses
+        .iter()
+        .flat_map(|c| c.parameters.iter())
+        .any(|p| p.varargs)
+    {
+        return None;
+    }
+    if !type_parameters.is_empty()
+        && clauses
+            .iter()
+            .flat_map(|c| c.parameters.iter())
+            .any(|p| matches!(p.ty.kind, crate::SourceTypeKind::ByName { .. }))
+        && !matches!(&instantiation, Some(CandidateSubstitution::Checked(_)))
+    {
+        return None;
+    }
     let substitution = match instantiation {
         Some(CandidateSubstitution::Checked(e)) => {
             Some((e.binder, e.callable, e.arguments.as_ref(), e.origin))
@@ -703,6 +774,14 @@ fn explicit_candidates(
     let candidates = typer
         .explicit_type_application_candidates(app.function, context)
         .ok()?;
+    let viable: Vec<_> = candidates.iter().filter(|c| c.callable.is_ok()).collect();
+    if viable.len() > 1
+        && viable
+            .iter()
+            .any(|c| has_non_strict_formal(typer.store(), c.receiver_type))
+    {
+        return None;
+    }
     let types = written_types(typer, context, file, list, &app.args);
     let mut found = Vec::new();
     for candidate in &candidates {
@@ -898,9 +977,13 @@ impl PrefixMatch {
                 } else {
                     named_slots.get(*written).and_then(|hint| hint.bound)
                 };
-                formal
-                    .and_then(|i| parameters.get(i))
-                    .is_some_and(|p| typer.conforms(**arg, p.ty.ty).unwrap_or(false))
+                formal.and_then(|i| parameters.get(i)).is_some_and(|p| {
+                    let expected = match &p.ty.kind {
+                        crate::SourceTypeKind::ByName { result } => result.ty,
+                        _ => p.ty.ty,
+                    };
+                    typer.conforms(**arg, expected).unwrap_or(false)
+                })
             })
             .count();
         Self {

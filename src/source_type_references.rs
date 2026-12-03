@@ -201,6 +201,16 @@ pub(crate) fn signature_references(
                     ) else {
                         continue;
                     };
+                    if slot.varargs != is_repeated_parameter(store, symbol)
+                        || (constructor
+                            && (slot.varargs
+                                || matches!(
+                                    store.types.try_get(slot.ty),
+                                    Some(Type::ByName { .. })
+                                )))
+                    {
+                        continue;
+                    }
                     let role = if constructor {
                         let Some(formal) =
                             file.index()
@@ -284,7 +294,14 @@ pub(crate) fn capture_annotation(
         parameters,
     };
     let mut result = Vec::new();
-    walk.visit(tree, ty, None, 0, &mut result)?;
+    if matches!(role, TypeReferenceRole::MethodParameter { parameter, .. } if is_repeated_parameter(store, parameter))
+    {
+        // Method binders keep the contextual element type, while parameter
+        // symbols keep the marker. In a Poly binder these need not share IDs.
+        walk.visit_repeated_parameter(tree, ty, 0, &mut result)?;
+    } else {
+        walk.visit(tree, ty, None, 0, &mut result)?;
+    }
     Some(result)
 }
 
@@ -386,6 +403,10 @@ impl Walk<'_> {
         }
         let origin = node.position.filter(|p| p.source() == self.file.source())?;
         match (&node.kind, self.store.types.try_get(ty)?) {
+            (TreeKind::ByNameTypeTree(by_name), Type::ByName { result }) if display.is_none() => {
+                annotation_child_range(self.file.ast(), origin, by_name.result)?;
+                self.visit(by_name.result, *result, None, depth + 1, out)
+            }
             (TreeKind::PhaseSpecific(crate::core::UntypedNode::Parens(parens)), _) => {
                 let inner = parens.inner;
                 annotation_child_range(self.file.ast(), origin, inner)?;
@@ -586,6 +607,30 @@ impl Walk<'_> {
             _ => None,
         }
     }
+    fn visit_repeated_parameter(
+        &mut self,
+        tree: TreeId<Untyped>,
+        element: TypeId,
+        depth: usize,
+        out: &mut Vec<ResolvedTypeReference>,
+    ) -> Option<()> {
+        if depth >= 64 || self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        let node = self.file.ast().try_get(tree)?;
+        let origin = node.position.filter(|p| p.source() == self.file.source())?;
+        let TreeKind::PhaseSpecific(crate::core::UntypedNode::PostfixOp(postfix)) = &node.kind
+        else {
+            return None;
+        };
+        if !postfix.op.is_type() || self.store.names.try_resolve(postfix.op.text()) != Some("*") {
+            return None;
+        }
+        annotation_child_range(self.file.ast(), origin, postfix.operand)?;
+        self.visit(postfix.operand, element, None, depth + 1, out)
+    }
+
     // Function and tuple syntax has no written constructor token. Pair only its
     // original children with the completed application's canonical arguments.
     fn visit_desugared(
@@ -622,6 +667,12 @@ impl Walk<'_> {
         }
         Some(())
     }
+}
+
+fn is_repeated_parameter(store: &SemanticStore, parameter: SymbolId) -> bool {
+    store.symbols.contains(parameter)
+        && matches!(store.symbols.info(parameter), crate::core::SymbolInfo::Complete(ty)
+            if matches!(store.types.try_get(*ty), Some(Type::Repeated { .. })))
 }
 
 // Validate the selected semantic constructor's shape; never look up a new
@@ -852,6 +903,101 @@ pub(crate) fn constructor_arguments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parameter_mode_wrappers_share_budgets_and_require_consistent_repeated_flags() {
+        let source = SourceId::from_index(7);
+        let mut store = SemanticStore::new();
+        let defs = crate::core::Definitions::bootstrap(&mut store);
+        let mut packages = crate::core::Packages::new();
+        let file = crate::parse_source(source, "class Item; class Ops { def force(x: => Item): Int = 1; def many(xs: Item*): Int = 1 }", Default::default()).unwrap().bind(&mut store.names).name("Ops.scala", &mut store, &mut packages).unwrap().into_classes(&store).unwrap();
+        let targets = HashMap::new();
+        let parameters = crate::source_type_parameters::TypeParameters::default();
+        let mut repeated = None;
+        for (ordinal, declaration) in file.classes()[1].methods().enumerate() {
+            let TreeKind::DefDef(def) = &file.ast().get(declaration.tree).kind else {
+                panic!()
+            };
+            let param = def.value_param_clauses[0][0];
+            let parameter = file.index().symbol_at(source, param).unwrap();
+            let TreeKind::ValDef(value) = &file.ast().get(param).kind else {
+                panic!()
+            };
+            let method = crate::typer::SourceTyper::new(
+                file.ast(),
+                source,
+                file.index(),
+                &mut store,
+                defs,
+                &packages,
+            )
+            .complete_symbol(declaration.symbol)
+            .unwrap();
+            let Type::Method(info) = store.types.get(method) else {
+                panic!()
+            };
+            let slot = info.params[0];
+            let role = TypeReferenceRole::MethodParameter {
+                method: declaration.symbol,
+                parameter,
+            };
+            assert_eq!(
+                capture_annotation(
+                    &file,
+                    &targets,
+                    &store,
+                    value.tpt,
+                    slot.ty,
+                    role,
+                    &parameters
+                )
+                .unwrap()
+                .len(),
+                1
+            );
+            for (remaining, depth, accepted) in
+                [(2, 0, true), (1, 0, false), (2, 62, true), (2, 63, false)]
+            {
+                let mut walk = Walk {
+                    file: &file,
+                    targets: &targets,
+                    store: &store,
+                    remaining,
+                    role,
+                    parameters: &parameters,
+                };
+                let outcome = if ordinal == 1 {
+                    walk.visit_repeated_parameter(value.tpt, slot.ty, depth, &mut Vec::new())
+                } else {
+                    walk.visit(value.tpt, slot.ty, None, depth, &mut Vec::new())
+                };
+                assert_eq!(outcome.is_some(), accepted);
+            }
+            if ordinal == 1 {
+                repeated = Some((declaration.symbol, parameter, info.clone()));
+            }
+        }
+        let (method, parameter, mut info) = repeated.unwrap();
+        info.params[0].varargs = false;
+        let malformed = store.types.alloc(Type::Method(info.clone()));
+        store
+            .symbols
+            .set_info(method, crate::core::SymbolInfo::Complete(malformed));
+        assert!(!signature_references(&file, &targets, &store, &parameters).iter().any(|r| matches!(r.role, TypeReferenceRole::MethodParameter { parameter: p, .. } if p == parameter)));
+        info.params[0].varargs = true;
+        let signature = store.types.alloc(Type::Method(info));
+        store
+            .symbols
+            .set_info(method, crate::core::SymbolInfo::Complete(signature));
+        store
+            .symbols
+            .set_info(parameter, crate::core::SymbolInfo::Complete(defs.int));
+        let mark = store.checkpoint();
+        let refs = signature_references(&file, &targets, &store, &parameters);
+        assert!(!refs.iter().any(|r| matches!(r.role, TypeReferenceRole::MethodParameter { parameter: p, .. } if p == parameter)));
+        assert!(refs.iter().any(|r| matches!(r.role, TypeReferenceRole::MethodParameter { method: m, .. } if m != method)));
+        assert_eq!(store.checkpoint(), mark);
+    }
 
     #[test]
     fn desugared_annotations_reject_wrong_families_argument_order_and_exhausted_budgets() {

@@ -542,6 +542,7 @@ mod tests {
     mod multi_clauses;
     mod ordinary_defaults;
     mod own_fields;
+    mod parameter_modes;
     mod parameters;
     mod parent_navigation;
     mod qualified_types;

@@ -7,7 +7,8 @@ impl TyperError {
     /// Stable category for supported source diagnostics. Covers unresolved type
     /// and term names, expected expression mismatches or unsupported conformance,
     /// ordinary call failures, and unsupported method/constructor type-argument
-    /// bound checks. Unsupported checks remain distinct from bound violations.
+    /// bound checks, repeated parameter reads/calls and unsupported polymorphic
+    /// application shapes. Unsupported checks remain distinct from bound violations.
     /// Other variants retain their typed payload without a diagnostic code.
     pub fn diagnostic_code(&self) -> Option<&'static str> {
         match self {
@@ -24,6 +25,15 @@ impl TyperError {
             }
             Self::ConstructorTypeArgumentBoundCheckUnsupported { .. } => {
                 Some("typer.constructor_type_argument_bound_check_unsupported")
+            }
+            Self::VarargsApplicationParameterDeferred { .. } => {
+                Some("typer.varargs_application_parameter_deferred")
+            }
+            Self::VarargsParameterReferenceDeferred { .. } => {
+                Some("typer.varargs_parameter_reference_deferred")
+            }
+            Self::UnsupportedPolymorphicApplicationShape { .. } => {
+                Some("typer.unsupported_polymorphic_application_shape")
             }
             Self::OverloadApplicationNoApplicable { .. } => Some("typer.no_applicable_overload"),
             Self::AmbiguousOverloadApplication { .. } => Some("typer.ambiguous_overload"),
@@ -166,6 +176,42 @@ fn describe(store: &SemanticStore, ty: TypeId, remaining: &mut usize) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parameter_mode_deferrals_keep_distinct_codes_outside_call_error_identity() {
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let source = SourceId::from_index(7);
+        for (error, code) in [
+            (
+                TyperError::VarargsApplicationParameterDeferred {
+                    source,
+                    tree_index: 1,
+                    parameter_index: 0,
+                },
+                "typer.varargs_application_parameter_deferred",
+            ),
+            (
+                TyperError::VarargsParameterReferenceDeferred {
+                    source,
+                    tree_index: 2,
+                    symbol: defs.object_class,
+                },
+                "typer.varargs_parameter_reference_deferred",
+            ),
+            (
+                TyperError::UnsupportedPolymorphicApplicationShape {
+                    source,
+                    tree_index: 3,
+                    binder: defs.int,
+                },
+                "typer.unsupported_polymorphic_application_shape",
+            ),
+        ] {
+            assert_eq!(error.diagnostic_code(), Some(code));
+            assert_eq!(error.call_error_code(), None);
+        }
+    }
+
     #[test]
     fn unsupported_type_argument_bounds_have_distinct_codes_and_preserve_the_cause() {
         let mut store = dotty_core::SemanticStore::new();
