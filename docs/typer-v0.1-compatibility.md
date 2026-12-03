@@ -2923,3 +2923,34 @@ type-arity, value and ambiguity controls, in both source orders. Separate contro
 cover a monomorphic child competing with a generic base and a true generic override. This compiler
 check is not a claim of identical diagnostic wording; exact library ADTs and
 source ranges are asserted by focused and client tests.
+
+### Compound written type occurrences and clients
+
+`compound_types` checks constructor, method, result, field, local and bound
+annotations, checked explicit method and allocation arguments, nested
+applications, parentheses and repeated operands in both source orders. Each leaf
+retains its own type, canonical owner and role; the enclosing owned type keeps
+`Union`/`Intersection` structure. Source/semantic operator mismatches, swapped
+operands, missing types and exhausted shared traversal budgets publish no
+partial annotation. Parenthesized applied constructors retain the whole applied
+view at their constructor token.
+
+The sole-dependency `compound_type_api` compiler client exercises the same
+contracts after releasing the session arenas. It checks same-named decoys,
+shadowing method parameters, failed bodies, missing local types, a wrong explicit
+operand, unsupported intersection bound checks, repair and an annotation edit
+to another package. It does not interpret typed IDs across analysis revisions.
+The LSP stdio regression checks individual leaf definitions/references and
+structural hover values, a union-to-intersection edit, the two distinct
+unsupported-bound codes and full argument ranges, rollback and repair in both
+URI orders and UTF-8/UTF-16 with backquoted Unicode names, CRLF and emoji.
+
+A focused Scala 3.9.0 oracle run at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts, accepts six controls (annotation roles, bounds/explicit arguments,
+intersection conformance, compiler-client sources, LSP union sources and an LSP
+intersection edit) and rejects missing local types and a wrong explicit operand
+in both file orders: sixteen checks. Scala accepts the intersection-conformance
+control that Rust reports as typed unsupported behavior. Source acceptance is
+separate evidence from the Rust API identity, rollback and navigation assertions;
+this change adds no intersection-subtyping or generic JVM emission guarantee.

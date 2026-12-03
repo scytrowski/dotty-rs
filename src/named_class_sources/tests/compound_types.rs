@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn compound_annotations_preserve_each_leaf_role_and_owned_nested_shape() {
     let model = "package model\nclass Left; class Right; class Box[T]";
-    let text = "package model\nclass Use(seed: (Left | Right)) { val field: ((Left | Right)) = seed; def union(x: (Left | Right)): (Left | Right) = x; def meet(x: Left & Right): Int = 1; def nested(x: Box[(Left | Right) & (Left | Right)]): Int = 7 }";
+    let text = "package model\nclass Use(seed: (Left | Right)) { val field: ((Left | Right)) = seed; def union(x: (Left | Right)): (Left | Right) = x; def meet(x: Left & Right): Int = 1; def nested(x: Box[(Left | Right) & (Left | Right)]): Int = 7; def wrapped(x: (Box)[Left | Right]): Int = 1 }";
     for reverse in [false, true] {
         let (index, errors) = check_values(model, text, reverse);
         assert!(errors.is_empty(), "{errors:?}");
@@ -61,6 +61,15 @@ fn compound_annotations_preserve_each_leaf_role_and_owned_nested_shape() {
         };
         assert!(matches!(left.kind, crate::SourceTypeKind::Union { .. }));
         assert!(matches!(right.kind, crate::SourceTypeKind::Union { .. }));
+        let wrapped = text.find("(Box)").unwrap() as u32 + 1;
+        let reference = index.type_reference_at(source, wrapped).unwrap();
+        let crate::SourceTypeKind::Applied { arguments, .. } = &reference.ty.kind else {
+            panic!()
+        };
+        assert!(matches!(
+            arguments[0].kind,
+            crate::SourceTypeKind::Union { .. }
+        ));
         let first = index
             .type_reference_at(source, text.find("Left").unwrap() as u32)
             .unwrap();
