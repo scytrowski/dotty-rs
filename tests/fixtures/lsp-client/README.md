@@ -428,3 +428,23 @@ reject a repeated read while retaining declaration hover, then repair it. Both
 URI orders and negotiated encodings include backquoted Unicode, CRLF and emoji.
 Shared diagnostic ADTs/codes/locations come from `dotty`; these cases use its
 optional default messages. Label formatting and LSP conversion remain here.
+
+
+Literal singleton signatures use `SourceTypeKind::Literal` / `SourceLiteral`
+through the same public queries as the compiler fixture. The client formats
+Boolean, UTF-16 Char, Int, Long, floating bits and decoded UTF-8 String values;
+formatting and escaping are local presentation choices. Protocol tests retain
+`Box[1]` hover and its canonical class definition while assigning no symbol to
+`1`. Checked calls select the right overload when its third literal differs;
+unfinished four-slot help filters exact completed values using the typer's
+expected-type adaptation rather than client-side widening. Wrong calls and
+results keep their existing typed codes/ranges; current optional argument
+messages use `<literal type>` descriptions.
+
+Consumer edits cover errors, repair, distinct selected overloads and unfinished
+lists. Provider edits change literal parameters, results, applied arguments and
+String annotations, reject a body while preserving declaration hover and an
+independent client call, then restore the original data. Both URI orders and
+UTF-8/UTF-16 run over stdio with CRLF, emoji and decoded String escapes. These
+are library integration tests; String annotation snapshots do not supply a
+runtime String implementation or expand JVM literal lowering.

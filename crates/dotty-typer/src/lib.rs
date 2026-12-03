@@ -13,8 +13,10 @@
 //! [`SourceTyper::constructors_of`]; this does not apply arguments or select an
 //! overload.
 //! [`SourceTyper::type_expression_expected`] checks
-//! the widened expression type against a semantic expected type while keeping
-//! the expression node's own type unchanged.
+//! the adapted value type against a semantic expected type, retaining exact
+//! constants when a literal singleton or union alternative requires them.
+//! [`SourceTyper::expression_type_for_expected`] exposes the same type selection
+//! for already-typed expressions without constructing adaptation trees.
 //! [`SourceTyper::type_method_definition`] types a canonical named member
 //! definition, including its signature, parameter declarations, and body.
 //! Failed typing transactions roll back semantic changes and typed roots;

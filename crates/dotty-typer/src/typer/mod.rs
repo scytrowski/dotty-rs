@@ -468,8 +468,12 @@ impl<'a> SourceTyper<'a> {
         result
     }
 
-    /// Types an expression and checks its widened value type against `expected`.
-    /// The returned tree preserves the expression's own semantic type.
+    /// Types an expression using `expected` and checks its adapted value type.
+    /// A direct constant retains its exact type when a literal singleton or
+    /// union alternative requires it. Other expectations use the existing
+    /// expression widening and expected-expression adaptation rules.
+    /// [`Self::expression_type_for_expected`] exposes only the type-selection
+    /// part, without typing source expressions or constructing adaptation trees.
     pub fn type_expression_expected(
         &mut self,
         tree: TreeId<Untyped>,

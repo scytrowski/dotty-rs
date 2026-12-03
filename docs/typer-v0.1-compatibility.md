@@ -3074,3 +3074,69 @@ distinct from the invalid `Int` result used to exercise Rust's earlier deferred
 read error. Source-language acceptance is separate evidence from Rust's API
 identity, rollback and revision assertions. No thunk, runtime sequence, overload
 inference or JVM lowering implementation is added by these projections.
+
+
+### Owned literal singleton queries and external clients
+
+`SourceTypeKind::Literal` retains a typed `SourceLiteral` for the existing
+Boolean, Char, Int, Long, Float, Double and UTF-8 String source singleton subset.
+The original semantic type identity is preserved. Character code units and
+floating bit patterns are lossless, including signed zero and NaN payloads;
+strings are copied as decoded text from the original name table. These values
+are owned presentation data, not a second canonical constant model. Their
+structural equality does not implement Scala conformance or widening.
+Unit, Null, Byte, Short, Class, UTF-16-only String constants and unavailable
+interned strings retain a typed unsupported projection. Source `Unit`/`Null`
+annotations remain named types. Stable term/this singleton views are unchanged.
+
+Completed methods, fields and locals retain these types after arena release.
+Checked method and constructor instantiations retain explicit literal type
+arguments. Annotation traversal authenticates each `SingletonTypeTree` and its
+original positioned literal against the completed constant payload. Literals
+contribute no navigation symbol; surrounding class/type-parameter occurrences
+keep their roles and exact tokens. Applied, compound, function and tuple shapes
+share the existing depth/node budget. A wrong value/kind or exhausted budget
+publishes no partial annotation.
+
+`SourceTyper::expression_type_for_expected` exports the existing constant-aware
+expression type selection. It preserves a direct constant when the expected
+type contains a singleton alternative and otherwise uses ordinary widening.
+It neither checks conformance nor retypes an expression. Success can retain
+symbol completion and resolver allocations; errors restore the same semantic,
+resolver and source-type-cache state as ordinary expression widening. The
+expected-type search memoizes completed negative union searches by type ID and
+depth, avoiding exponential tree expansion of shared DAGs without concealing
+depth errors on deeper reuse. A 64-node shared-union regression checks progress,
+a later literal alternative and the existing depth failure; no wall-clock
+threshold is used.
+
+Unfinished method and supported primary-constructor help reuse this operation
+for completed operands. Four-slot overloads that differ at the third literal
+retain the right provisional signatures and agree with checked call selection.
+Explicit generic arguments, later clauses and by-name result types use the same
+adaptation. Unfinished operands still drive no generic inference, and unsupported
+parameter modes keep their existing conservative boundaries. String annotation
+views do not add String value typing without the canonical Java String identity.
+
+The sole-dependency `literal_type_api` compiler client checks decoded payloads,
+canonical selected overloads and class targets, generic instantiations, exact
+mismatch ADTs/codes/ranges, absent locations without an original tree, source
+edits, repair and readable old snapshots in both file orders. LSP stdio tests
+exercise declarations, literal-containing applied types, definitions, checked
+and unfinished signature help, wrong operands and results, provider/consumer
+edits and independent-member survival in both URI orders and UTF-8/UTF-16 with
+CRLF and non-BMP text. Formatting stays in the client. Existing diagnostic
+argument descriptions retain the generic `<literal type>` label; query snapshots
+do not reconstruct types discarded by a failed typing transaction.
+
+A focused Scala 3.9.0 oracle at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts and the real standard library, accepts eight controls (values/calls,
+nested annotations/applications, String singleton results, function/tuple
+components, compiler-client sources, LSP sources, provider edits and equivalent
+String escape spelling) and rejects four (a wrong literal operand, a wrong
+result, a wrong third overload value and a missing nested component) in both
+file orders: twenty-four checks. Scala acceptance is separate evidence from
+Rust API identity, rollback, projection and revision assertions. This increment
+adds no literal-specific JVM lowering, stable-path projection or new conformance
+semantics.
