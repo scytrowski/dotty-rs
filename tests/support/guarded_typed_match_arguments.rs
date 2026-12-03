@@ -469,3 +469,184 @@ fn guarded_typed_match_arguments_authenticate_children_bindings_limits_and_rejec
         );
     }
 }
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+        include_str!("../fixtures/jvm_tasty_guarded_typed_matches/GuardedTypedMatches.scala"),
+        "GuardedTypedMatches.scala",
+        SOURCE_ID,
+    )
+    .unwrap();
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-guarded-typed-match-call-arguments-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn guarded_typed_match_arguments_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    let directory = write_fixture("java");
+    let compile = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_multi_int_match_arguments/JavaConsumer.java"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("JavaConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "OK 4128 checks"
+    );
+    let compile = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_floating_match_arguments/EdgeConsumer.java"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("EdgeConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "OK 2240 checks"
+    );
+    let compile = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_typed_match_fallbacks/TypedFallbackConsumer.java"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("TypedFallbackConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "OK 140 checks");
+    let compile = std::process::Command::new("javac")
+        .args(["--release", "21", "-cp"])
+        .arg(&directory)
+        .arg("-d")
+        .arg(&directory)
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_guarded_typed_matches/GuardedTypedConsumer.java"
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new("java")
+        .args(["-Xverify:all", "-ea", "-cp"])
+        .arg(&directory)
+        .arg("GuardedTypedConsumer")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "OK 2368 checks"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn guarded_typed_matches_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_guarded_typed_matches/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains(
+        "Original Rust guarded-typed match primitive argument calls accepted by pinned Scala 3.9"
+    ));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
