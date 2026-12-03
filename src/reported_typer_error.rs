@@ -151,6 +151,14 @@ impl ReportedTyperError {
         crate::SourceDiagnostic::typer_at(self.error(), self.location())
     }
 
+    /// Borrows the original pre-rollback type comparison for a direct mismatch.
+    /// Unsupported projections remain typed errors within the pair. This needs
+    /// no store or AST and does not format a message. Overload failures have no
+    /// unique pair; use [`Self::overload_candidates`] for their separate reasons.
+    pub fn mismatched_types(&self) -> Option<&crate::typer::TypeMismatchTypes> {
+        self.error().mismatched_types()
+    }
+
     /// Borrows the original ADT, including any context owned by the typer.
     pub fn error(&self) -> &TyperError {
         match &self.failure {

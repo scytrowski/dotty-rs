@@ -1884,6 +1884,9 @@ pub enum TyperError {
         actual_description: Box<str>,
         /// Owned parameter type description captured before rollback.
         expected_description: Box<str>,
+        /// Owned evidence captured before rollback. Projection errors here do
+        /// not replace this mismatch; legacy descriptions remain available.
+        types: Box<super::TypeMismatchTypes>,
     },
     /// The supported conformance relation cannot decide an argument comparison.
     ApplicationArgumentConformanceUnsupported {
@@ -1910,6 +1913,9 @@ pub enum TyperError {
         actual: TypeId,
         /// Required semantic type identity in the caller’s type arena.
         expected: TypeId,
+        /// Owned evidence captured before rollback. A projection error records
+        /// an unavailable view without replacing the original mismatch.
+        types: Box<super::TypeMismatchTypes>,
     },
     /// The supported conformance relation cannot decide an expected-type comparison.
     ExpectedExpressionConformanceUnsupported {

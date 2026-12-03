@@ -72,9 +72,27 @@ authenticated by range checks.
 For a rejected term application, match [`TyperError::ApplicationArityMismatch`]
 to inspect the argument counts or [`TyperError::ApplicationArgumentTypeMismatch`]
 to inspect the zero-based argument index. Both expose stable categories through
-[`TyperError::call_error_code`]. An argument type mismatch owns its expected and
-actual type descriptions at the point of failure. Use those for presentation
-after rollback, since the failed attempt's type slots may have been reused.
+[`TyperError::call_error_code`]. [`TyperError::mismatched_types`] borrows the
+owned [`TypeMismatchTypes`] captured before a direct argument or expected-expression
+mismatch rolls back. Each side is a separate `Result<dotty_core::SourceType,
+dotty_core::SourceTypeError>`: an unsupported projection or exhausted traversal
+budget does not erase the other side or replace the original typing error.
+Supported names, literal payloads and nested structures remain readable after
+the semantic store is released. IDs retain their original session meaning only;
+failed attempts can discard and reuse their slots. Never recapture an error's
+types from a later store state. The existing argument description strings remain
+available as an optional presentation fallback.
+
+[`OverloadRejection::mismatched_types`] provides the comparison for each
+`ArgumentNonConformance` candidate. The whole overload error has no unique
+actual/expected pair, so its getter returns `None`. Candidate capture occurs
+when rejection reasons are retained; an already captured generic-inference error
+moves its evidence without rereading discarded IDs. Each type view uses the
+existing 64-level/256-node limits independently. These allocations occur on the
+error paths and perform no semantic allocation, normalization or resolution.
+Specialized condition, return, assignment and unsupported-conformance errors
+are outside these getters' current subset. A `None` getter differs from a
+present pair with a typed projection failure. Clients choose wording and escaping.
 
 [`TyperError::diagnostic_code`] also classifies missing type and term names
 and an expression that does not conform to its expected type. Other variants

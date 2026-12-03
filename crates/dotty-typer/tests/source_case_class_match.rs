@@ -1727,7 +1727,7 @@ fn run_sealed_event_case_local_negative_matrix() {
             .unwrap()
             .span()
             .range();
-        session.with_typer(|source, parsed, index, _definitions, typer| {
+        session.with_typer(|source, parsed, index, definitions, typer| {
             let prior_typed = typer
                 .type_method_definition(prior_method)
                 .expect("the other frozen method remains a valid whole-method root");
@@ -1735,6 +1735,19 @@ fn run_sealed_event_case_local_negative_matrix() {
             let first = typer
                 .type_method_definition(failed_method)
                 .expect_err("the malformed whole method is rejected");
+            if label == "wrong_declared_result_after_cases" {
+                // This receipt gains owned evidence, without changing its
+                // diagnostic category, original IDs, location or rejection.
+                let types = first.mismatched_types().expect("retained result comparison");
+                for (view, ty, name) in [
+                    (&types.actual, definitions.int, "Int"),
+                    (&types.expected, definitions.boolean, "Boolean"),
+                ] {
+                    let named = view.as_ref().unwrap().as_named().unwrap();
+                    assert_eq!(named.ty, ty);
+                    assert_eq!(named.name.as_ref(), name);
+                }
+            }
             let diagnostic = format!("{first:?}");
             assert!(diagnostic.starts_with(expected_error), "{label}: {diagnostic}");
             let diagnostic_tree = diagnostic

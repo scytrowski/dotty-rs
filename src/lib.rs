@@ -26,6 +26,9 @@ pub use dotty_namer as namer;
 /// Source signature completion and expression typing.
 pub use dotty_typer as typer;
 
+/// Owned observed/expected type evidence retained before a typing rollback.
+pub use dotty_typer::TypeMismatchTypes;
+
 /// JVM class planning and emission from typed trees.
 pub use dotty_jvm as jvm;
 
@@ -166,6 +169,8 @@ pub use resolved_call_index::{
 mod source_literal;
 pub use source_literal::SourceLiteral;
 
+pub use core::SourceNamedType;
+
 mod source_type;
 pub use source_type::{SourceType, SourceTypeError, SourceTypeKind, SourceTypeParameter};
 
@@ -173,8 +178,7 @@ mod source_member_type;
 mod source_symbol_info;
 pub use source_member_type::ResolvedMemberType;
 pub use source_symbol_info::{
-    SourceNamedType, SourceSignatureClause, SourceSignatureParameter, SourceSymbolInfo,
-    SourceSymbolSignature,
+    SourceSignatureClause, SourceSignatureParameter, SourceSymbolInfo, SourceSymbolSignature,
 };
 
 mod source_locals;

@@ -5757,7 +5757,7 @@ fn literal_signatures_checked_overloads_and_unfinished_calls_refresh_over_stdio(
             client.edit(consumer, 3, whole(), &bad);
             let line = bad.split("\r\n").nth(3).unwrap();
             let at = token_column(enc, line, "one(2)") + 4;
-            client.diagnostics(consumer,3,json!([{"range":range(3,at,at+1),"severity":1,"source":"dotty","code":"typer.application_argument_type_mismatch","message":"Expected <literal type>, found <literal type>"}]));
+            client.diagnostics(consumer,3,json!([{"range":range(3,at,at+1),"severity":1,"source":"dotty","code":"typer.application_argument_type_mismatch","message":"Expected 1, found 2"}]));
             assert_eq!(client.hover(consumer, 3, at - 4), Value::Null);
             assert_eq!(
                 client.signature_help(consumer, 2, last)["signatures"][0]["label"],
@@ -5897,7 +5897,7 @@ fn provider_literal_edits_and_rejected_bodies_keep_declarations_and_independent_
             client.edit(provider, 3, whole(), &broken);
             let line = broken.split("\r\n").nth(3).unwrap();
             let rhs = token_column(enc, line, "= 1") + 2;
-            client.diagnostics(provider,3,json!([{"range":range(3,rhs,rhs+1),"severity":1,"source":"dotty","code":"typer.expected_expression_type_mismatch","message":"Expression does not conform to the expected type"}]));
+            client.diagnostics(provider,3,json!([{"range":range(3,rhs,rhs+1),"severity":1,"source":"dotty","code":"typer.expected_expression_type_mismatch","message":"Expected 2, found 1"}]));
             assert_eq!(
                 client.hover(provider, 3, at)["contents"]["value"],
                 "def chosen(value: 2): 2"
@@ -5912,6 +5912,175 @@ fn provider_literal_edits_and_rejected_bodies_keep_declarations_and_independent_
             client.edit(provider, 5, whole(), &original);
             client.diagnostics(provider, 5, json!([]));
             assert_eq!(client.hover(provider, 3, at), snapshot);
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn retained_mismatch_types_drive_literal_messages_and_related_overload_reasons() {
+    let model = [
+        "package model",
+        "class Ops {",
+        " def one(value: 1): 1 = 1",
+        " def pick(a: 1, b: Int): Int = 1",
+        " def pick(a: 2, b: Boolean): Int = 1",
+        "}",
+    ];
+    let lines = [
+        "package model",
+        "class Use {",
+        " def arg(o: Ops): Int = { /* 😀 */ o.one(1) }",
+        " def result(): true = true",
+        " def call(o: Ops): Int = o.pick(1,0)",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client =
+                Client::start_configured(enc, vec![provider, consumer], Value::Null, true);
+            client.open(provider, &model.join("\r\n"));
+            client.open(consumer, "class Use {}");
+            let text = lines.join("\r\n");
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":5,"character":1}});
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &text);
+            client.diagnostics(consumer, 2, json!([]));
+            let bad = text
+                .replace("o.one(1)", "o.one(2)")
+                .replace("true = true", "true = false");
+            client.edit(consumer, 3, whole(), &bad);
+            let actual_lines: Vec<_> = bad.split("\r\n").collect();
+            let arg = token_column(enc, actual_lines[2], "one(2)") + 4;
+            let result = token_column(enc, actual_lines[3], "false");
+            client.diagnostics(consumer,3,json!([
+                {"range":range(2,arg,arg+1),"severity":1,"source":"dotty","code":"typer.application_argument_type_mismatch","message":"Expected 1, found 2"},
+                {"range":range(3,result,result+5),"severity":1,"source":"dotty","code":"typer.expected_expression_type_mismatch","message":"Expected true, found false"},
+            ]));
+            client.edit(consumer, 4, whole(), &text);
+            client.diagnostics(consumer, 4, json!([]));
+            let rejected = text.replace("o.pick(1,0)", "o.pick(3,0)");
+            client.edit(consumer, 5, whole(), &rejected);
+            let Message::Notification(n) = client.receive() else {
+                panic!("expected overload diagnostic")
+            };
+            assert_eq!(n.params["uri"], consumer);
+            assert_eq!(n.params["version"], 5);
+            let reports = n.params["diagnostics"].as_array().unwrap();
+            assert_eq!(reports.len(), 1);
+            assert_eq!(reports[0]["code"], "typer.no_applicable_overload");
+            assert_eq!(reports[0]["message"], "No overload accepts these arguments");
+            let related = reports[0]["relatedInformation"].as_array().unwrap();
+            assert_eq!(related.len(), 4);
+            for message in ["Expected 1, found 3", "Expected 2, found 3"] {
+                assert_eq!(
+                    related.iter().filter(|r| r["message"] == message).count(),
+                    2
+                );
+            }
+            for r in related {
+                assert!(r["location"]["uri"] == provider || r["location"]["uri"] == consumer);
+            }
+            client.edit(consumer, 6, whole(), &text);
+            client.diagnostics(consumer, 6, json!([]));
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn retained_field_and_result_comparisons_survive_provider_failure_edit_and_repair() {
+    let lines = [
+        "package model",
+        "class Ops {",
+        " val field: 1 = 1",
+        " def result(): true = true",
+        " def other(): Int = 7",
+        "}",
+    ];
+    let caller = "package model\r\nclass Use { def run(o: Ops): Int = o.other() }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let text = lines.join("\r\n");
+            client.open(provider, &text);
+            client.open(consumer, caller);
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":5,"character":1}});
+            let bad = text
+                .replace("field: 1 = 1", "field: 1 = 2")
+                .replace("true = true", "true = false");
+            client.edit(provider, 2, whole(), &bad);
+            let bad_lines: Vec<_> = bad.split("\r\n").collect();
+            let field = token_column(enc, bad_lines[2], "= 2") + 2;
+            let result = token_column(enc, bad_lines[3], "false");
+            client.diagnostics(provider,2,json!([
+                {"range":range(2,field,field+1),"severity":1,"source":"dotty","code":"typer.expected_expression_type_mismatch","message":"Expected 1, found 2"},
+                {"range":range(3,result,result+5),"severity":1,"source":"dotty","code":"typer.expected_expression_type_mismatch","message":"Expected true, found false"},
+            ]));
+            let other = token_column(enc, caller.split("\r\n").nth(1).unwrap(), "other(");
+            assert_eq!(
+                client.hover(consumer, 1, other)["contents"]["value"],
+                "def other(): Int"
+            );
+            let edited = text
+                .replace("field: 1 = 1", "field: 2 = 2")
+                .replace("true = true", "false = false");
+            client.edit(provider, 3, whole(), &edited);
+            client.diagnostics(provider, 3, json!([]));
+            let field = token_column(enc, lines[2], "field:");
+            assert_eq!(
+                client.hover(provider, 2, field)["contents"]["value"],
+                "field: 2"
+            );
+            let method = token_column(enc, lines[3], "result(");
+            assert_eq!(
+                client.hover(provider, 3, method)["contents"]["value"],
+                "def result(): false"
+            );
+            client.edit(provider, 4, whole(), &text);
+            client.diagnostics(provider, 4, json!([]));
+            assert_eq!(
+                client.hover(provider, 2, field)["contents"]["value"],
+                "field: 1"
+            );
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn retained_applied_mismatch_types_render_nested_values_and_clear_after_annotation_repair() {
+    let model = "package model\r\nclass Box[T]\r\nclass Ops { def need(value: Box[1]): Int = 1 }";
+    let line = "class Use { def run(o: Ops, b: Box[2]): Int = { /* 😀 */ o.need(b) } }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            client.open(provider, model);
+            client.open(consumer, "class Use {}");
+            let text = format!("package model\r\n{line}");
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &text);
+            let at = token_column(enc, line, "need(b)") + 5;
+            client.diagnostics(consumer,2,json!([{"range":range(1,at,at+1),"severity":1,"source":"dotty","code":"typer.application_argument_type_mismatch","message":"Expected Box[1], found Box[2]"}]));
+            let width = if enc == "utf-8" {
+                line.len()
+            } else {
+                line.encode_utf16().count()
+            };
+            client.edit(
+                consumer,
+                3,
+                json!({"start":{"line":0,"character":0},"end":{"line":1,"character":width}}),
+                &text.replace("Box[2]", "Box[1]"),
+            );
+            client.diagnostics(consumer, 3, json!([]));
             client.shutdown();
         }
     }

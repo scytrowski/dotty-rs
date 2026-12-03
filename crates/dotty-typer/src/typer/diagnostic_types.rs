@@ -1,9 +1,69 @@
-//! Short, owned type descriptions for argument diagnostics.
+//! Owned type evidence and optional short descriptions for diagnostics.
 use super::{
     SemanticStore, SourceId, SymbolId, TermRefTarget, Type, TypeId, TypeRefTarget, TyperError,
 };
 
+/// Owned type evidence retained at the point of a failed comparison.
+/// Each side uses the same bounded [`dotty_core::SourceType`] projection as
+/// source queries. A projection error describes unavailable/unsupported evidence,
+/// not a different typing failure, and does not erase the other side.
+/// Names and literal values remain readable after rollback and arena release.
+/// IDs still belong only to the original session; discarded slots may be reused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeMismatchTypes {
+    /// Complete observed type view, or the typed reason it could not be copied.
+    pub actual: Result<dotty_core::SourceType, dotty_core::SourceTypeError>,
+    /// Complete required type view, or the typed reason it could not be copied.
+    pub expected: Result<dotty_core::SourceType, dotty_core::SourceTypeError>,
+}
+
+impl TypeMismatchTypes {
+    /// Captures both types read-only before their enclosing attempt rolls back.
+    /// Each side independently uses `SourceType::capture`'s 64-level/256-node
+    /// limits. Existing names are copied without symbol resolution or semantic
+    /// allocation. There is no type normalization, inference or conformance check.
+    /// Supply same-session IDs; same-slot foreign IDs cannot be authenticated.
+    ///
+    /// The copied values survive reuse of a discarded type slot:
+    ///
+    /// ```
+    /// use dotty_core::{Constant, SemanticStore, SourceLiteral, SourceTypeKind, Type};
+    /// use dotty_typer::TypeMismatchTypes;
+    ///
+    /// let mut store = SemanticStore::new();
+    /// let expected = store.types.alloc(Type::Constant(Constant::Int(1)));
+    /// let checkpoint = store.checkpoint();
+    /// let actual = store.types.alloc(Type::Constant(Constant::Int(2)));
+    /// let types = TypeMismatchTypes::capture(&store, actual, expected);
+    /// store.rollback_to(checkpoint);
+    /// let reused = store.types.alloc(Type::Constant(Constant::Boolean(false)));
+    /// assert_eq!(reused, actual); // An old ID cannot recover the observed value.
+    /// drop(store);
+    /// assert_eq!(types.actual.unwrap().kind, SourceTypeKind::Literal(SourceLiteral::Int(2)));
+    /// assert_eq!(types.expected.unwrap().kind, SourceTypeKind::Literal(SourceLiteral::Int(1)));
+    /// ```
+    pub fn capture(store: &SemanticStore, actual: TypeId, expected: TypeId) -> Self {
+        Self {
+            actual: dotty_core::SourceType::capture(store, actual),
+            expected: dotty_core::SourceType::capture(store, expected),
+        }
+    }
+}
+
 impl TyperError {
+    /// Borrows retained type evidence for a direct argument or expected-expression
+    /// mismatch. No arena access, formatting or allocation occurs. An overload
+    /// failure has no unique comparison: inspect its candidates and call
+    /// [`super::OverloadRejection::mismatched_types`] instead. Other variants
+    /// return `None`; projection errors inside the pair remain observable.
+    pub fn mismatched_types(&self) -> Option<&TypeMismatchTypes> {
+        match self {
+            Self::ApplicationArgumentTypeMismatch { types, .. }
+            | Self::ExpectedExpressionTypeMismatch { types, .. } => Some(types),
+            _ => None,
+        }
+    }
+
     /// Stable category for supported source diagnostics. Covers unresolved type
     /// and term names, expected expression mismatches or unsupported conformance,
     /// ordinary call failures, and unsupported method/constructor type-argument
@@ -59,6 +119,22 @@ impl TyperError {
         }
     }
 
+    pub(super) fn expected_type_mismatch(
+        store: &SemanticStore,
+        source: SourceId,
+        tree_index: u32,
+        actual: TypeId,
+        expected: TypeId,
+    ) -> Self {
+        Self::ExpectedExpressionTypeMismatch {
+            source,
+            tree_index,
+            actual,
+            expected,
+            types: Box::new(TypeMismatchTypes::capture(store, actual, expected)),
+        }
+    }
+
     pub(super) fn argument_type_mismatch(
         store: &SemanticStore,
         source: SourceId,
@@ -75,6 +151,19 @@ impl TyperError {
             expected,
             actual_description: type_description(store, actual),
             expected_description: type_description(store, expected),
+            types: Box::new(TypeMismatchTypes::capture(store, actual, expected)),
+        }
+    }
+}
+
+impl super::OverloadRejection {
+    /// Borrows this candidate's retained argument comparison without consulting
+    /// arenas. Arity, name, bounds and other rejections have no pair and return
+    /// `None`. Candidate identity and written/formal ordinals stay on the rejection.
+    pub fn mismatched_types(&self) -> Option<&TypeMismatchTypes> {
+        match self {
+            Self::ArgumentNonConformance { types, .. } => Some(types),
+            _ => None,
         }
     }
 }
@@ -176,6 +265,80 @@ fn describe(store: &SemanticStore, ty: TypeId, remaining: &mut usize) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn argument_evidence_survives_rollback_slot_reuse_and_store_release() {
+        use dotty_core::{Constant, SourceLiteral, SourceTypeKind};
+        let error = {
+            let mut store = SemanticStore::new();
+            let _defs = Definitions::bootstrap(&mut store);
+            let expected = store.types.alloc(Type::Constant(Constant::Int(1)));
+            let checkpoint = store.checkpoint();
+            let actual = store.types.alloc(Type::Constant(Constant::Int(2)));
+            let before = store.checkpoint();
+            let error = TyperError::argument_type_mismatch(
+                &store,
+                SourceId::from_index(7),
+                3,
+                0,
+                actual,
+                expected,
+            );
+            assert_eq!(store.checkpoint(), before);
+            store.rollback_to(checkpoint);
+            assert_eq!(
+                store.types.alloc(Type::Constant(Constant::Boolean(false))),
+                actual
+            );
+            error
+        };
+        let TyperError::ApplicationArgumentTypeMismatch {
+            types,
+            argument_index: 0,
+            ..
+        } = error
+        else {
+            panic!()
+        };
+        assert_eq!(
+            types.actual.unwrap().kind,
+            SourceTypeKind::Literal(SourceLiteral::Int(2))
+        );
+        assert_eq!(
+            types.expected.unwrap().kind,
+            SourceTypeKind::Literal(SourceLiteral::Int(1))
+        );
+    }
+
+    #[test]
+    fn evidence_keeps_decoded_strings_and_independent_typed_projection_errors() {
+        use dotty_core::{Constant, SourceLiteral, SourceTypeError, SourceTypeKind};
+        let (owned, partial, unsupported) = {
+            let mut store = SemanticStore::new();
+            let defs = Definitions::bootstrap(&mut store);
+            let name = store.names.intern("Café\n😀");
+            let literal = store.types.alloc(Type::Constant(Constant::String(name)));
+            let unsupported = store.types.alloc(Type::JavaArray { element: defs.int });
+            (
+                super::TypeMismatchTypes::capture(&store, literal, defs.int),
+                super::TypeMismatchTypes::capture(&store, unsupported, literal),
+                unsupported,
+            )
+        };
+        assert_eq!(
+            owned.actual.unwrap().kind,
+            SourceTypeKind::Literal(SourceLiteral::String("Café\n😀".into()))
+        );
+        assert_eq!(
+            owned.expected.unwrap().as_named().unwrap().name.as_ref(),
+            "Int"
+        );
+        assert_eq!(
+            partial.actual,
+            Err(SourceTypeError::Unsupported(unsupported))
+        );
+        assert!(partial.expected.is_ok());
+    }
+
     #[test]
     fn parameter_mode_deferrals_keep_distinct_codes_outside_call_error_identity() {
         let mut store = SemanticStore::new();

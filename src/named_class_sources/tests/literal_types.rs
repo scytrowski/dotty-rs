@@ -389,3 +389,110 @@ fn checked_literal_overloads_agree_with_help_and_unfinished_primary_constructors
         }
     }
 }
+
+#[test]
+fn expected_type_evidence_survives_failed_field_and_method_attempts() {
+    let caller =
+        "class Use { val badField: 1 = 2; def badMethod(): true = false; def good(): Int = 7 }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values("class Item", caller, reverse);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        for (report, actual, expected, site) in errors
+            .iter()
+            .zip([
+                (SourceLiteral::Int(2), SourceLiteral::Int(1), "2"),
+                (
+                    SourceLiteral::Boolean(false),
+                    SourceLiteral::Boolean(true),
+                    "false",
+                ),
+            ])
+            .map(|(r, (a, e, s))| (r, a, e, s))
+        {
+            let crate::SemanticIssue::Typing(report) = &report.issue else {
+                panic!()
+            };
+            let crate::typer::TyperError::ExpectedExpressionTypeMismatch { types, .. } =
+                report.error()
+            else {
+                panic!()
+            };
+            assert!(std::ptr::eq(
+                report.mismatched_types().unwrap(),
+                types.as_ref()
+            ));
+            assert_eq!(
+                types.actual.as_ref().unwrap().kind,
+                SourceTypeKind::Literal(actual)
+            );
+            assert_eq!(
+                types.expected.as_ref().unwrap().kind,
+                SourceTypeKind::Literal(expected)
+            );
+            assert_eq!(
+                report.code(),
+                Some("typer.expected_expression_type_mismatch")
+            );
+            let range = report.location().unwrap().span().range();
+            assert_eq!(&caller[range.start() as usize..range.end() as usize], site);
+        }
+        assert!(
+            index
+                .symbol_info_at(
+                    SourceId::from_index(2),
+                    caller.find("good(").unwrap() as u32
+                )
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn every_rejected_overload_retains_its_own_literal_comparison_after_the_session() {
+    let provider =
+        "class Ops { def pick(a: 1, b: Int): Int = 1; def pick(a: 2, b: Boolean): Int = 1 }";
+    let caller = "class Use { def bad(o: Ops): Int = o.pick(3,0); def good(): Int = 7 }";
+    for reverse in [false, true] {
+        let (_, errors) = check_values(provider, caller, reverse);
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        let crate::typer::TyperError::OverloadApplicationNoApplicable { candidates, .. } =
+            report.error()
+        else {
+            panic!()
+        };
+        assert_eq!(candidates.len(), 2);
+        assert!(report.mismatched_types().is_none());
+        for ((_, reason), expected) in candidates.iter().zip([1, 2]) {
+            let crate::typer::OverloadRejection::ArgumentNonConformance {
+                argument_index: 0,
+                types,
+                ..
+            } = reason
+            else {
+                panic!("{reason:?}")
+            };
+            assert!(std::ptr::eq(
+                reason.mismatched_types().unwrap(),
+                types.as_ref()
+            ));
+            assert_eq!(
+                types.actual.as_ref().unwrap().kind,
+                SourceTypeKind::Literal(SourceLiteral::Int(3))
+            );
+            assert_eq!(
+                types.expected.as_ref().unwrap().kind,
+                SourceTypeKind::Literal(SourceLiteral::Int(expected))
+            );
+        }
+        let range = report.location().unwrap().span().range();
+        assert_eq!(
+            &caller[range.start() as usize..range.end() as usize],
+            "o.pick(3,0)"
+        );
+    }
+}

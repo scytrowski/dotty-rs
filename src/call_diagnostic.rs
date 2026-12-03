@@ -249,6 +249,10 @@ mod tests {
                         actual: defs.boolean,
                         expected_description: "Int".into(),
                         actual_description: "Boolean".into(),
+                        types: Box::new(crate::typer::TypeMismatchTypes {
+                            actual: Err(crate::core::SourceTypeError::Unavailable(defs.boolean)),
+                            expected: Err(crate::core::SourceTypeError::Unavailable(defs.int)),
+                        }),
                     },
                     "false",
                 ),
@@ -322,6 +326,10 @@ mod member_tests {
                 expected,
                 actual,
                 actual_description: actual_description.into(),
+                types: Box::new(crate::typer::TypeMismatchTypes {
+                    actual: Err(crate::core::SourceTypeError::Unavailable(actual)),
+                    expected: Err(crate::core::SourceTypeError::Unavailable(expected)),
+                }),
                 expected_description: "Int".into(),
             }
         };

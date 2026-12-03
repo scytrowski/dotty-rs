@@ -19,6 +19,12 @@
 
 pub mod ast;
 mod context_closure;
+mod source_literal;
+mod source_type;
+pub use source_literal::SourceLiteral;
+pub use source_type::{
+    SourceNamedType, SourceType, SourceTypeError, SourceTypeKind, SourceTypeParameter,
+};
 pub mod definitions;
 pub mod diagnostics;
 pub mod ids;
@@ -63,6 +69,10 @@ pub mod core {
     pub use super::token::*;
     pub use super::types;
     pub use super::types::*;
+    pub use super::{
+        SourceLiteral, SourceNamedType, SourceType, SourceTypeError, SourceTypeKind,
+        SourceTypeParameter,
+    };
 }
 
 pub use ast::{AstArena, AstPhase, Modifiers, Tree, TreeKind, Typed, TypedAstBuilder, Untyped};

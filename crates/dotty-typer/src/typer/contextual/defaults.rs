@@ -464,12 +464,13 @@ impl SourceTyper<'_> {
                 _ => call.expected,
             };
             if !self.contextual_conforms(signature, expected, tree_index, journal)? {
-                return Err(TyperError::ExpectedExpressionTypeMismatch {
-                    source: self.source,
+                return Err(TyperError::expected_type_mismatch(
+                    self.store,
+                    self.source,
                     tree_index,
-                    actual: signature,
+                    signature,
                     expected,
-                });
+                ));
             }
         }
         *function = target;

@@ -44,6 +44,14 @@ typing, class loading, semantic unpickling, and semantic pickling share the
 symbol/type/scope model. Typed trees refer to the same canonical semantic store
 through `TypeId`; adapters must not create competing identity models.
 
+Core also owns the read-only `SourceType` / `SourceLiteral` projections used by
+source queries and retained typer diagnostic evidence. They copy supported
+structure, names and literal values while preserving the original session IDs.
+They are owned client views of the canonical model, not an independent type
+system. Bounded capture returns typed projection errors and performs no symbol
+resolution, widening or conformance check. The facade preserves its existing
+re-export paths; moving ownership here avoids a reverse typer-to-facade dependency.
+
 Keep session state together:
 
 - `SemanticStore` owns names, symbols, types, scopes, annotations, binary origins,
