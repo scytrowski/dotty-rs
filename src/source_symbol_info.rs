@@ -1,50 +1,6 @@
 //! Arena-independent signature data for indexed source symbols.
 
-use crate::core::{
-    MethodKind, SemanticStore, SymbolId, SymbolInfo, SymbolKind, Type, TypeId, TypeRefTarget,
-};
-
-/// A reference to a class or trait by its canonical identity within one revision.
-/// Covers builtins and top-level class types with no prefix or a package prefix.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SourceNamedType {
-    /// Exact semantic type, usable with the original type arena.
-    pub ty: TypeId,
-    /// Class or trait designated by the type reference in the original session.
-    pub symbol: SymbolId,
-    /// Simple semantic name, retained for clients that release the arena.
-    pub name: Box<str>,
-}
-
-impl SourceNamedType {
-    pub(crate) fn capture(store: &SemanticStore, ty: TypeId) -> Option<Self> {
-        let Type::TypeRef {
-            prefix,
-            target: TypeRefTarget::Symbol(symbol),
-        } = store.types.try_get(ty)?
-        else {
-            return None;
-        };
-        match store.types.try_get(*prefix)? {
-            Type::NoPrefix => {}
-            Type::TypeRef {
-                target: TypeRefTarget::Symbol(package),
-                ..
-            } if store.symbols.contains(*package)
-                && store.symbols.get(*package).kind == SymbolKind::Package => {}
-            _ => return None,
-        }
-        if !store.symbols.contains(*symbol) {
-            return None;
-        }
-        let target = store.symbols.get(*symbol);
-        matches!(target.kind, SymbolKind::Class | SymbolKind::Trait).then(|| Self {
-            ty,
-            symbol: *symbol,
-            name: store.names.resolve(target.name.text()).into(),
-        })
-    }
-}
+use crate::core::{MethodKind, SemanticStore, SymbolId, SymbolInfo, SymbolKind, Type, TypeId};
 
 /// One formal of a completed value parameter clause, in declaration order.
 #[derive(Clone, Debug, PartialEq, Eq)]

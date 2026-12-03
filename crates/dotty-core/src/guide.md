@@ -94,3 +94,11 @@ parameters. Consumers in another source unit can use this canonical relationship
 without inspecting the provider's AST. Registration validates owners, kinds,
 origins and counts, is idempotent for identical data, and rolls back with the
 store. It does not complete signatures or establish callable/argument support.
+
+Owned type views use `SourceType` and `SourceLiteral`. They copy supported
+semantic structure and names read-only from one store, keeping original IDs
+while allowing the copied data to outlive the session. `SourceType::capture`
+returns a typed error for unavailable, cyclic, unsupported or over-budget data;
+it performs no resolution, widening or type inference. Both source query
+indexes and typer diagnostic evidence can reuse this foundational projection.
+The root `dotty` facade re-exports these same types.
