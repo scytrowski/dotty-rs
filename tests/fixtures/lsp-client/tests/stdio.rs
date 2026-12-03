@@ -4599,3 +4599,198 @@ fn unsupported_named_generic_inference_is_located_and_clears_after_explicit_type
         }
     }
 }
+
+#[test]
+fn value_type_navigation_and_references_refresh_after_local_errors_and_initializer_errors() {
+    let model = "class Item\r\nclass Other\r\nclass Box[T]";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Model.scala", "file:///second/Use.scala"),
+            ("file:///second/Model.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let mut docs = [(provider, model), (consumer, "class Use {}")];
+            docs.sort_by_key(|(uri, _)| *uri);
+            for (uri, text) in docs {
+                client.open(uri, text);
+            }
+            let width = |s: &str| {
+                if enc == "utf-8" {
+                    s.len()
+                } else {
+                    s.encode_utf16().count()
+                }
+            };
+            let lines = [
+                "class Use(input: Box[Item], alternate: Box[Other]) {",
+                " val field: Box[Item] = input",
+                " def copy(input: Box[Item], alternate: Box[Other]): Any = { /* 😀 */ var local: Box[Item] = input; local }",
+                "}",
+            ];
+            let initial = lines.join("\r\n");
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &initial);
+            client.diagnostics(consumer, 2, json!([]));
+            for row in [1, 2] {
+                let at = width(&lines[row][..lines[row].rfind("Box[Item]").unwrap()]);
+                assert_eq!(
+                    client.hover(consumer, row, at),
+                    json!({"contents":{"kind":"plaintext","value":"class Box[Item]"},"range":range(row,at,at+3)})
+                );
+                let item = at + 4;
+                let definition=client.request("textDocument/definition",json!({"textDocument":{"uri":consumer},"position":{"line":row,"character":item}}));
+                assert_eq!(definition[0]["targetUri"], provider);
+                assert_eq!(definition[0]["targetSelectionRange"], range(0, 6, 10));
+                assert_eq!(
+                    definition[0]["originSelectionRange"],
+                    range(row, item, item + 4)
+                );
+            }
+            let references = client.references(provider, 0, 6, false);
+            assert_eq!(
+                references
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r["range"]["start"]["line"].as_u64().unwrap())
+                    .collect::<Vec<_>>(),
+                [0, 1, 2, 2]
+            );
+            let changed = initial
+                .replace("field: Box[Item] = input", "field: Box[Other] = alternate")
+                .replace("local: Box[Item] = input", "local: Box[Other] = alternate");
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":3,"character":1}});
+            client.edit(consumer, 3, whole(), &changed);
+            client.diagnostics(consumer, 3, json!([]));
+            let changed_lines = changed.split("\r\n").collect::<Vec<_>>();
+            for row in [1, 2] {
+                let at =
+                    width(&changed_lines[row][..changed_lines[row].rfind("Box[Other]").unwrap()]);
+                assert_eq!(
+                    client.hover(consumer, row, at)["contents"]["value"],
+                    "class Box[Other]"
+                );
+                let definition=client.request("textDocument/definition",json!({"textDocument":{"uri":consumer},"position":{"line":row,"character":at+4}}));
+                assert_eq!(definition[0]["targetSelectionRange"], range(1, 6, 11));
+            }
+            assert_eq!(
+                client
+                    .references(provider, 0, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert_eq!(
+                client
+                    .references(provider, 1, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4
+            );
+            let broken = changed.replace("local: Box[Other]", "local: Box[Missing]");
+            client.edit(consumer, 4, whole(), &broken);
+            let broken_line = broken.split("\r\n").nth(2).unwrap();
+            let missing = token_column(enc, broken_line, "Missing");
+            client.diagnostics(consumer,4,json!([{"range":range(2,missing,missing+7),"severity":1,"source":"dotty","code":"typer.type_name_not_found","message":"Unknown type name"}]));
+            let local = width(&broken_line[..broken_line.rfind("Box[Missing]").unwrap()]);
+            assert_eq!(client.hover(consumer, 2, local), Value::Null);
+            let field = token_column(enc, changed_lines[1], "Box");
+            assert_eq!(
+                client.hover(consumer, 1, field)["contents"]["value"],
+                "class Box[Other]"
+            );
+            assert_eq!(
+                client
+                    .references(provider, 1, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            );
+            client.edit(consumer, 5, whole(), &changed);
+            client.diagnostics(consumer, 5, json!([]));
+            assert_eq!(
+                client
+                    .references(provider, 1, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4
+            );
+            let wrong =
+                changed.replace("field: Box[Other] = alternate", "field: Box[Other] = true");
+            client.edit(consumer, 6, whole(), &wrong);
+            let wrong_line = wrong.split("\r\n").nth(1).unwrap();
+            let at = token_column(enc, wrong_line, "true");
+            client.diagnostics(consumer,6,json!([{"range":range(1,at,at+4),"severity":1,"source":"dotty","code":"typer.expected_expression_type_mismatch","message":"Expression does not conform to the expected type"}]));
+            assert_eq!(
+                client.hover(consumer, 1, field)["contents"]["value"],
+                "class Box[Other]"
+            );
+            let local = width(&changed_lines[2][..changed_lines[2].rfind("Box[Other]").unwrap()]);
+            assert_eq!(
+                client.hover(consumer, 2, local)["contents"]["value"],
+                "class Box[Other]"
+            );
+            assert_eq!(
+                client
+                    .references(provider, 1, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4
+            );
+            client.edit(consumer, 7, whole(), &changed);
+            client.diagnostics(consumer, 7, json!([]));
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn a_local_type_parameter_annotation_navigates_to_the_shadowing_method_parameter() {
+    let lines = [
+        "class Use[T](val original: T) {",
+        " def copy[T](x: T): T = { /* 😀 */ var local: T = x; local }",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        let mut client = Client::start(enc, vec![]);
+        client.open(B, &lines.join("\r\n"));
+        client.diagnostics(B, 1, json!([]));
+        let byte = lines[1].rfind(": T").unwrap() + 2;
+        let local = if enc == "utf-8" {
+            byte
+        } else {
+            lines[1][..byte].encode_utf16().count()
+        };
+        let method = token_column(enc, lines[1], "[T]") + 1;
+        let class = token_column(enc, lines[0], "[T]") + 1;
+        assert_eq!(
+            client.hover(B, 1, local),
+            json!({"contents":{"kind":"plaintext","value":"type T >: Nothing <: Any"},"range":range(1,local,local+1)})
+        );
+        let definition = client.request(
+            "textDocument/definition",
+            json!({"textDocument":{"uri":B},"position":{"line":1,"character":local}}),
+        );
+        assert_eq!(definition[0]["targetUri"], B);
+        assert_eq!(
+            definition[0]["targetSelectionRange"],
+            range(1, method, method + 1)
+        );
+        assert_eq!(
+            client
+                .references(B, 0, class, false)
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let uses = client.references(B, 1, method, false);
+        assert_eq!(uses.as_array().unwrap().len(), 3);
+        assert_eq!(uses[2]["range"], range(1, local, local + 1));
+        client.shutdown();
+    }
+}

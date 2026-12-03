@@ -1,4 +1,4 @@
-//! Owned source type occurrences authenticated against completed signatures.
+//! Owned source type occurrences from completed signatures and committed bodies.
 use std::collections::HashMap;
 
 use crate::core::{
@@ -13,6 +13,22 @@ use crate::{NamedClassSource, SourceMemberTarget, SourceType};
 /// the originating semantic session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeReferenceRole {
+    /// An explicit annotation of an ordinary local `val` or `var` retained from
+    /// a successfully checked class method. Failed members contribute none.
+    Local {
+        /// Canonical class method owning the local declaration.
+        method: SymbolId,
+        /// Exact local symbol supplied by the typer's committed binding.
+        local: SymbolId,
+    },
+    /// An explicit annotation of a class-body field with a completed signature.
+    /// Its initializer need not have been checked successfully.
+    Field {
+        /// Canonical class declaring the field.
+        class: SymbolId,
+        /// Class-owned field whose annotation contains this occurrence.
+        field: SymbolId,
+    },
     /// A method parameter's explicit type annotation.
     MethodParameter {
         /// Method owning the annotation.
@@ -84,7 +100,7 @@ pub struct ResolvedTypeReference {
     /// Source declaration within the selected files, when available. Builtins
     /// can have a type without a local navigation target.
     pub target: Option<SourceMemberTarget>,
-    /// Position in the signature, bound or checked application containing this occurrence.
+    /// Position in the signature, value annotation, bound or checked application.
     pub role: TypeReferenceRole,
     /// Type denoted by this syntax. For an applied constructor token this is
     /// the complete application, while each argument has its own occurrence.
@@ -101,6 +117,39 @@ pub(crate) fn signature_references(
 ) -> Vec<ResolvedTypeReference> {
     let mut result = Vec::new();
     for class in file.classes() {
+        for field in class.fields() {
+            if canonical_symbol(store, file.index(), file.source(), field.tree, class.symbol)
+                != Some(field.symbol)
+            {
+                continue;
+            }
+            let symbol = store.symbols.get(field.symbol);
+            let crate::core::SymbolInfo::Complete(ty) = symbol.info else {
+                continue;
+            };
+            let Some(TreeKind::ValDef(value)) = file.ast().try_get(field.tree).map(|n| &n.kind)
+            else {
+                continue;
+            };
+            if symbol.kind != SymbolKind::Field || symbol.name != *value.name.as_name() {
+                continue;
+            }
+            result.extend(
+                capture_annotation(
+                    file,
+                    targets,
+                    store,
+                    value.tpt,
+                    ty,
+                    TypeReferenceRole::Field {
+                        class: class.symbol,
+                        field: field.symbol,
+                    },
+                    parameters,
+                )
+                .unwrap_or_default(),
+            );
+        }
         for declaration in std::iter::once(crate::source_declarations::Declaration {
             symbol: class.constructor,
             tree: match file.index().definition_of(class.constructor) {
@@ -237,6 +286,77 @@ pub(crate) fn capture_annotation(
     let mut result = Vec::new();
     walk.visit(tree, ty, None, 0, &mut result)?;
     Some(result)
+}
+
+pub(crate) fn local_references(
+    file: &NamedClassSource,
+    targets: &HashMap<SymbolId, SourceMemberTarget>,
+    store: &SemanticStore,
+    parameters: &crate::source_type_parameters::TypeParameters,
+    bodies: &crate::CheckedClassBodies,
+    typed_ast: &crate::core::AstArena<crate::core::Typed>,
+    navigation: &crate::SourceFileCalls,
+) -> Vec<ResolvedTypeReference> {
+    let mut result = Vec::new();
+    for class in file.classes() {
+        let Some(body) = bodies.get(class.symbol) else {
+            continue;
+        };
+        let Some(bindings) = body.bindings() else {
+            continue;
+        };
+        for binding in body.local_bindings() {
+            let (source, tree) = binding.source_declaration();
+            if source != file.source()
+                || !store.symbols.contains(binding.symbol())
+                || bindings.get(source, tree) != Some(binding.declaration())
+            {
+                continue;
+            }
+            let symbol = store.symbols.get(binding.symbol());
+            let Some(method) = symbol.owner else { continue };
+            if symbol.kind != SymbolKind::Local
+                || symbol.origin != crate::core::SymbolOrigin::Source(source)
+                || navigation.target(source, method).is_none()
+                || store.symbols.get(method).owner != Some(class.symbol)
+            {
+                continue;
+            }
+            let crate::core::SymbolInfo::Complete(ty) = symbol.info else {
+                continue;
+            };
+            let Some(TreeKind::ValDef(value)) = file.ast().try_get(tree).map(|n| &n.kind) else {
+                continue;
+            };
+            let Some(TreeKind::ValDef(typed)) =
+                typed_ast.try_get(binding.declaration()).map(|n| &n.kind)
+            else {
+                continue;
+            };
+            if value.name != typed.name
+                || symbol.name != *value.name.as_name()
+                || typed_ast.try_get(typed.tpt).is_none_or(|n| n.ty != ty)
+            {
+                continue;
+            }
+            result.extend(
+                capture_annotation(
+                    file,
+                    targets,
+                    store,
+                    value.tpt,
+                    ty,
+                    TypeReferenceRole::Local {
+                        method,
+                        local: binding.symbol(),
+                    },
+                    parameters,
+                )
+                .unwrap_or_default(),
+            );
+        }
+    }
+    result
 }
 
 struct Walk<'a> {

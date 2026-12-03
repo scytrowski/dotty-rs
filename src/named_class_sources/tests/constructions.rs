@@ -149,6 +149,13 @@ fn partial_bodies_publish_only_successful_method_and_field_constructions() {
     bodies.record(body).unwrap();
     let index = ResolvedMemberIndex::build(&sources, &bodies, &arena, &store);
     let mut expected = Vec::new();
+    // Field signatures are independently available even in a partial class.
+    expected.push(
+        index
+            .type_reference_at(caller.source(), text.find(": Base").unwrap() as u32 + 2)
+            .unwrap()
+            .origin,
+    );
     for (arg, ok) in [("1", true), ("2", false), ("true", false), ("3", true)] {
         let pos = text.find(&format!("Base({arg})")).unwrap() as u32;
         let site = index.construction_at(caller.source(), pos);
