@@ -9,7 +9,7 @@ use crate::source_declarations::canonical_symbol;
 use crate::{NamedClassSource, SourceMemberTarget, SourceType};
 
 /// The written source context containing a type reference. Nested type
-/// arguments and function components keep the role of their containing annotation. All IDs belong to
+/// arguments, tuple elements and function components keep the role of their containing annotation. All IDs belong to
 /// the originating semantic session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeReferenceRole {
@@ -432,6 +432,41 @@ impl Walk<'_> {
                 self.visit_desugared(origin, &args, &children, depth, out)
             }
             (
+                TreeKind::PhaseSpecific(crate::core::UntypedNode::FunctionWithMods(function)),
+                Type::Applied { tycon, args },
+            ) if display.is_none()
+                && function.params.len() <= crate::typer::MAX_SOURCE_FUNCTION_ARITY
+                && args.len() == function.params.len() + 1
+                && function.erased_params.len() == function.params.len()
+                && function.erased_params.iter().all(|erased| !erased)
+                && function.modifiers.visibility.is_none()
+                && function.modifiers.annotations.is_empty()
+                && function.modifiers.modifiers.as_slice()
+                    == [crate::core::ast::Modifier::Given]
+                && scala_constructor(
+                    self.store,
+                    *tycon,
+                    "ContextFunction",
+                    function.params.len(),
+                ) =>
+            {
+                let mut children = function.params.clone();
+                children.push(function.result);
+                let args = args.clone();
+                self.visit_desugared(origin, &args, &children, depth, out)
+            }
+            (
+                TreeKind::PhaseSpecific(crate::core::UntypedNode::Tuple(tuple)),
+                Type::Applied { tycon, args },
+            ) if display.is_none()
+                && (2..=22).contains(&tuple.elements.len())
+                && args.len() == tuple.elements.len()
+                && scala_constructor(self.store, *tycon, "Tuple", tuple.elements.len()) =>
+            {
+                let args = args.clone();
+                self.visit_desugared(origin, &args, &tuple.elements, depth, out)
+            }
+            (
                 TreeKind::Select(select),
                 Type::TypeRef {
                     prefix,
@@ -817,6 +852,137 @@ pub(crate) fn constructor_arguments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desugared_annotations_reject_wrong_families_argument_order_and_exhausted_budgets() {
+        let source = SourceId::from_index(7);
+        let mut store = SemanticStore::new();
+        let defs = crate::core::Definitions::bootstrap(&mut store);
+        let mut packages = crate::core::Packages::new();
+        let mut units = Vec::new();
+        for (id, text) in [
+            (
+                1,
+                "package scala\nclass Function1[A, R]; class Tuple2[A, B]",
+            ),
+            (2, "package other\nclass Function1[A, R]"),
+            (3, "package other.scala\nclass Function1[A, R]"),
+            (
+                7,
+                "class A; class B; class Use { def f(x: (A => B)): Int = 1; def pair(x: (A, B)): Int = 1; def ctx(x: A ?=> B): Int = 1 }",
+            ),
+        ] {
+            units.push(
+                crate::parse_source(SourceId::from_index(id), text, Default::default())
+                    .unwrap()
+                    .bind(&mut store.names)
+                    .name("Shapes.scala", &mut store, &mut packages)
+                    .unwrap()
+                    .into_classes(&store)
+                    .unwrap(),
+            );
+        }
+        let file = &units[3];
+        let targets = HashMap::new();
+        let parameters = crate::source_type_parameters::TypeParameters::default();
+        for (ordinal, budget, last_depth) in [(0, 4, 61), (1, 3, 62), (2, 3, 62)] {
+            let method = file.classes()[2].methods().nth(ordinal).unwrap();
+            let TreeKind::DefDef(def) = &file.ast().get(method.tree).kind else {
+                panic!()
+            };
+            let TreeKind::ValDef(param) = &file.ast().get(def.value_param_clauses[0][0]).kind
+            else {
+                panic!()
+            };
+            let tree = param.tpt;
+            let method_ty = crate::typer::SourceTyper::new(
+                file.ast(),
+                source,
+                file.index(),
+                &mut store,
+                defs,
+                &packages,
+            )
+            .complete_symbol(method.symbol)
+            .unwrap();
+            let Type::Method(info) = store.types.get(method_ty) else {
+                panic!()
+            };
+            let ty = info.params[0].ty;
+            let Type::Applied { tycon, args } = store.types.get(ty) else {
+                panic!()
+            };
+            let tycon = *tycon;
+            let args = args.clone();
+            let role = TypeReferenceRole::MethodParameter {
+                method: method.symbol,
+                parameter: file
+                    .index()
+                    .symbol_at(source, def.value_param_clauses[0][0])
+                    .unwrap(),
+            };
+            assert_eq!(
+                capture_annotation(file, &targets, &store, tree, ty, role, &parameters)
+                    .unwrap()
+                    .len(),
+                2
+            );
+            let mut wrong_args = args.clone();
+            wrong_args[1] = args[0];
+            let wrong = store.types.alloc(Type::Applied {
+                tycon,
+                args: wrong_args,
+            });
+            assert_eq!(
+                capture_annotation(file, &targets, &store, tree, wrong, role, &parameters),
+                None
+            );
+            let wrong = store.types.alloc(Type::Applied {
+                tycon,
+                args: vec![args[0]],
+            });
+            assert_eq!(
+                capture_annotation(file, &targets, &store, tree, wrong, role, &parameters),
+                None
+            );
+            if ordinal == 0 {
+                for decoy in [&units[1], &units[2]] {
+                    let tycon = store.types.alloc(Type::TypeRef {
+                        prefix: defs.no_prefix,
+                        target: TypeRefTarget::Symbol(decoy.classes()[0].symbol),
+                    });
+                    let wrong = store.types.alloc(Type::Applied {
+                        tycon,
+                        args: args.clone(),
+                    });
+                    assert_eq!(
+                        capture_annotation(file, &targets, &store, tree, wrong, role, &parameters),
+                        None
+                    );
+                }
+            }
+            for (remaining, depth, accepted) in [
+                (budget, 0, true),
+                (budget - 1, 0, false),
+                (budget, last_depth, true),
+                (budget, last_depth + 1, false),
+            ] {
+                let mut walk = Walk {
+                    file,
+                    targets: &targets,
+                    store: &store,
+                    remaining,
+                    role,
+                    parameters: &parameters,
+                };
+                assert_eq!(
+                    walk.visit(tree, ty, None, depth, &mut Vec::new()).is_some(),
+                    accepted,
+                    "{ordinal}: {remaining}, {depth}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn compound_annotations_require_matching_semantic_shape_and_share_wrapper_budgets() {

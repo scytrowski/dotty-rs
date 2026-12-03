@@ -143,3 +143,91 @@ fn ordinary_function_annotations_project_each_written_component_without_arrow_sy
         }
     }
 }
+
+#[test]
+fn tuple_and_contextual_components_keep_order_and_containing_annotation_roles() {
+    let text = "package model\nclass Use(input: model.A => model.B, pair: (model.A, model.B)) { val field: model.A => model.B = input; val tuple: (model.A, model.B) = pair; def copy(x: model.A => model.B): model.A => model.B = x; def four(x: (model.A, model.B, model.C, model.D)): Int = 1; def context(x: (model.A, model.B) ?=> model.C): Int = 1; def named(x: (a: model.A) ?=> model.B): Int = 1; def nested(x: ((model.A, model.B), Box[model.C => model.D])): Int = 1; def upper[T <: (model.A => model.B)](x: T): Int = 1 }";
+    for reverse in [false, true] {
+        let (index, errors) = check_shapes(text, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceId::from_index(2);
+        for name in ["A", "B", "C", "D"] {
+            let symbol = index
+                .symbol_at(
+                    SourceId::from_index(7),
+                    MODEL.find(&format!("class {name}")).unwrap() as u32 + 6,
+                )
+                .unwrap()
+                .symbol;
+            let expected: Vec<_> = text
+                .match_indices(&format!("model.{name}"))
+                .map(|(at, _)| at as u32 + 6)
+                .collect();
+            for &at in &expected {
+                let r = index
+                    .type_reference_at(source, at)
+                    .unwrap_or_else(|| panic!("missing {name} at {at}"));
+                assert_eq!(r.symbol, symbol);
+                assert_eq!(r.ty.as_named().unwrap().symbol, symbol);
+                assert_eq!(r.target.unwrap().source, SourceId::from_index(7));
+                assert_eq!(index.symbol_at(source, at).unwrap().symbol, symbol);
+            }
+            assert_eq!(
+                index
+                    .references_to(symbol)
+                    .iter()
+                    .filter(|s| s.source() == source)
+                    .map(|s| s.span().range().start())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        for (needle, role) in [
+            ("input:", "constructor"),
+            ("field:", "field"),
+            ("T <:", "upper"),
+            ("context(", "parameter"),
+        ] {
+            let start = text.find(needle).unwrap();
+            let at = start + text[start..].find("model.A").unwrap() + 6;
+            assert!(
+                match index.type_reference_at(source, at as u32).unwrap().role {
+                    crate::TypeReferenceRole::ConstructorParameter { .. } => role == "constructor",
+                    crate::TypeReferenceRole::Field { .. } => role == "field",
+                    crate::TypeReferenceRole::Local { .. } => role == "local",
+                    crate::TypeReferenceRole::UpperBound { .. } => role == "upper",
+                    crate::TypeReferenceRole::MethodParameter { .. } => role == "parameter",
+                    _ => false,
+                }
+            );
+        }
+        let method = index
+            .symbol_info_at(source, text.find("context(").unwrap() as u32)
+            .unwrap()
+            .1;
+        let crate::SourceSymbolSignature::Method { clauses, .. } = &method.signature else {
+            panic!()
+        };
+        let crate::SourceTypeKind::Applied {
+            constructor,
+            arguments,
+        } = &clauses[0].parameters[0].ty.kind
+        else {
+            panic!()
+        };
+        assert_eq!(
+            constructor.as_named().unwrap().name.as_ref(),
+            "ContextFunction2"
+        );
+        assert_eq!(arguments.len(), 3);
+        for (at, ch) in text
+            .char_indices()
+            .filter(|(_, c)| matches!(c, '(' | ')' | ',' | '?' | '=' | '>'))
+        {
+            assert!(
+                index.type_reference_at(source, at as u32).is_none(),
+                "{ch} at {at}"
+            );
+        }
+    }
+}
