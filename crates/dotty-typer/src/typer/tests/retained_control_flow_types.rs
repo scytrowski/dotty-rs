@@ -128,3 +128,50 @@ fn unsupported_polymorphic_return_relation_stays_distinct_from_a_proven_mismatch
         "{error:?}"
     );
 }
+
+#[test]
+fn local_val_and_var_keep_literal_initializers_and_annotations_after_both_slots_are_discarded() {
+    for keyword in ["val", "var"] {
+        let (error, _) =
+            failed_expression(&format!("def bad(): Int = {{ {keyword} n: 1 = 2; 7 }}"));
+        assert!(matches!(error, TyperError::LocalValueTypeMismatch { .. }));
+        let types = error.mismatched_types().expect("retained local comparison");
+        assert_eq!(
+            types.actual.as_ref().unwrap().kind,
+            SourceTypeKind::Literal(dotty_core::SourceLiteral::Int(2))
+        );
+        assert_eq!(
+            types.expected.as_ref().unwrap().kind,
+            SourceTypeKind::Literal(dotty_core::SourceLiteral::Int(1))
+        );
+    }
+}
+
+#[test]
+fn local_applied_comparison_keeps_both_ordered_literal_arguments_and_one_constructor() {
+    let (error, _) = failed_expression(
+        "class Box[T]; def bad(value: Box[2]): Int = { val n: Box[1] = value; 7 }",
+    );
+    let types = error
+        .mismatched_types()
+        .expect("retained applied local comparison");
+    let mut constructors = Vec::new();
+    for (view, value) in [(&types.actual, 2), (&types.expected, 1)] {
+        let SourceTypeKind::Applied {
+            constructor,
+            arguments,
+        } = &view.as_ref().unwrap().kind
+        else {
+            panic!("{view:?}")
+        };
+        let named = constructor.as_named().unwrap();
+        assert_eq!(named.name.as_ref(), "Box");
+        constructors.push(named.symbol);
+        assert_eq!(arguments.len(), 1);
+        assert_eq!(
+            arguments[0].kind,
+            SourceTypeKind::Literal(dotty_core::SourceLiteral::Int(value))
+        );
+    }
+    assert_eq!(constructors[0], constructors[1]);
+}

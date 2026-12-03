@@ -52,7 +52,7 @@ impl TypeMismatchTypes {
 
 impl TyperError {
     /// Borrows retained evidence for direct argument, expected-expression, or
-    /// if/while condition or explicit-return mismatches. No arena access, formatting or allocation occurs. An overload
+    /// if/while condition, explicit-return or local-initializer mismatches. No arena access, formatting or allocation occurs. An overload
     /// failure has no unique comparison: inspect its candidates and call
     /// [`super::OverloadRejection::mismatched_types`] instead. Other variants
     /// return `None`; projection errors inside the pair remain observable.
@@ -62,7 +62,8 @@ impl TyperError {
             | Self::ExpectedExpressionTypeMismatch { types, .. }
             | Self::IfConditionTypeMismatch { types, .. }
             | Self::WhileConditionTypeMismatch { types, .. }
-            | Self::ReturnExpressionTypeMismatch { types, .. } => Some(types),
+            | Self::ReturnExpressionTypeMismatch { types, .. }
+            | Self::LocalValueTypeMismatch { types, .. } => Some(types),
             _ => None,
         }
     }
