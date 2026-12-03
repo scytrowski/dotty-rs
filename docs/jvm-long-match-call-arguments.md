@@ -3,10 +3,11 @@
 Base main: `97242c9a459ad866a6d8c46fb5251dc58f8e50b5`. Reference Scala 3.9.0
 revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0, JVM major 65.
 
-Standalone JVM/TASTy matches already support Long selectors and literal
-alternatives. The primitive sibling-call argument preflight and bytecode audit
-currently admit only Int/Boolean selectors. Extend that existing path for Long,
-reusing canonical match validation, JVM lowering and TASTy encoding.
+At the recorded base, standalone JVM/TASTy matches already supported Long
+selectors and literal alternatives, while the primitive sibling-call argument
+preflight and bytecode audit admitted only Int/Boolean selectors. This increment
+extended that path for Long, reusing canonical match validation, JVM lowering
+and TASTy encoding.
 
 ## Increments
 
@@ -27,7 +28,7 @@ retain a high-water mark across nested paths; sibling paths may reuse slots.
 
 The final case remains an unguarded plain wildcard. Existing Int and Boolean
 argument forms retain their scope. No numeric conversion or Long operator trees are
-added. Float/Double/reference selectors, binders, typed/wildcard alternatives,
+added. Reference selectors, binders, typed/wildcard alternatives,
 guarded final wildcards, parenthesized standalone literal patterns and general
 argument blocks/locals/returns/calls remain
 excluded. Existing arity, operand, depth, node and output limits remain mandatory;
@@ -88,3 +89,6 @@ All 38 strict targets passed across the four unchanged assignments: 533 tests,
 no ignored tests. The three focused follow-ups, the expanded 1,628-test JVM
 gate (20 targets, no ignored tests) and the aggregate all pass. All fifteen
 producer receipts and original artifact hashes match their recorded expectations.
+
+Float/Double selectors were subsequently added by the
+[floating match argument contract](jvm-floating-match-call-arguments.md).

@@ -1,0 +1,10 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "files": {
+    "FloatingMatchArguments.scala": "fddac06449137a5c42b00bfdabe33effe7936f0b6b3ee9e74dfa268692f30e31",
+    "EdgeConsumer.java": "3824ba3813b30da2aca42b8837cc857363e52728a88a513036775a0b84a8267c",
+    "ScalaEdgeConsumer.scala": "915ab3d5c6e63829356d00f3a1daf3097781e40d73a1288286d2a3e086e4f299",
+    "../jvm_tasty_multi_int_match_arguments/JavaConsumer.java": "f28227808d7f870827aee7bbd447098a1552d8e16e56c6069da38d0e62574179",
+    "../jvm_tasty_multi_int_match_arguments/ScalaConsumer.scala": "7c2b0a3decc50cb837c3bbd4abafb8cbbd6d72a23255cdb931899bc8acdbb092"
+  }
+}

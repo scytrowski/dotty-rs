@@ -674,6 +674,8 @@ impl Validator<'_, '_> {
                             self.plan.definitions.int,
                             self.plan.definitions.boolean,
                             self.plan.definitions.long,
+                            self.plan.definitions.float,
+                            self.plan.definitions.double,
                         ]
                         .contains(ty)
                     })
@@ -736,8 +738,13 @@ impl Validator<'_, '_> {
                     let pattern_coverage = match (&source_pattern.kind, &typed_pattern.kind) {
                         (_, TreeKind::Alternative(_))
                             if ordinal < last
-                                && [self.plan.definitions.int, self.plan.definitions.long]
-                                    .contains(&selector_type) =>
+                                && [
+                                    self.plan.definitions.int,
+                                    self.plan.definitions.long,
+                                    self.plan.definitions.float,
+                                    self.plan.definitions.double,
+                                ]
+                                .contains(&selector_type) =>
                         {
                             self.validate_case_pattern(
                                 source_case.pattern,
@@ -770,7 +777,11 @@ impl Validator<'_, '_> {
                             && ((selector_type == self.plan.definitions.int
                                 && matches!(literal.value, Constant::Int(_)))
                                 || (selector_type == self.plan.definitions.long
-                                    && matches!(literal.value, Constant::Long(_)))) =>
+                                    && matches!(literal.value, Constant::Long(_)))
+                                || (selector_type == self.plan.definitions.float
+                                    && matches!(literal.value, Constant::FloatBits(_)))
+                                || (selector_type == self.plan.definitions.double
+                                    && matches!(literal.value, Constant::DoubleBits(_)))) =>
                         {
                             0
                         }
