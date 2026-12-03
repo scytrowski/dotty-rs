@@ -727,6 +727,93 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compound_annotations_require_matching_semantic_shape_and_share_wrapper_budgets() {
+        let source = SourceId::from_index(7);
+        let mut store = SemanticStore::new();
+        let defs = crate::core::Definitions::bootstrap(&mut store);
+        let mut packages = crate::core::Packages::new();
+        let file = crate::parse_source(
+            source,
+            "class A; class B; class Use { def f(x: (A | B)): Int = 1 }",
+            Default::default(),
+        )
+        .unwrap()
+        .bind(&mut store.names)
+        .name("Use.scala", &mut store, &mut packages)
+        .unwrap()
+        .into_classes(&store)
+        .unwrap();
+        let method = file.classes()[2].methods().next().unwrap().symbol;
+        let ty = crate::typer::SourceTyper::new(
+            file.ast(),
+            source,
+            file.index(),
+            &mut store,
+            defs,
+            &packages,
+        )
+        .complete_symbol(method)
+        .unwrap();
+        let Type::Method(method_type) = store.types.get(ty) else {
+            panic!()
+        };
+        let ty = method_type.params[0].ty;
+        let Type::Or { left, right } = *store.types.get(ty) else {
+            panic!()
+        };
+        let tree = file
+            .ast()
+            .iter()
+            .find(|(_, n)| {
+                matches!(
+                    n.kind,
+                    TreeKind::PhaseSpecific(crate::core::UntypedNode::Parens(_))
+                )
+            })
+            .unwrap()
+            .0;
+        let mismatched = store.types.alloc(Type::And { left, right });
+        let swapped = store.types.alloc(Type::Or {
+            left: right,
+            right: left,
+        });
+        let checkpoint = store.checkpoint();
+        let missing = store.types.alloc(Type::NoType);
+        store.rollback_to(checkpoint);
+        let targets = HashMap::new();
+        let parameters = crate::source_type_parameters::TypeParameters::default();
+        let role = TypeReferenceRole::MethodResult { method };
+        assert_eq!(
+            capture_annotation(&file, &targets, &store, tree, ty, role, &parameters)
+                .unwrap()
+                .len(),
+            2
+        );
+        for rejected in [mismatched, swapped, missing] {
+            assert_eq!(
+                capture_annotation(&file, &targets, &store, tree, rejected, role, &parameters),
+                None
+            );
+        }
+        for (remaining, depth, accepted) in
+            [(4, 0, true), (3, 0, false), (4, 61, true), (4, 62, false)]
+        {
+            let mut walk = Walk {
+                file: &file,
+                targets: &targets,
+                store: &store,
+                remaining,
+                role,
+                parameters: &parameters,
+            };
+            assert_eq!(
+                walk.visit(tree, ty, None, depth, &mut Vec::new()).is_some(),
+                accepted
+            );
+        }
+    }
+
+    #[test]
     fn dotted_name_requires_original_positions_syntax_metadata_and_traversal_budget() {
         let source = SourceId::from_index(7);
         let text = "class Use(x: model./* 😀 */`Item`)";

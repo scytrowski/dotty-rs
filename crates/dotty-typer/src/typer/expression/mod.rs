@@ -1179,13 +1179,7 @@ impl SourceTyper<'_> {
                 tree_index: source_tree.index(),
             });
         };
-        let supported = match &source_node.kind {
-            TreeKind::Ident(ident) => ident.name.is_type(),
-            TreeKind::Select(selection) => selection.name.is_type(),
-            TreeKind::AppliedTypeTree(_) => true,
-            TreeKind::SingletonTypeTree(_) => true,
-            _ => false,
-        };
+        let supported = self.reifiable_argument_syntax(source_tree, ty);
         if !supported {
             return Err(TyperError::TypeArgumentTreeCannotBeReified {
                 source: self.source,
@@ -1205,6 +1199,37 @@ impl SourceTyper<'_> {
             })?;
         new_mappings.push((self.source, source_tree));
         Ok(typed)
+    }
+
+    // The argument has already been projected and checked against its bounds.
+    // Preserve one exact source/typed root, as for named and applied arguments.
+    // Strip only parentheses; other unsupported syntax cannot enter through a
+    // wrapper. The existing normalization budget also bounds malformed cycles.
+    fn reifiable_argument_syntax(&self, mut tree: TreeId<Untyped>, ty: TypeId) -> bool {
+        for _ in 0..crate::types::MAX_TYPE_NORMALIZATION_DEPTH {
+            let Some(node) = self.arena.try_get(tree) else {
+                return false;
+            };
+            match &node.kind {
+                TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) => tree = parens.inner,
+                TreeKind::PhaseSpecific(UntypedNode::InfixOp(infix)) => {
+                    return infix.op.is_type()
+                        && matches!(
+                            (
+                                self.store.names.try_resolve(infix.op.text()),
+                                self.store.types.try_get(ty)
+                            ),
+                            (Some("|"), Some(Type::Or { .. }))
+                                | (Some("&"), Some(Type::And { .. }))
+                        );
+                }
+                TreeKind::Ident(ident) => return ident.name.is_type(),
+                TreeKind::Select(selection) => return selection.name.is_type(),
+                TreeKind::AppliedTypeTree(_) | TreeKind::SingletonTypeTree(_) => return true,
+                _ => return false,
+            }
+        }
+        false
     }
 
     pub(in crate::typer) fn reify_type_ascription_tree(

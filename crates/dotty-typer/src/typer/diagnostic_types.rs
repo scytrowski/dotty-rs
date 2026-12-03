@@ -6,7 +6,8 @@ use super::{
 impl TyperError {
     /// Stable category for supported source diagnostics. Covers unresolved type
     /// and term names, expected expression mismatches or unsupported conformance,
-    /// and ordinary call failures.
+    /// ordinary call failures, and unsupported method/constructor type-argument
+    /// bound checks. Unsupported checks remain distinct from bound violations.
     /// Other variants retain their typed payload without a diagnostic code.
     pub fn diagnostic_code(&self) -> Option<&'static str> {
         match self {
@@ -17,6 +18,12 @@ impl TyperError {
             }
             Self::ExpectedExpressionConformanceUnsupported { .. } => {
                 Some("typer.expected_expression_conformance_unsupported")
+            }
+            Self::ExplicitTypeArgumentBoundCheckUnsupported { .. } => {
+                Some("typer.explicit_type_argument_bound_check_unsupported")
+            }
+            Self::ConstructorTypeArgumentBoundCheckUnsupported { .. } => {
+                Some("typer.constructor_type_argument_bound_check_unsupported")
             }
             Self::OverloadApplicationNoApplicable { .. } => Some("typer.no_applicable_overload"),
             Self::AmbiguousOverloadApplication { .. } => Some("typer.ambiguous_overload"),
@@ -159,6 +166,45 @@ fn describe(store: &SemanticStore, ty: TypeId, remaining: &mut usize) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unsupported_type_argument_bounds_have_distinct_codes_and_preserve_the_cause() {
+        let mut store = dotty_core::SemanticStore::new();
+        let defs = dotty_core::Definitions::bootstrap(&mut store);
+        let cause = || {
+            Box::new(crate::TypeRelationError::UnsupportedType {
+                found: defs.int,
+                expected: defs.boolean,
+            })
+        };
+        let explicit = super::TyperError::ExplicitTypeArgumentBoundCheckUnsupported {
+            source: dotty_core::SourceId::from_index(7),
+            tree_index: 2,
+            parameter_index: 0,
+            argument: defs.int,
+            bound: defs.boolean,
+            error: cause(),
+        };
+        let constructor = super::TyperError::ConstructorTypeArgumentBoundCheckUnsupported {
+            source: dotty_core::SourceId::from_index(7),
+            tree_index: 3,
+            parameter_index: 0,
+            constructor: defs.object_class,
+            argument: defs.int,
+            bound: defs.boolean,
+            error: cause(),
+        };
+        assert_eq!(
+            explicit.diagnostic_code(),
+            Some("typer.explicit_type_argument_bound_check_unsupported")
+        );
+        assert_eq!(
+            constructor.diagnostic_code(),
+            Some("typer.constructor_type_argument_bound_check_unsupported")
+        );
+        assert_eq!(explicit.call_error_code(), None);
+        assert_eq!(constructor.call_error_code(), None);
+    }
+
     #[test]
     fn unsupported_conformance_has_its_own_code_without_becoming_a_mismatch() {
         let mut store = dotty_core::SemanticStore::new();

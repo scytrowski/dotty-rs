@@ -156,6 +156,10 @@ impl SourceDiagnostic {
             TyperError::ExpectedExpressionConformanceUnsupported { .. } => {
                 "Cannot check expression conformance for these types".into()
             }
+            TyperError::ExplicitTypeArgumentBoundCheckUnsupported { .. }
+            | TyperError::ConstructorTypeArgumentBoundCheckUnsupported { .. } => {
+                "Cannot check this type argument against its bound".into()
+            }
             _ => error.to_string(),
         };
         Self {

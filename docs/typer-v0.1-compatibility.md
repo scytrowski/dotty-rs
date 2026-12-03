@@ -2741,6 +2741,16 @@ primary-allocation type arguments. This is a read-only projection of existing
 typing, not additional language acceptance. Unsupported annotations publish no
 partial prefix; each walk is limited to 64 levels and 256 syntax nodes alongside
 the existing owned-type budgets. Inferred arguments have no written occurrences.
+Written `|` and `&` must match the completed `Type::Or` or `Type::And` in
+source operand order; neither operator nor parentheses introduce a symbol.
+Already-checked parenthesized/compound explicit method arguments retain one
+original source/typed root. This does not extend the type relation: unsupported
+intersection conformance and bound checks retain their original typed causes.
+Explicit method and constructor bound-check failures have distinct stable codes
+and point at the complete written type argument when its original AST is
+available; absent or inconsistent ASTs yield no location. Completed signature
+occurrences survive body failure, while failed locals and applications publish
+no speculative occurrences.
 
 `type_parameter_at` retains completed bounds and canonical class/method ownership.
 Constructor-owned type parameter copies redirect navigation to the original
