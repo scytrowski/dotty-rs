@@ -713,18 +713,37 @@ impl Validator<'_, '_> {
                         return Err(self
                             .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
                     };
-                    if !seen.insert(typed_case.pattern) {
-                        return Err(PickleError::RepeatedExpression {
-                            tree: typed_case.pattern,
-                        });
-                    }
                     let source_pattern = self.source_tree(source_case.pattern)?;
                     let typed_pattern = self.plan.typed_ast.try_get(typed_case.pattern).ok_or(
                         PickleError::InvalidTypedTree {
                             tree: typed_case.pattern,
                         },
                     )?;
+                    // Alternative validation owns its root/child visit accounting
+                    // and authenticates the original source edges recursively.
+                    if !matches!(typed_pattern.kind, TreeKind::Alternative(_))
+                        && !seen.insert(typed_case.pattern)
+                    {
+                        return Err(PickleError::RepeatedExpression {
+                            tree: typed_case.pattern,
+                        });
+                    }
                     let pattern_coverage = match (&source_pattern.kind, &typed_pattern.kind) {
+                        (_, TreeKind::Alternative(_))
+                            if ordinal < last && selector_type == self.plan.definitions.int =>
+                        {
+                            self.validate_case_pattern(
+                                source_case.pattern,
+                                typed_case.pattern,
+                                selector_type,
+                                method,
+                                depth + 2,
+                                seen,
+                                true,
+                            )?;
+                            0
+                        }
+
                         (TreeKind::Literal(source_literal), TreeKind::Literal(typed_literal))
                             if selector_type == self.plan.definitions.boolean
                                 && source_literal.value == typed_literal.value =>

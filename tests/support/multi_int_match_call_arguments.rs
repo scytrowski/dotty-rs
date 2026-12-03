@@ -307,7 +307,6 @@ fn multi_int_match_arguments_reject_malformed_middle_cases_read_only() {
         "x match {case 0 => this.seed;case 1 => value;case 2 => value}",
         "x match {case 0 => this.seed;case _ => value;case 1 => value}",
         "x match {case 0 => this.seed;case 1 => value;case _ if flag => value}",
-        "x match {case 0 => this.seed;case 1 | 2 => value;case _ => value}",
         "x match {case 0 => this.seed;case n @ 1 => value;case _ => value}",
         "x match {case 0 => this.seed;case _:Int => value;case _ => value}",
         "x match {case 0 => this.seed;case 1L => value;case _ => value}",
