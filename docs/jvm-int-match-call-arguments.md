@@ -47,3 +47,58 @@ literal syntax, wildcard identity, coverage and joins. TASTy retains original
 patterns, order and guard placement without synthetic declarations or defaults.
 Failure is read-only and publishes no partial artifacts. Acceptance means
 semantic/runtime compatibility, not byte equality with Scala's lowering.
+
+## Acceptance evidence
+
+Eight expression regressions cover 480 researched forms and ten additional If
+compositions, 60 result/receiver combinations including Unit, retained integer
+patterns and guards, omitted selector/pattern/guard/wildcard bindings, mismatched
+primitive families/literal values, changed case types/order, renamed/backquoted
+wildcards, cyclic guards and zero depth/item limits. All failures leave the store
+unchanged. Newly supported old negatives are explicitly moved to positive coverage;
+existing Boolean cases and remaining exclusions retain regression coverage.
+
+In 120 layouts, exact descriptors, selector stores/loads, literal pushes,
+shared mismatch/false-guard destinations, joins, stack/local bounds and frame counts
+are checked. Every code byte and selected bounds/frames are independently corrupted:
+6,910 cases are rejected. Fifteen signed pattern values span iconst, bipush, sipush
+and ldc ranges in both receiver forms. A 140-method padding case forces ldc_w;
+four additional opcode/index/pool-value corruptions are rejected, including a changed
+Integer value with an unchanged verification category. This is bounded regression
+coverage, not a switch-density or performance benchmark.
+
+The fixture shares established independent Java/Scala consumers instead of copying
+them. Actual Rust pairs and isolated Scala `-from-tasty` rebuilding each pass both
+clients: 73,212 checks per run, 292,848 in total, with `-Xverify:all` and unchanged
+original hashes. The receipt is identified as `int_match_arguments`. Independently
+compiling the source with pinned Scala confirms the same client expectations.
+
+Coverage includes signed extrema, patterns across immediate/constant-pool widths,
+computed field selectors, both match families, nested selectors/guards/bodies,
+state/aliases/shadowing, wide values/formals, exact floating transport, primitive/
+Unit callee results, argument order, null receivers and selected/skipped exceptions.
+Nonmatching selector/pattern pairs 0/65536 and 32767/-32769 must skip a dividing
+guard and body; narrowing both operands to 16 bits would incorrectly alias them.
+False guards skip dividing bodies, and selected dividing guards retain their
+exception precedence over invocation.
+
+```sh
+DOTTY_CLASSFILE_REQUIRE_JDK=1 DOTTY_REQUIRE_SCALA_TASTY_CONSUMER=1 cargo test --test jvm_tasty_expressions int_match_call_arguments --locked -- --nocapture --test-threads=1
+```
+
+Use the pinned checkout/JDK/offline dependencies documented by the pickler oracle.
+The existing expression target remains mandatory in the JDK job and strict shard 3.
+Retain all 38 strict targets, four assignments, historical baseline and unrelated
+estimates. Remeasure only the complete serial expression target and derived totals.
+
+All general repository checks pass locally with Rust 1.98.1 and JDK 21:
+9,098 workspace tests (57 existing ignored), 67 all-feature doctests, the
+standalone compiler client, formatting, frontend dependency boundaries, Clippy
+and rustdoc with warnings denied, workflow/strict-inventory/timing checks and
+`git diff --check`. The mandatory JDK gate executes 1,123 tests across six targets
+with no ignored tests; external checks are required by the environment flag.
+
+The full strict expression target passed 254 tests in 857.12 seconds locally
+with pinned Scala/JDK and serial libtest execution under concurrent full-gate load.
+Only its measured estimate and derived totals change. Local tests use
+opt-level=1/debug=0; this is a validation timing, not a performance comparison.
