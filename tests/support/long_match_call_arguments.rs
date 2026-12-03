@@ -429,7 +429,6 @@ fn long_match_arguments_reject_malformed_families_children_and_bindings_read_onl
         "x match {case 0L | (_:Long) => this.seed;case _ => value}",
         "x match {case (1L) => this.seed;case _ => value}",
         "(x + 1L) match {case 0L => this.seed;case _ => value}",
-        "(1.0d:Double) match {case 1.0d => this.seed;case _ => value}",
     ] {
         assert!(
             dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
