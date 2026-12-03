@@ -254,11 +254,11 @@ pub fn emit_paired_jvm_tasty_class(
 /// the callee's canonical category; widening, boxing, local returns and general
 /// Block/local/nested-call arguments and other Match shapes remain excluded.
 /// Boolean match arguments retain two opposite unguarded literals, or a literal
-/// with an optional guard and final unguarded plain wildcard. Int/Long selectors admit
-/// ordered exact same-family signed literal or nested literal-alternative cases with optional Boolean guards,
+/// with an optional guard and final unguarded plain wildcard. Int/Long/Float/Double selectors admit
+/// ordered exact same-family numeric literal or nested literal-alternative cases with optional Boolean guards,
 /// and a final unguarded plain wildcard. Repeated literals retain source order.
 /// All alternative hits enter one guard/body; a false guard skips the entire case.
-/// Bounded selectors, guards and bodies may contain nested Int/Boolean matches.
+/// Bounded selectors, guards and bodies may contain nested supported primitive-selector matches.
 /// A guard runs only on a pattern hit; mismatch and false-guard edges reach the
 /// next case, including a repeated literal. Selected bodies share one result join.
 /// TASTy retains original patterns/order/guards and nested ALTERNATIVE nodes.
@@ -266,15 +266,20 @@ pub fn emit_paired_jvm_tasty_class(
 /// checks all signed Int bits and push widths, selector slots, branches/joins and
 /// stack/local bounds. Long selectors preserve all 64 bits with lcmp and reserve
 /// two local slots; their stack-map entries omit the continuation Top slot.
-/// Int/Long matches without a wildcard, guarded final
+/// Float/Double selectors use fstore/fload or dstore/dload and fcmpl/dcmpl with
+/// one/two local slots and two/four comparison stack slots. Finite literal patterns
+/// preserve raw bits in validation/TASTy. Runtime equality equates signed zeros;
+/// NaN matches only the final wildcard. Floating operators, conversions and
+/// non-finite patterns remain excluded.
+/// Numeric matches without a wildcard, guarded final
 /// wildcards, binders, typed patterns and parenthesized standalone literal patterns remain excluded.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
-///     class Client {private val mask: Long = 4294967296L;
-///       def send(x: Double,target: Sink): Double = target.accept(((mask: Long) match {case (0L | 4294967296L) | 1L if true => (x: Double); case _ => -0.0d}): Double)}";
+///     class Client {private val selector: Float = -0.0f;
+///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _ => -0.0d}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

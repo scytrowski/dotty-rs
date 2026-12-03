@@ -1,5 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
+Float/Double-selector matches in primitive call arguments follow
+[the floating match argument contract](jvm-floating-match-call-arguments.md).
+
 Long-selector matches in primitive call arguments follow
 [the Long match argument contract](jvm-long-match-call-arguments.md).
 
