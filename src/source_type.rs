@@ -19,6 +19,9 @@ pub struct SourceType {
 pub enum SourceTypeKind {
     /// A class or trait reference with no prefix or a package prefix.
     Named(SourceNamedType),
+    /// An exact supported literal singleton, without a fabricated class symbol
+    /// or implicit widening. Its copied payload survives arena/name-table release.
+    Literal(crate::SourceLiteral),
     /// A source type parameter referenced by its canonical symbol.
     TypeParameter {
         /// Exact declaration in the original symbol table.
@@ -172,7 +175,7 @@ impl std::error::Error for SourceTypeError {}
 impl SourceType {
     /// Copies the supported type structure and names from the original session.
     /// Supports simple class and trait references, type applications, unions,
-    /// intersections, by-name/repeated parameter wrappers and type parameter
+    /// intersections, literal singleton types, by-name/repeated parameter wrappers and type parameter
     /// references. Traversal is bounded
     /// to 64 levels and 256 nodes, counting repeated visits to shared children.
     /// The store is borrowed read-only and an error returns no partial view.
@@ -236,6 +239,9 @@ impl Capture<'_> {
 
     fn kind(&mut self, ty: TypeId) -> Result<SourceTypeKind, SourceTypeError> {
         match self.store.types.get(ty) {
+            Type::Constant(constant) => crate::SourceLiteral::capture(self.store, constant)
+                .map(SourceTypeKind::Literal)
+                .ok_or(SourceTypeError::Unsupported(ty)),
             Type::ParamRef { binder, index } => {
                 let Some(Type::Poly(poly)) = self.store.types.try_get(*binder) else {
                     return Err(SourceTypeError::InvalidParameter {
@@ -317,6 +323,114 @@ impl Capture<'_> {
 mod tests {
     use super::*;
     use crate::core::{Definitions, Type};
+
+    #[test]
+    fn literal_singleton_types_preserve_exact_payloads_after_store_release() {
+        use crate::SourceLiteral;
+        use crate::core::Constant;
+        let values = {
+            let mut store = SemanticStore::new();
+            let _defs = Definitions::bootstrap(&mut store);
+            let text = store.names.intern("Café\n😀\\\"");
+            let values = [
+                (Constant::Boolean(true), SourceLiteral::Boolean(true)),
+                (Constant::Boolean(false), SourceLiteral::Boolean(false)),
+                (Constant::Char(0xD800), SourceLiteral::Char(0xD800)),
+                (Constant::Int(i32::MIN), SourceLiteral::Int(i32::MIN)),
+                (Constant::Long(i64::MAX), SourceLiteral::Long(i64::MAX)),
+                (
+                    Constant::FloatBits(0x80000000),
+                    SourceLiteral::FloatBits(0x80000000),
+                ),
+                (
+                    Constant::FloatBits(0x7fc01234),
+                    SourceLiteral::FloatBits(0x7fc01234),
+                ),
+                (
+                    Constant::DoubleBits(0x8000000000000000),
+                    SourceLiteral::DoubleBits(0x8000000000000000),
+                ),
+                (
+                    Constant::DoubleBits(0x7ff8000000001234),
+                    SourceLiteral::DoubleBits(0x7ff8000000001234),
+                ),
+                (
+                    Constant::String(text),
+                    SourceLiteral::String("Café\n😀\\\"".into()),
+                ),
+            ];
+            values
+                .into_iter()
+                .map(|(value, expected)| {
+                    let ty = store.types.alloc(Type::Constant(value));
+                    let checkpoint = store.checkpoint();
+                    let view = SourceType::capture(&store, ty).unwrap();
+                    assert_eq!(store.checkpoint(), checkpoint);
+                    (ty, view, expected)
+                })
+                .collect::<Vec<_>>()
+        };
+        for (ty, view, expected) in values {
+            assert_eq!(view.ty, ty);
+            assert!(view.as_named().is_none());
+            assert_eq!(view.kind, SourceTypeKind::Literal(expected));
+        }
+        assert_ne!(SourceLiteral::Int(1), SourceLiteral::Long(1));
+        assert_ne!(
+            SourceLiteral::FloatBits(0),
+            SourceLiteral::FloatBits(0x80000000)
+        );
+        assert_eq!(
+            SourceLiteral::DoubleBits(0x7ff8000000001234),
+            SourceLiteral::DoubleBits(0x7ff8000000001234)
+        );
+    }
+
+    #[test]
+    fn unsupported_literal_payloads_and_missing_strings_return_typed_errors() {
+        use crate::core::Constant;
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        for value in [
+            Constant::Unit,
+            Constant::Null,
+            Constant::Byte(1),
+            Constant::Short(1),
+            Constant::Class(defs.int),
+            Constant::StringUtf16(vec![0xD800]),
+        ] {
+            let ty = store.types.alloc(Type::Constant(value));
+            let checkpoint = store.checkpoint();
+            assert_eq!(
+                SourceType::capture(&store, ty),
+                Err(SourceTypeError::Unsupported(ty))
+            );
+            assert_eq!(store.checkpoint(), checkpoint);
+        }
+        let unavailable = store.names.intern("not in the target name table");
+        let mut target = SemanticStore::new();
+        let missing = target
+            .types
+            .alloc(Type::Constant(Constant::String(unavailable)));
+        assert_eq!(
+            SourceType::capture(&target, missing),
+            Err(SourceTypeError::Unsupported(missing))
+        );
+        let literal = store.types.alloc(Type::Constant(Constant::Int(1)));
+        let within_budget = store.types.alloc(Type::Applied {
+            tycon: defs.object_type,
+            args: vec![literal; 254],
+        });
+        let over_budget = store.types.alloc(Type::Applied {
+            tycon: defs.object_type,
+            args: vec![literal; 255],
+        });
+        assert!(SourceType::capture(&store, within_budget).is_ok());
+        assert_eq!(
+            SourceType::capture(&store, over_budget),
+            Err(SourceTypeError::LimitExceeded(literal))
+        );
+    }
 
     #[test]
     fn parameter_wrappers_have_owned_structural_views() {

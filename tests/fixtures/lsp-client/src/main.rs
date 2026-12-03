@@ -18,6 +18,7 @@ fn type_label(ty: &dotty::SourceType) -> String {
     use dotty::SourceTypeKind;
     match &ty.kind {
         SourceTypeKind::Named(named) => named.name.to_string(),
+        SourceTypeKind::Literal(value) => literal_label(value),
         SourceTypeKind::Parameter { name, .. } | SourceTypeKind::TypeParameter { name, .. } => {
             name.to_string()
         }
@@ -36,6 +37,53 @@ fn type_label(ty: &dotty::SourceType) -> String {
         SourceTypeKind::Intersection { left, right } => {
             format!("({} & {})", type_label(left), type_label(right))
         }
+    }
+}
+
+// Literal labels are a presentation choice of this protocol fixture. The
+// library retains decoded payloads and floating bits, not source spelling.
+fn literal_label(value: &dotty::SourceLiteral) -> String {
+    use dotty::SourceLiteral;
+    fn quoted(units: impl IntoIterator<Item = u16>, quote: char) -> String {
+        let mut result = String::from(quote);
+        for unit in units {
+            match unit {
+                0x09 => result.push_str("\\t"),
+                0x0A => result.push_str("\\n"),
+                0x0D => result.push_str("\\r"),
+                0x5C => result.push_str("\\\\"),
+                unit if u32::from(unit) == u32::from(quote) => {
+                    result.push('\\');
+                    result.push(quote);
+                }
+                0..=0x1F | 0x7F | 0xD800..=0xDFFF => result.push_str(&format!("\\u{unit:04X}")),
+                unit => result.push(char::from_u32(u32::from(unit)).unwrap()),
+            }
+        }
+        result.push(quote);
+        result
+    }
+    fn floating(value: impl std::fmt::Display, suffix: &str) -> String {
+        let mut text = value.to_string();
+        if !text.contains(['.', 'e', 'E']) {
+            text.push_str(".0");
+        }
+        format!("{text}{suffix}")
+    }
+    match value {
+        SourceLiteral::Boolean(value) => value.to_string(),
+        SourceLiteral::Char(unit) => quoted([*unit], '\''),
+        SourceLiteral::Int(value) => value.to_string(),
+        SourceLiteral::Long(value) => format!("{value}L"),
+        SourceLiteral::FloatBits(bits) if f32::from_bits(*bits).is_finite() => {
+            floating(f32::from_bits(*bits), "f")
+        }
+        SourceLiteral::DoubleBits(bits) if f64::from_bits(*bits).is_finite() => {
+            floating(f64::from_bits(*bits), "")
+        }
+        SourceLiteral::FloatBits(bits) => format!("FloatBits(0x{bits:08X})"),
+        SourceLiteral::DoubleBits(bits) => format!("DoubleBits(0x{bits:016X})"),
+        SourceLiteral::String(text) => quoted(text.encode_utf16(), '"'),
     }
 }
 
