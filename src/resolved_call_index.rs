@@ -754,7 +754,8 @@ impl ResolvedMemberIndex {
     /// token range belongs to this revision. Inferred result placeholders,
     /// incomplete signatures and unsupported syntax yield `None`. Unqualified and
     /// package-qualified named/applied types, unions, intersections, parentheses and
-    /// ordinary/contextual function components and tuple elements are walked with a 64-level and 256-node limit per annotation, including
+    /// ordinary/contextual function components and tuple elements are walked with
+    /// a 64-level and 256-node limit per annotation, including
     /// structural wrappers and qualifier segments;
     /// malformed or unsupported annotations publish no partial occurrences. A known type
     /// can be returned without a local source target; no typing occurs here.

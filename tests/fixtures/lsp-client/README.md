@@ -400,3 +400,16 @@ signature occurrences while removing failed body evidence. Repair restores the
 views. Both URI orders, UTF-8/UTF-16, backquoted Unicode, CRLF and emoji run over
 stdio. This is coverage of public library contracts through a test client;
 it does not extend intersection subtyping or add a production server.
+
+Function and tuple component navigation also consumes `type_reference_at`.
+The stdio regression checks named operands, their containing applied type and
+checked generic signature help, without manufacturing references at arrows,
+commas or implicit constructors. It covers four ordinary function parameters,
+contextual signatures, nested tuples/functions, constructor and local annotations,
+explicit calls/allocations, and a contextual-function-to-four-tuple edit targeting
+a second package. A wrong operand or missing local result type removes failed
+body evidence while retaining signatures; repair restores the views. Both URI
+orders and UTF-8/UTF-16 include backquoted Unicode, CRLF and emoji. The small
+source `scala.FunctionN`/`TupleN` declarations provide nominal identities for
+this isolated API fixture; the pinned Scala oracle uses the real standard
+library. This fixture does not add function or tuple JVM code generation.
