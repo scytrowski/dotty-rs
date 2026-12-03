@@ -1,4 +1,4 @@
-//! Short, owned type descriptions for argument diagnostics.
+//! Owned type evidence and optional short descriptions for diagnostics.
 use super::{
     SemanticStore, SourceId, SymbolId, TermRefTarget, Type, TypeId, TypeRefTarget, TyperError,
 };
@@ -20,8 +20,28 @@ pub struct TypeMismatchTypes {
 impl TypeMismatchTypes {
     /// Captures both types read-only before their enclosing attempt rolls back.
     /// Each side independently uses `SourceType::capture`'s 64-level/256-node
-    /// limits. No names are resolved again and no semantic allocation is made.
+    /// limits. Existing names are copied without symbol resolution or semantic
+    /// allocation. There is no type normalization, inference or conformance check.
     /// Supply same-session IDs; same-slot foreign IDs cannot be authenticated.
+    ///
+    /// The copied values survive reuse of a discarded type slot:
+    ///
+    /// ```
+    /// use dotty_core::{Constant, SemanticStore, SourceLiteral, SourceTypeKind, Type};
+    /// use dotty_typer::TypeMismatchTypes;
+    ///
+    /// let mut store = SemanticStore::new();
+    /// let expected = store.types.alloc(Type::Constant(Constant::Int(1)));
+    /// let checkpoint = store.checkpoint();
+    /// let actual = store.types.alloc(Type::Constant(Constant::Int(2)));
+    /// let types = TypeMismatchTypes::capture(&store, actual, expected);
+    /// store.rollback_to(checkpoint);
+    /// let reused = store.types.alloc(Type::Constant(Constant::Boolean(false)));
+    /// assert_eq!(reused, actual); // An old ID cannot recover the observed value.
+    /// drop(store);
+    /// assert_eq!(types.actual.unwrap().kind, SourceTypeKind::Literal(SourceLiteral::Int(2)));
+    /// assert_eq!(types.expected.unwrap().kind, SourceTypeKind::Literal(SourceLiteral::Int(1)));
+    /// ```
     pub fn capture(store: &SemanticStore, actual: TypeId, expected: TypeId) -> Self {
         Self {
             actual: dotty_core::SourceType::capture(store, actual),

@@ -3126,8 +3126,9 @@ exercise declarations, literal-containing applied types, definitions, checked
 and unfinished signature help, wrong operands and results, provider/consumer
 edits and independent-member survival in both URI orders and UTF-8/UTF-16 with
 CRLF and non-BMP text. Formatting stays in the client. Existing diagnostic
-argument descriptions retain the generic `<literal type>` label; query snapshots
-do not reconstruct types discarded by a failed typing transaction.
+argument descriptions retain the generic `<literal type>` label. The diagnostic
+evidence API below now captures the compared types before a failed transaction
+discards them; ordinary query snapshots do not reconstruct those discarded types.
 
 A focused Scala 3.9.0 oracle at revision
 `777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
@@ -3140,3 +3141,50 @@ file orders: twenty-four checks. Scala acceptance is separate evidence from
 Rust API identity, rollback, projection and revision assertions. This increment
 adds no literal-specific JVM lowering, stable-path projection or new conformance
 semantics.
+
+### Owned type evidence for failed comparisons
+
+`TypeMismatchTypes` retains separate `Result<SourceType, SourceTypeError>` values
+for the actual and expected types at a failed comparison. The owning shared
+projection definitions now live in `dotty-core`; their existing facade paths
+remain the same Rust types. Capturing evidence is read-only and independently
+bounded to 64 levels and 256 visited nodes per side. Unavailable, cyclic,
+unsupported or over-budget data remains a typed projection failure, without
+erasing the other side or replacing the original typing error. A failed side
+publishes no partial type view. Supported structure, copied names, decoded
+literal values, character code units and floating bits outlive the session.
+Original IDs cannot be used to recover discarded state: rollback can reuse
+their slots. Evidence must be captured before that rollback, not reconstructed
+from an old error ID afterward.
+
+`ApplicationArgumentTypeMismatch`, `ExpectedExpressionTypeMismatch`, and each
+`OverloadRejection::ArgumentNonConformance` carry the pair. The typer and
+reported facade errors expose `mismatched_types()` without allocation or arena
+access. Overload failure as a whole returns `None`; its candidates retain their
+own comparisons and existing written/formal ordinals. Candidate reasons are
+captured when retained after the overload set fails. Generic inference moves
+an already captured error pair rather than recapturing discarded type slots.
+Specialized condition, return, assignment and unsupported-conformance errors
+remain outside this getter's subset. Optional legacy descriptions and library
+default messages stay available; formatting is a compiler/LSP decision.
+
+Unit regressions force type-slot reuse after rollback and retain the original
+literal comparison. Root tests cover failed field/method attempts and separate
+overload reasons. The sole-dependency `owned_mismatch_api` client releases
+stores and error objects before inspecting retained evidence, checks canonical
+constructors in `Box[2]` versus `Box[1]`, typed unsupported/over-budget data,
+missing locations without the original tree, independent successful calls and
+repair in both file orders. LSP protocol tests exercise direct and nested
+literal comparisons, per-candidate related information, provider/consumer
+errors and edits, surviving declarations/calls and clearing diagnostics in
+both URI orders with UTF-8/UTF-16, CRLF and non-BMP text. The client chooses
+`Expected 1, found 2` from ADTs; it does not parse legacy description strings.
+
+A focused Scala 3.9.0 oracle at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts and the real standard library, accepts the repaired client, a matching
+provider/caller edit and repaired nested literal annotation, and rejects direct
+argument, field, result, overload-set and nested applied-type mismatches in both
+file orders: sixteen checks. Scala acceptance is separate evidence from Rust's
+rollback, ownership, ID, diagnostic-range and revision assertions. This API
+change adds no source-language acceptance, conformance or JVM lowering rule.

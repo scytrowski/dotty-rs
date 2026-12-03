@@ -438,8 +438,13 @@ formatting and escaping are local presentation choices. Protocol tests retain
 `1`. Checked calls select the right overload when its third literal differs;
 unfinished four-slot help filters exact completed values using the typer's
 expected-type adaptation rather than client-side widening. Wrong calls and
-results keep their existing typed codes/ranges; current optional argument
-messages use `<literal type>` descriptions.
+results keep their existing typed codes/ranges. The client formats retained
+`TypeMismatchTypes` for direct argument, body/result and field-initializer errors,
+and for individual `ArgumentNonConformance` overload rejections. It can therefore
+report `Expected 1, found 2` and nested `Expected Box[1], found Box[2]` even after
+the failed attempt rolls back. If a side cannot be projected, the existing
+optional descriptions remain the fallback. The library's default literal
+description is still `<literal type>`; the concrete wording is client policy.
 
 Consumer edits cover errors, repair, distinct selected overloads and unfinished
 lists. Provider edits change literal parameters, results, applied arguments and
@@ -448,3 +453,12 @@ independent client call, then restore the original data. Both URI orders and
 UTF-8/UTF-16 run over stdio with CRLF, emoji and decoded String escapes. These
 are library integration tests; String annotation snapshots do not supply a
 runtime String implementation or expand JVM literal lowering.
+
+The owned-mismatch stdio tests also check separate comparisons for rejected
+overloads, a bad field and result in the provider, declaration hover and a
+surviving independent call, and nested literal argument mismatches. Repairs and
+annotation edits clear the old diagnostics in both URI orders and encodings.
+The compiler fixture's `owned_mismatch_api` additionally releases stores and
+error objects before reading copied types, validates canonical applied-type
+constructors, and observes typed unsupported/over-budget evidence without
+erasing the other side. Neither client reconstructs types from discarded IDs.
