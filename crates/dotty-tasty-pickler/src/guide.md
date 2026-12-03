@@ -339,7 +339,7 @@ Long operators, conversions and new call/receiver shapes remain excluded.
 
 Boolean match arguments retain exactly two cases: opposite unguarded literals,
 or a Boolean literal with an optional guard followed by an unguarded plain wildcard.
-Int selectors admit ordered cases of exact signed literals or nested literal
+Int and Long selectors admit ordered cases of exact same-family signed literals or nested literal
 alternatives, each with an optional Boolean guard, followed by one unguarded plain
 wildcard. Repeated literals
 retain their order: a false guard continues at the next case, which may test the
@@ -351,15 +351,18 @@ MATCH/CASEDEF/ALTERNATIVE. Parentheses within alternative patterns preserve orig
 source bindings. The JVM audit checks every early-hit/final-miss edge, signed
 pattern constants and push widths
 (including ldc_w), one selector store, every next-case/guard edge, the shared result
-join, stack peaks and local-slot high-water marks. Nested guards/bodies reserve
+join, stack peaks and local-slot high-water marks. Long selectors preserve all
+64 bits with lconst/ldc2_w and lcmp/ifeq/ifne, reserving two temporary local slots.
+Each Long verification entry occupies two slots and serializes without an extra
+Top continuation. Nested guards/bodies reserve
 distinct slots; sequential arguments and case arms reuse them. Case counts remain
 bounded by the existing expression/node and output limits; allocation is checked
-before following case IDs. Int matches without a wildcard, guarded final wildcards,
+before following case IDs. Int/Long matches without a wildcard, guarded final wildcards,
 wildcard prefixes, binders, typed patterns, parenthesized standalone literal
 patterns, other selector
 families and general blocks/locals/returns/nested calls in arguments remain excluded.
 The empty-statements case-body wrapper retains its bounded handling. See the
-Int alternative argument contract in the repository docs.
+Long match argument contract in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators

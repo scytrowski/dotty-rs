@@ -670,7 +670,12 @@ impl Validator<'_, '_> {
                 let selector_type = self
                     .primitive_flow_type(selector.ty)?
                     .filter(|ty| {
-                        [self.plan.definitions.int, self.plan.definitions.boolean].contains(ty)
+                        [
+                            self.plan.definitions.int,
+                            self.plan.definitions.boolean,
+                            self.plan.definitions.long,
+                        ]
+                        .contains(ty)
                     })
                     .ok_or(PickleError::BodyType {
                         tree: typed_match.selector,
@@ -730,7 +735,9 @@ impl Validator<'_, '_> {
                     }
                     let pattern_coverage = match (&source_pattern.kind, &typed_pattern.kind) {
                         (_, TreeKind::Alternative(_))
-                            if ordinal < last && selector_type == self.plan.definitions.int =>
+                            if ordinal < last
+                                && [self.plan.definitions.int, self.plan.definitions.long]
+                                    .contains(&selector_type) =>
                         {
                             self.validate_case_pattern(
                                 source_case.pattern,
@@ -760,8 +767,10 @@ impl Validator<'_, '_> {
                             TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_)),
                             TreeKind::Literal(literal),
                         ) if ordinal < last
-                            && selector_type == self.plan.definitions.int
-                            && matches!(literal.value, Constant::Int(_)) =>
+                            && ((selector_type == self.plan.definitions.int
+                                && matches!(literal.value, Constant::Int(_)))
+                                || (selector_type == self.plan.definitions.long
+                                    && matches!(literal.value, Constant::Long(_)))) =>
                         {
                             0
                         }

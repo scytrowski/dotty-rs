@@ -386,7 +386,6 @@ fn int_match_arguments_preserve_call_results_determinism_and_explicit_exclusions
         "x match {case n @ 0 if flag => this.seed;case _ => value}",
         "x match {case 0 => this.seed;case _:Int => value}",
         "x match {case (0) => this.seed;case _ => value}",
-        "(4294967297L:Long) match {case 4294967297L => this.seed;case _ => value}",
         "(1.0f:Float) match {case 1.0f => this.seed;case _ => value}",
         "(1.0d:Double) match {case 1.0d => this.seed;case _ => value}",
         "x match {case 0L => this.seed;case _ => value}",

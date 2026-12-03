@@ -1,0 +1,8 @@
+{
+  "scala_source_revision": "777528f19a58e794c9954a42f433373472ec57f8",
+  "files": {
+    "LongMatchArguments.scala": "75fa8a3e1bebd3037f1c6d54913b3f02f99dbf57370a35ecd06cdadf3827d173",
+    "../jvm_tasty_multi_int_match_arguments/JavaConsumer.java": "f28227808d7f870827aee7bbd447098a1552d8e16e56c6069da38d0e62574179",
+    "../jvm_tasty_multi_int_match_arguments/ScalaConsumer.scala": "7c2b0a3decc50cb837c3bbd4abafb8cbbd6d72a23255cdb931899bc8acdbb092"
+  }
+}

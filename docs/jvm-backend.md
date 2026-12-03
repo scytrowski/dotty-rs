@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Long-selector matches in primitive call arguments follow
+[the Long match argument contract](jvm-long-match-call-arguments.md).
+
 Int literal alternatives in primitive call arguments follow
 [the alternative argument contract](jvm-int-alternative-call-arguments.md).
 
