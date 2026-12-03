@@ -28,6 +28,8 @@ fn type_label(ty: &dotty::SourceType) -> String {
             let arguments: Vec<_> = arguments.iter().map(type_label).collect();
             format!("{}[{}]", type_label(constructor), arguments.join(", "))
         }
+        SourceTypeKind::ByName { result } => format!("=> {}", type_label(result)),
+        SourceTypeKind::Repeated { element } => format!("{}*", type_label(element)),
         SourceTypeKind::Union { left, right } => {
             format!("({} | {})", type_label(left), type_label(right))
         }
