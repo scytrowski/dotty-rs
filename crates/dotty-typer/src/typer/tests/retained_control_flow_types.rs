@@ -78,3 +78,53 @@ fn transient_union_condition_keeps_its_original_children_after_type_slot_reuse()
         named(types.expected.as_ref().unwrap(), defs.boolean, "Boolean");
     }
 }
+
+#[test]
+fn explicit_and_bare_returns_keep_the_compared_values_after_rollback() {
+    for (text, actual) in [
+        ("def bad(): Int = return false", "Boolean"),
+        ("def bad(): Int = return", "Unit"),
+    ] {
+        let (error, defs) = failed_expression(text);
+        assert!(matches!(
+            error,
+            TyperError::ReturnExpressionTypeMismatch { .. }
+        ));
+        let types = error
+            .mismatched_types()
+            .expect("retained return comparison");
+        named(
+            types.actual.as_ref().unwrap(),
+            if actual == "Unit" {
+                defs.unit
+            } else {
+                defs.boolean
+            },
+            actual,
+        );
+        named(types.expected.as_ref().unwrap(), defs.int, "Int");
+    }
+    let (error, _) = failed_expression("def bad(): 1 = return 2");
+    let types = error.mismatched_types().unwrap();
+    assert_eq!(
+        types.actual.as_ref().unwrap().kind,
+        SourceTypeKind::Literal(dotty_core::SourceLiteral::Int(2))
+    );
+    assert_eq!(
+        types.expected.as_ref().unwrap().kind,
+        SourceTypeKind::Literal(dotty_core::SourceLiteral::Int(1))
+    );
+}
+
+#[test]
+fn unsupported_polymorphic_return_relation_stays_distinct_from_a_proven_mismatch() {
+    let (error, _) = failed_expression("class T; def bad[T](value: T): Int = return value");
+    assert!(error.mismatched_types().is_none());
+    assert!(
+        matches!(
+            error,
+            TyperError::ReturnExpressionConformanceUnsupported { .. }
+        ),
+        "{error:?}"
+    );
+}

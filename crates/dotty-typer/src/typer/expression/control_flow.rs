@@ -204,6 +204,9 @@ impl SourceTyper<'_> {
                 tree_index,
                 actual,
                 expected,
+                types: Box::new(crate::TypeMismatchTypes::capture(
+                    self.store, actual, expected,
+                )),
             }),
             Err(error) => Err(TyperError::ReturnExpressionConformanceUnsupported {
                 source: self.source,
@@ -440,12 +443,13 @@ impl SourceTyper<'_> {
                     new_mappings,
                 )
                 .map_err(|error| match error {
-                    TyperError::ExpectedExpressionTypeMismatch { actual, .. } => {
+                    TyperError::ExpectedExpressionTypeMismatch { actual, types, .. } => {
                         TyperError::ReturnExpressionTypeMismatch {
                             source: self.source,
                             tree_index: tree.index(),
                             actual,
                             expected,
+                            types,
                         }
                     }
                     TyperError::ExpectedExpressionConformanceUnsupported {
