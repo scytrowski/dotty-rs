@@ -470,3 +470,6 @@ mod guarded_match_call_arguments;
 
 #[path = "support/int_match_call_arguments.rs"]
 mod int_match_call_arguments;
+
+#[path = "support/multi_int_match_call_arguments.rs"]
+mod multi_int_match_call_arguments;
