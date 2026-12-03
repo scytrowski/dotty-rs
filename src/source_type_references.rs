@@ -9,7 +9,7 @@ use crate::source_declarations::canonical_symbol;
 use crate::{NamedClassSource, SourceMemberTarget, SourceType};
 
 /// The written source context containing a type reference. Nested type
-/// arguments keep the role of their containing annotation. All IDs belong to
+/// arguments and function components keep the role of their containing annotation. All IDs belong to
 /// the originating semantic session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeReferenceRole {
@@ -419,6 +419,19 @@ impl Walk<'_> {
                 self.visit(right_tree, right, None, depth + 1, out)
             }
             (
+                TreeKind::PhaseSpecific(crate::core::UntypedNode::Function(function)),
+                Type::Applied { tycon, args },
+            ) if display.is_none()
+                && function.params.len() <= crate::typer::MAX_SOURCE_FUNCTION_ARITY
+                && args.len() == function.params.len() + 1
+                && scala_constructor(self.store, *tycon, "Function", function.params.len()) =>
+            {
+                let mut children = function.params.clone();
+                children.push(function.body);
+                let args = args.clone();
+                self.visit_desugared(origin, &args, &children, depth, out)
+            }
+            (
                 TreeKind::Select(select),
                 Type::TypeRef {
                     prefix,
@@ -538,6 +551,85 @@ impl Walk<'_> {
             _ => None,
         }
     }
+    // Function and tuple syntax has no written constructor token. Pair only its
+    // original children with the completed application's canonical arguments.
+    fn visit_desugared(
+        &mut self,
+        origin: SourceSpan,
+        args: &[TypeId],
+        children: &[TreeId<Untyped>],
+        depth: usize,
+        out: &mut Vec<ResolvedTypeReference>,
+    ) -> Option<()> {
+        if children.len() != args.len() || children.len() > self.remaining {
+            return None;
+        }
+        let mut previous_end = None;
+        for (&child, &ty) in children.iter().zip(args) {
+            let range = annotation_child_range(self.file.ast(), origin, child)?;
+            if previous_end.is_some_and(|end| end >= range.start()) {
+                return None;
+            }
+            previous_end = Some(range.end());
+            let mut tree = child;
+            let mut level = depth + 1;
+            if let TreeKind::ValDef(parameter) = &self.file.ast().try_get(child)?.kind {
+                if level >= 64 || self.remaining == 0 {
+                    return None;
+                }
+                self.remaining -= 1;
+                let position = self.file.ast().try_get(child)?.position?;
+                annotation_child_range(self.file.ast(), position, parameter.tpt)?;
+                tree = parameter.tpt;
+                level += 1;
+            }
+            self.visit(tree, ty, None, level, out)?;
+        }
+        Some(())
+    }
+}
+
+// Validate the selected semantic constructor's shape; never look up a new
+// identity from spelling. The completed annotation supplies the actual symbol.
+fn scala_constructor(store: &SemanticStore, tycon: TypeId, family: &str, arity: usize) -> bool {
+    let Some(Type::TypeRef {
+        prefix,
+        target: TypeRefTarget::Symbol(class),
+    }) = store.types.try_get(tycon)
+    else {
+        return false;
+    };
+    if !store.symbols.contains(*class) {
+        return false;
+    }
+    let entry = store.symbols.get(*class);
+    if !matches!(entry.kind, SymbolKind::Class | SymbolKind::Trait)
+        || !entry.name.is_type()
+        || store.names.try_resolve(entry.name.text()) != Some(format!("{family}{arity}").as_str())
+    {
+        return false;
+    }
+    let Some(package) = entry.owner.filter(|p| store.symbols.contains(*p)) else {
+        return false;
+    };
+    let owner = store.symbols.get(package);
+    if owner.kind != SymbolKind::Package
+        || store.names.try_resolve(owner.name.text()) != Some("scala")
+    {
+        return false;
+    }
+    let Some(root) = owner.owner.filter(|p| store.symbols.contains(*p)) else {
+        return false;
+    };
+    let root = store.symbols.get(root);
+    if root.kind != SymbolKind::Package
+        || root.owner.is_some()
+        || store.names.try_resolve(root.name.text()) != Some("")
+    {
+        return false;
+    }
+    matches!(store.types.try_get(*prefix), Some(Type::NoPrefix))
+        || matches!(store.types.try_get(*prefix), Some(Type::TypeRef { target: TypeRefTarget::Symbol(p), .. }) if *p == package)
 }
 
 fn annotation_child_range(
