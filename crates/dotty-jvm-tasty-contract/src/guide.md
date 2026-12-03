@@ -137,22 +137,27 @@ Long operators, conversions and new call/receiver shapes remain excluded.
 
 Boolean match arguments retain exactly two cases: opposite unguarded literals,
 or a Boolean literal with an optional guard followed by an unguarded plain wildcard.
-Int selectors admit one or more exact signed Int literal cases, each with an
-optional Boolean guard, followed by one unguarded plain wildcard. Repeated literals
+Int selectors admit ordered cases of exact signed literals or nested literal
+alternatives, each with an optional Boolean guard, followed by one unguarded plain
+wildcard. Repeated literals
 retain their order: a false guard continues at the next case, which may test the
-same literal. A selected body skips all later cases and joins the result.
+same literal. Alternative hits share one guard/body; a false guard skips the
+entire case. A selected body skips all later cases and joins the result.
 Selectors, guards and primitive bodies compose with existing bounded operands,
 including nested Int/Boolean matches. Original patterns/order/guards remain in
-MATCH/CASEDEF. The JVM audit checks signed pattern constants and push widths
+MATCH/CASEDEF/ALTERNATIVE. Parentheses within alternative patterns preserve original
+source bindings. The JVM audit checks every early-hit/final-miss edge, signed
+pattern constants and push widths
 (including ldc_w), one selector store, every next-case/guard edge, the shared result
 join, stack peaks and local-slot high-water marks. Nested guards/bodies reserve
 distinct slots; sequential arguments and case arms reuse them. Case counts remain
 bounded by the existing expression/node and output limits; allocation is checked
 before following case IDs. Int matches without a wildcard, guarded final wildcards,
-wildcard prefixes, binders, alternatives, typed/parenthesized patterns, other selector
+wildcard prefixes, binders, typed patterns, parenthesized standalone literal
+patterns, other selector
 families and general blocks/locals/returns/nested calls in arguments remain excluded.
 The empty-statements case-body wrapper retains its bounded handling. See the
-multi-case Int match argument contract in the repository docs.
+Int alternative argument contract in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators

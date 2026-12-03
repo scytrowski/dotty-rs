@@ -68,7 +68,7 @@ fn int_alternative_arguments_compose_across_categories_receivers_and_slots() {
             SIMPLE.to_owned(),
             "x match {case 0 | 1 if flag => this.seed;case _ => value}".to_owned(),
             "x match {case 0 => this.seed;case 1 | 2 => value;case _ => value}".to_owned(),
-            "x match {case (0) | (-1) if flag => this.seed;case 65536 | 0 if other => value;case _ => this.seed}".to_owned(),
+            "x match {case (0) | (-1) if flag => this.seed;case (65536 | 0) if other => value;case _ => this.seed}".to_owned(),
             format!("(if (other) ({SIMPLE}) else value):{ty}"),
             format!("(x match {{case 0 | 1 => 65536;case _ => x}}) match {{case 65536 | -1 if (x match {{case 0 | 1 if flag => other;case _ => flag}}) => ({SIMPLE});case _ => value}}"),
         ] {

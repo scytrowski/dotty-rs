@@ -1,5 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
+Int literal alternatives in primitive call arguments follow
+[the alternative argument contract](jvm-int-alternative-call-arguments.md).
+
 Ordered multi-case Int matches in primitive call arguments follow
 [the multi-case argument contract](jvm-multi-int-match-call-arguments.md).
 

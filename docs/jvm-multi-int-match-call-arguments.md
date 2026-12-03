@@ -1,5 +1,9 @@
 # Multiple Int cases in primitive call arguments
 
+This document records the literal-case increment. The
+[Int alternative follow-up](jvm-int-alternative-call-arguments.md) also admits
+nested literal alternatives while retaining one guard/body per case.
+
 Base main: `7dc30f14b486295b4fcf40f1295ffcd8a94158a5`. Reference Scala 3.9.0
 revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0, JVM major 65.
 
