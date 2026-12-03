@@ -363,3 +363,14 @@ and produce document diagnostics with exact source ranges. A deferred standalone
 overloaded type application also has a source span, so it is published in the
 document rather than only as a log message. Without its original source tree it
 still has no invented location. All diagnostic wording stays in this fixture.
+
+The generic field-initializer protocol regression checks explicitly typed and
+inferred class-body fields, nested `Cell[Cell[A]]` inference, and writes from a
+second source file. Hover uses the concrete receiver arguments while definition
+and references keep the original field. An invalid `B` initializer for an `A`
+field publishes `typer.expected_expression_conformance_unsupported` at the exact
+initializer token and retains the independent generic method's navigation.
+Repair clears the error; changing the receiver from `Box[Int, Boolean]` to
+`Box[Boolean, Int]` refreshes all field types. Both URI orders and UTF-8/UTF-16
+with CRLF and emoji run over the real stdio interface. This fixture remains
+integration-test infrastructure rather than a production LSP implementation.

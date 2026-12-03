@@ -2765,18 +2765,29 @@ Qualified nested syntax contributes no partial annotation, even when typing
 accepts the underlying program. Inferred placeholders and pattern binders,
 field-initializer locals and local-method declarations remain outside this view.
 
-These queries do not extend generic field-initializer conformance. The canonical
-class-parameter annotation can remain available when comparing the constructor's
-copy of that parameter reports `ExpectedExpressionConformanceUnsupported`.
-The generic shadowing regression observes this typed boundary while verifying
-that an independent generic method still commits its local annotation.
+Generic class-body field initializers compare class parameters with the matching
+primary-constructor copies through the store's registered parameter order.
+Typed RHS references retain executable constructor formals. Inferred field
+signatures rebind those copies to class parameters, including in supported
+nested applied types, so receiver substitution specializes an inferred field
+on `Box[Int]` to `Int`. Different ordinals, unrelated classes and shadowing
+method parameters remain distinct; no name-based equivalence or general bound
+inference is introduced. Failed initializers preserve completed field signatures
+and independent committed methods.
+
+An undecidable expected-type comparison keeps
+`ExpectedExpressionConformanceUnsupported` and its nested `TypeRelationError`.
+It has code `typer.expected_expression_conformance_unsupported`, independently
+of the mismatch category, and `typer_error_span` locates the checked expression
+in the original source. Missing, foreign or unpositioned trees retain the ADT
+without a location. Rendering is optional and reads no rolled-back type slots.
 
 The focused Scala 3.9.0 check used revision
 `777528f19a58e794c9954a42f433373472ec57f8` and manifest-verified compiler
 artifacts. Both file orders accepted nested value annotations, the shadowed
 class/method parameter example, and qualified nested annotations. Both rejected
 a wrong field initializer and a missing local type. Scala acceptance does not
-turn the explicitly documented Rust typing/projection boundaries into successes.
+extend the remaining Rust typing/projection boundaries.
 The standalone `value_annotation_api` tests additionally keep owned snapshots
 across type edits, failed members and repair, with a same-named decoy declaration.
 
@@ -2797,6 +2808,32 @@ nested applications, explicit call/allocation arguments and shadowed parameters.
 This checks source-language acceptance independently; it does not certify the
 facade's navigation data, which the focused and client regressions assert.
 
+
+### Generic class-body field initialization and clients
+
+The focused regressions exercise ordinary, `val` and `var` constructor formals,
+explicit class-parameter fields, nested applied field types, inferred signatures,
+receiver-specialized reads and writes, and retry after a rejected initializer.
+Class and constructor symbols stay distinct. The conformance relation uses only
+the authenticated primary-constructor correspondence; it preserves typed failures
+for unrelated parameters, different ordinals and shadowing method binders.
+
+The standalone `generic_field_api` compiler client has only the `dotty` dependency.
+It retains declaration and receiver-adapted types after dropping the session,
+checks both source orders with a same-named decoy class, and rebuilds through a
+wrong initializer, repair and a field-type edit. The original snapshot remains
+readable. The LSP stdio regression adds definition/references, the exact typed
+failure marker, changing receiver arguments, UTF-8/UTF-16, CRLF and emoji.
+
+A focused Scala 3.9.0 oracle run at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts, accepted four controls (plain fields, accessor parameters, nested
+inferred types and method shadowing) and rejected three (swapped class
+parameters, a shadowing method's incompatible result, and swapped nested types)
+in both file orders: fourteen checks. This verifies Scala source acceptance;
+the Rust tests separately verify API identity, rollback, owned views and editor
+updates. Generic JVM emission and general type-parameter-bound inference remain
+outside this change.
 
 ### Explicit overloaded method applications and clients
 

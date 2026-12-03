@@ -202,19 +202,7 @@ fn value_annotations_keep_class_and_shadowing_method_type_parameters_distinct() 
     let text = "class Use[T](x: T) { val field: T = x; def copy[T](y: T): T = { val field: T = y; field } }";
     for reverse in [false, true] {
         let (index, errors) = check_values("class Other", text, reverse);
-        // Constructor and class copies of T remain outside field-initializer
-        // conformance support. The completed field annotation is independent
-        // of that failure, and the shadowing method must still commit.
-        let [diagnostic] = errors.as_slice() else {
-            panic!("{errors:?}")
-        };
-        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
-            panic!()
-        };
-        assert!(matches!(
-            report.error(),
-            crate::typer::TyperError::ExpectedExpressionConformanceUnsupported { .. }
-        ));
+        assert!(errors.is_empty(), "{errors:?}");
         let source = SourceId::from_index(2);
         let outer = index
             .type_parameter_at(source, text.find("[T]").unwrap() as u32 + 1)
@@ -458,6 +446,95 @@ fn local_annotation_queries_require_the_original_committed_typed_arena_and_body(
                     text.find("field: Item").unwrap() as u32 + 7
                 )
                 .is_some()
+        );
+    }
+}
+
+#[test]
+fn generic_initialized_fields_keep_declarations_and_receiver_adapted_types() {
+    let model = "class Box[T](x: T) { val value: T = x; var state: T = x; val inferred = x }";
+    let text = "class Use(b: Box[Int]) { def read: Int = b.value; def inferred: Int = b.inferred; def write(n: Int): Unit = b.state = n }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values(model, text, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceId::from_index(2);
+        let provider = SourceId::from_index(7);
+        let parameter = index
+            .type_parameter_at(provider, model.find("[T]").unwrap() as u32 + 1)
+            .unwrap();
+        for name in ["value", "state", "inferred"] {
+            let declaration = model
+                .find(&format!("{name} "))
+                .or_else(|| model.find(&format!("{name}:")))
+                .unwrap() as u32;
+            let (site, info) = index.symbol_info_at(provider, declaration).unwrap();
+            let crate::SourceSymbolSignature::Value(ty) = &info.signature else {
+                panic!()
+            };
+            assert!(
+                matches!(ty.kind, crate::SourceTypeKind::TypeParameter { symbol, .. } if symbol == parameter.symbol)
+            );
+            let at = text.find(&format!("b.{name}")).unwrap() as u32 + 2;
+            let view = index.member_type_at(source, at).unwrap();
+            assert_eq!(view.member, site.symbol);
+            let crate::SourceSymbolSignature::Value(ty) = &view.info.signature else {
+                panic!()
+            };
+            assert_eq!(ty.as_named().unwrap().name.as_ref(), "Int");
+            assert_eq!(index.symbol_at(source, at).unwrap().target.source, provider);
+        }
+    }
+}
+
+#[test]
+fn generic_field_failure_retains_the_adt_site_and_independent_member() {
+    let model = "class Box[A, B](x: A, y: B) { val good: A = x; val bad: A = y; def copy[A](v: A): A = { val local: A = v; local } }";
+    let text = "class Use(b: Box[Int, Boolean]) { def read: Int = b.good }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values(model, text, reverse);
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        assert_eq!(diagnostic.phase, crate::SemanticPhase::ClassBody);
+        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        assert!(
+            matches!(report.error(), crate::typer::TyperError::ExpectedExpressionConformanceUnsupported { error, .. }
+            if matches!(**error, crate::typer::TypeRelationError::NonClassLikeSymbol { kind: SymbolKind::TypeParameter, .. }))
+        );
+        assert_eq!(
+            report.code(),
+            Some("typer.expected_expression_conformance_unsupported")
+        );
+        let span = report.location().unwrap();
+        assert_eq!(span.source(), SourceId::from_index(7));
+        let at = model.find("bad: A = y").unwrap() as u32 + 9;
+        assert_eq!(
+            span.span().range(),
+            crate::core::TextRange::new(at, at + 1).unwrap()
+        );
+        assert!(
+            index
+                .member_type_at(
+                    SourceId::from_index(2),
+                    text.find("b.good").unwrap() as u32 + 2
+                )
+                .is_some()
+        );
+        let local = model.find("local: A").unwrap() as u32 + 7;
+        let method_parameter = index
+            .type_parameter_at(
+                SourceId::from_index(7),
+                model.find("copy[A]").unwrap() as u32 + 5,
+            )
+            .unwrap();
+        assert_eq!(
+            index
+                .type_reference_at(SourceId::from_index(7), local)
+                .unwrap()
+                .symbol,
+            method_parameter.symbol
         );
     }
 }

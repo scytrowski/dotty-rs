@@ -5,7 +5,8 @@ use super::{
 
 impl TyperError {
     /// Stable category for supported source diagnostics. Covers unresolved type
-    /// and term names, expected expression types, and ordinary call failures.
+    /// and term names, expected expression mismatches or unsupported conformance,
+    /// and ordinary call failures.
     /// Other variants retain their typed payload without a diagnostic code.
     pub fn diagnostic_code(&self) -> Option<&'static str> {
         match self {
@@ -13,6 +14,9 @@ impl TyperError {
             Self::TermNameNotFound { .. } => Some("typer.term_name_not_found"),
             Self::ExpectedExpressionTypeMismatch { .. } => {
                 Some("typer.expected_expression_type_mismatch")
+            }
+            Self::ExpectedExpressionConformanceUnsupported { .. } => {
+                Some("typer.expected_expression_conformance_unsupported")
             }
             Self::OverloadApplicationNoApplicable { .. } => Some("typer.no_applicable_overload"),
             Self::AmbiguousOverloadApplication { .. } => Some("typer.ambiguous_overload"),
@@ -155,6 +159,27 @@ fn describe(store: &SemanticStore, ty: TypeId, remaining: &mut usize) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unsupported_conformance_has_its_own_code_without_becoming_a_mismatch() {
+        let mut store = dotty_core::SemanticStore::new();
+        let defs = dotty_core::Definitions::bootstrap(&mut store);
+        let error = super::TyperError::ExpectedExpressionConformanceUnsupported {
+            source: dotty_core::SourceId::from_index(7),
+            tree_index: 0,
+            actual: defs.int,
+            expected: defs.boolean,
+            error: Box::new(crate::TypeRelationError::UnsupportedType {
+                found: defs.int,
+                expected: defs.boolean,
+            }),
+        };
+        assert_eq!(
+            error.diagnostic_code(),
+            Some("typer.expected_expression_conformance_unsupported")
+        );
+        assert_eq!(error.call_error_code(), None);
+    }
+
     use super::*;
     use dotty_core::Definitions;
 
