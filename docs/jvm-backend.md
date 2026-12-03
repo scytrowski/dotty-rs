@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Typed primitive fallbacks in call-argument matches follow
+[the typed fallback contract](jvm-typed-match-fallbacks.md).
+
 Float/Double-selector matches in primitive call arguments follow
 [the floating match argument contract](jvm-floating-match-call-arguments.md).
 

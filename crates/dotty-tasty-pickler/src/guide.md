@@ -358,7 +358,7 @@ Top continuation. Nested guards/bodies reserve
 distinct slots; sequential arguments and case arms reuse them. Case counts remain
 bounded by the existing expression/node and output limits; allocation is checked
 before following case IDs. Numeric matches without a wildcard, guarded final wildcards,
-wildcard prefixes, binders, typed patterns, parenthesized standalone literal
+wildcard prefixes, binders, other typed patterns, parenthesized standalone literal
 patterns, other selector
 families and general blocks/locals/returns/nested calls in arguments remain excluded.
 The empty-statements case-body wrapper retains its bounded handling. Float/Double
@@ -368,6 +368,16 @@ preserve raw bits in validation and TASTy; runtime equality equates signed zeros
 and never matches NaN to a literal. The final wildcard accepts NaN and infinities.
 Floating operators, conversions and non-finite patterns remain excluded. See the
 floating match argument contract in the repository docs.
+
+A final unguarded typed wildcard may replace the plain fallback: `_: Int`,
+`_: Boolean`, `_: Long`, `_: Float` or `_: Double`, matching the selector's exact
+canonical family. A single such case is also exhaustive. Its selector is still
+evaluated and stored once before the body, even if unused; no runtime type test,
+cast, boxing or conversion is added. TASTy preserves the original pattern TYPED,
+type tree and wildcard with their genuine source bindings. Existing literal/
+alternative prefixes and guards retain their limits. Binders, guarded typed cases,
+typed alternatives, qualified/aliased types and a lone plain wildcard remain
+excluded. See the typed match fallback contract in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators
