@@ -60,7 +60,7 @@ impl ArgumentAudit<'_> {
             .ok_or("stale primitive argument")?;
         if let TreeKind::Match(matched) = &node.kind {
             let [first, last] = matched.cases.as_slice() else {
-                return Err("match argument requires two Boolean cases".into());
+                return Err("match argument requires two primitive cases".into());
             };
             let mut cases = Vec::with_capacity(2);
             for &case in [first, last] {
@@ -77,10 +77,13 @@ impl ArgumentAudit<'_> {
                     .ok_or("stale match argument pattern")?;
                 let value = match &pattern.kind {
                     TreeKind::Literal(literal) => {
-                        let dotty_core::Constant::Boolean(value) = literal.value else {
-                            return Err("match argument has a non-Boolean pattern".into());
-                        };
-                        Some(value)
+                        if !matches!(
+                            literal.value,
+                            dotty_core::Constant::Boolean(_) | dotty_core::Constant::Int(_)
+                        ) {
+                            return Err("match argument has a non-Int/Boolean pattern".into());
+                        }
+                        Some(literal.value.clone())
                     }
                     TreeKind::Ident(ident)
                         if cases.len() == 1
@@ -97,10 +100,19 @@ impl ArgumentAudit<'_> {
                 }
                 cases.push((value, case.body, case.guard));
             }
-            if cases[1].0.is_some() && (cases[0].0 == cases[1].0 || cases[0].2.is_some()) {
+            let pattern = cases[0].0.as_ref().ok_or("match prefix is not a literal")?;
+            let selector_type = if matches!(pattern, dotty_core::Constant::Int(_)) {
+                JvmType::Int
+            } else {
+                JvmType::Boolean
+            };
+            if let Some(last_pattern) = cases[1].0.as_ref()
+                && (!matches!((pattern, last_pattern), (dotty_core::Constant::Boolean(left), dotty_core::Constant::Boolean(right)) if left != right)
+                    || cases[0].2.is_some())
+            {
                 return Err("match argument is not exhaustive".into());
             }
-            let selector = self.take(matched.selector, &JvmType::Boolean, pc, depth + 1)?;
+            let selector = self.take(matched.selector, &selector_type, pc, depth + 1)?;
             let slot = self.next_local;
             self.next_local = slot.checked_add(1).ok_or("match argument local overflow")?;
             self.max_locals = self.max_locals.max(self.next_local);
@@ -121,16 +133,9 @@ impl ArgumentAudit<'_> {
                 )?;
             }
             take_int_local(self.code, pc, slot)?;
-            take_factory_call_opcode(
-                self.code,
-                pc,
-                if cases[0].0.ok_or("match prefix is not a literal")? {
-                    0x04
-                } else {
-                    0x03
-                },
-                "match pattern constant",
-            )?;
+            // Preserve all signed Int bits and the encoder's exact push width,
+            // including ldc_w, using the existing canonical literal audit.
+            literal_call_argument::take_literal(self.pool, self.code, pc, pattern)?;
             let branch_pc = *pc;
             take_factory_call_opcode(self.code, pc, 0xa0, "match pattern if_icmpne")?;
             let next = take_factory_branch_target(self.code, pc, branch_pc)?;

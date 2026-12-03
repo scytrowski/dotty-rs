@@ -312,6 +312,12 @@ fn guarded_match_arguments_preserve_call_results_determinism_and_explicit_exclus
             }
         }
     }
+    emit(&source(
+        "Int",
+        "x match {case 0 if other => x;case _ => this.seed}",
+        false,
+        0,
+    ));
     let text = source("Int", SIMPLE, false, 0);
     assert_eq!(emit(&text), emit(&text));
     let (target, reader) = text.split_once(";class Reader").unwrap();
@@ -337,7 +343,6 @@ fn guarded_match_arguments_preserve_call_results_determinism_and_explicit_exclus
         "flag match {case true | false if other => x;case _ => this.seed}",
         "flag match {case true if other => x;case false => this.seed;case _ => x}",
         "flag match {case true if other => x;case _:Boolean => this.seed}",
-        "x match {case 0 if other => x;case _ => this.seed}",
         "flag match {case true if ({val saved:Boolean=other;saved}) => x;case _ => this.seed}",
         "flag match {case true if target.accept(x)>0 => x;case _ => this.seed}",
         "flag match {case true if other => return x;case _ => this.seed}",

@@ -467,3 +467,6 @@ mod boolean_match_call_arguments;
 
 #[path = "support/guarded_match_call_arguments.rs"]
 mod guarded_match_call_arguments;
+
+#[path = "support/int_match_call_arguments.rs"]
+mod int_match_call_arguments;

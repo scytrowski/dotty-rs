@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Int-selector matches with a literal prefix and final wildcard in call arguments
+follow [the Int match argument contract](jvm-int-match-call-arguments.md).
+
 Guarded Boolean literal matches with a final wildcard in call arguments follow
 [the guarded match argument contract](jvm-guarded-match-call-arguments.md).
 

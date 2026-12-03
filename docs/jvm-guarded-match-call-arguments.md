@@ -1,5 +1,9 @@
 # Guarded Boolean matches with a wildcard call argument fallback
 
+This document records the Boolean-selector increment and its evidence. The
+[Int-selector follow-up](jvm-int-match-call-arguments.md) extends the current
+argument subset while preserving these original guarantees.
+
 Base main: `abddb2967c`. Scala 3.9.0 reference revision
 `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0, JVM major 65.
 
@@ -30,9 +34,9 @@ Existing caller formals, one/two-argument and receiver restrictions are retained
 
 The original unguarded opposite-literal form remains supported. Guarded literal
 pairs without a wildcard remain rejected, even with a constant true guard.
-Wildcard prefixes, guarded final wildcards, extra cases, binders, alternatives,
+The original increment excluded wildcard prefixes, guarded final wildcards, extra cases, binders, alternatives,
 typed patterns, non-Boolean selectors, partial coverage and general blocks/locals/
-returns/nested calls in arguments remain outside this increment. The parser's
+returns/nested calls in arguments. The parser's
 existing empty-statements case-body wrapper retains its prior bounded handling.
 
 TASTy retains original patterns, case order and guard placement: CASEDEF children

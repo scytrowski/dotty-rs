@@ -661,11 +661,25 @@ impl Validator<'_, '_> {
             (TreeKind::Match(source_match), TreeKind::Match(typed_match))
                 if source_match.cases.len() == 2 && typed_match.cases.len() == 2 =>
             {
+                let selector = self.plan.typed_ast.try_get(typed_match.selector).ok_or(
+                    PickleError::InvalidTypedTree {
+                        tree: typed_match.selector,
+                    },
+                )?;
+                let selector_type = self
+                    .primitive_flow_type(selector.ty)?
+                    .filter(|ty| {
+                        [self.plan.definitions.int, self.plan.definitions.boolean].contains(ty)
+                    })
+                    .ok_or(PickleError::BodyType {
+                        tree: typed_match.selector,
+                        ty: selector.ty,
+                    })?;
                 self.primitive_call_argument_shape(
                     source_match.selector,
                     typed_match.selector,
                     method,
-                    self.plan.definitions.boolean,
+                    selector_type,
                     depth + 1,
                     seen,
                 )?;
@@ -705,7 +719,8 @@ impl Validator<'_, '_> {
                     )?;
                     let pattern_coverage = match (&source_pattern.kind, &typed_pattern.kind) {
                         (TreeKind::Literal(source_literal), TreeKind::Literal(typed_literal))
-                            if source_literal.value == typed_literal.value =>
+                            if selector_type == self.plan.definitions.boolean
+                                && source_literal.value == typed_literal.value =>
                         {
                             let Constant::Boolean(value) = typed_literal.value else {
                                 return Err(self.unsupported(
@@ -714,6 +729,15 @@ impl Validator<'_, '_> {
                                 ));
                             };
                             if value { 2 } else { 1 }
+                        }
+                        (
+                            TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_)),
+                            TreeKind::Literal(literal),
+                        ) if ordinal == 0
+                            && selector_type == self.plan.definitions.int
+                            && matches!(literal.value, Constant::Int(_)) =>
+                        {
+                            0
                         }
                         (TreeKind::Ident(source), TreeKind::Ident(typed))
                             if ordinal == 1
