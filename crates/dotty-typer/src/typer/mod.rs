@@ -1294,6 +1294,7 @@ mod tests {
     mod application_function;
     mod compound_type_arguments;
     mod explicit_application;
+    mod function_tuple_type_arguments;
     #[path = "generic_field_initializers.rs"]
     mod generic_field_initializers;
     mod generic_named;

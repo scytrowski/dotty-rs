@@ -2061,7 +2061,8 @@ assert!(matches!(clauses[0].parameters[0].ty.kind, SourceTypeKind::Union { .. })
 ```
 
 The supported occurrence subset includes unqualified and package-qualified
-named/applied types, unions, intersections and parentheses in completed
+named/applied types, unions, intersections, parentheses, function components and
+tuple elements in completed
 method and single ordinary primary-constructor signatures, completed class-body
 field annotations, committed ordinary method-local `val`/`var` annotations, explicit class/method
 parameter bounds, and explicit arguments of authenticated checked method calls
@@ -2184,3 +2185,92 @@ same selected declaration through the checked views, also when the final call
 infers its types. An unfinished first generic clause still does not infer type
 arguments. This contract does not add named generic constructors, later named
 clauses, defaults, by-name adaptation or generic JVM lowering.
+
+## Written function and tuple components
+
+`ResolvedMemberIndex::type_reference_at` also traverses already-completed
+ordinary/contextual function and tuple annotations. Each written component keeps
+its exact token, canonical symbol, own type and the role of its containing
+annotation. This includes nested applications, union/intersection operands,
+parentheses, named function parameters and explicit checked call/allocation
+arguments. Function arities 0–22 and tuple arities 2–22 follow the typer's
+existing subset. Named function parameters introduce no navigation declaration
+in this view; their written type components remain observable.
+
+The complete retained type is an ordinary `SourceTypeKind::Applied` with its
+canonical `FunctionN`, `ContextFunctionN` or `TupleN` constructor and ordered
+arguments. Clients can format this data for their interface. Arrows, commas,
+parentheses and implicit constructors have no written symbol occurrence.
+
+This self-contained example supplies small source declarations for the nominal
+Scala class identities as test inputs. A compiler integration loads the actual
+Scala library through its configured resolver. These declarations demonstrate
+the query contract; they do not supply standard-library implementations.
+
+```rust
+use dotty::{parse_source, NamedClassSources, ResolvedMemberIndex,
+    SourceSymbolSignature, SourceTypeKind};
+use dotty::core::{AstArena, Definitions, Packages, SemanticStore, SourceId};
+use dotty::typer::SourceTyper;
+
+let source = SourceId::from_index(2);
+let text = "package model\nclass Use { def accept(f: A => B, pair: (A, B)): Int = 1 }";
+let index = {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let mut files = Vec::new();
+    for (id, name, input) in [
+        (9, "Shapes.scala", "package scala\nclass Function1[A, R]; class Tuple2[A, B]"),
+        (7, "Model.scala", "package model\nclass A; class B"),
+        (2, "Use.scala", text),
+    ] {
+        files.push(parse_source(SourceId::from_index(id), input, Default::default())?
+            .bind(&mut store.names).name(name, &mut store, &mut packages)?
+            .into_classes(&store)?);
+    }
+    let file = &files[2];
+    let method = file.classes()[0].methods().next().ok_or("expected accept")?;
+    SourceTyper::new(file.ast(), source, file.index(), &mut store, defs, &packages)
+        .complete_symbol(method.symbol)?;
+    let sources = NamedClassSources::new(&files, &store)?;
+    ResolvedMemberIndex::build(&sources, &Default::default(), &AstArena::new(), &store)
+};
+let a = text.find("A => B").unwrap() as u32;
+let b = a + 5;
+let left = index.type_reference_at(source, a).ok_or("expected A")?;
+let right = index.type_reference_at(source, b).ok_or("expected B")?;
+assert_eq!(left.role, right.role);
+assert_eq!(left.target.unwrap().source, SourceId::from_index(7));
+assert_eq!(right.ty.as_named().unwrap().name.as_ref(), "B");
+assert!(index.type_reference_at(source, a + 2).is_none()); // `=>`
+let (_, method) = index.symbol_info_at(source, text.find("accept").unwrap() as u32)
+    .ok_or("expected method info")?;
+let SourceSymbolSignature::Method { clauses, .. } = &method.signature else {
+    return Err("expected a method".into());
+};
+for (parameter, expected) in clauses[0].parameters.iter().zip(["Function1", "Tuple2"]) {
+    let SourceTypeKind::Applied { constructor, arguments } = &parameter.ty.kind else {
+        return Err("expected an application".into());
+    };
+    assert_eq!(constructor.as_named().unwrap().name.as_ref(), expected);
+    assert_eq!(arguments.len(), 2);
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Projection borrows completed semantic types read-only and validates the selected
+Scala constructor, argument order, original child positions and shared traversal
+budgets. An inconsistent shape supplies no partial annotation. Erased, impure,
+annotated and other unsupported function modifiers remain outside this occurrence
+view. The same source-session and revision obligations as other index queries
+apply after arena release.
+
+Checked function/tuple type arguments and ordinary local annotations retain one
+original source/typed root. Their reification requires the exact entry already
+produced by the typer's `SourceTypeIndex`; it performs no additional lookup.
+Failed enclosing members contribute no local or call-argument occurrences while
+completed signatures remain queryable. Contextual-value evaluation retains the
+existing contextual argument search, including `MissingContextualArgument` when
+no required value is available. These navigation queries do not extend that
+search, function/tuple conformance, or JVM emission.

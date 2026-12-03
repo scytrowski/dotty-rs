@@ -1223,6 +1223,17 @@ impl SourceTyper<'_> {
                                 | (Some("&"), Some(Type::And { .. }))
                         );
                 }
+                TreeKind::PhaseSpecific(
+                    UntypedNode::Function(_)
+                    | UntypedNode::FunctionWithMods(_)
+                    | UntypedNode::Tuple(_),
+                ) => {
+                    // The type projector has already authenticated syntax, family,
+                    // arity and argument order. Reify only that exact cached root;
+                    // neither resolve a constructor again nor treat a lambda as a type.
+                    return self.type_index.type_at(self.source, tree) == Some(ty)
+                        && matches!(self.store.types.try_get(ty), Some(Type::Applied { .. }));
+                }
                 TreeKind::Ident(ident) => return ident.name.is_type(),
                 TreeKind::Select(selection) => return selection.name.is_type(),
                 TreeKind::AppliedTypeTree(_) | TreeKind::SingletonTypeTree(_) => return true,

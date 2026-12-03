@@ -5285,3 +5285,175 @@ fn compound_type_navigation_tracks_leaves_structural_hover_and_failed_argument_e
         }
     }
 }
+
+#[test]
+fn function_tuple_components_navigate_and_refresh_through_typed_failures_and_shape_edits() {
+    const SHAPES: &str = "file:///stdlib/Shapes.scala";
+    const OTHER: &str = "file:///decoy/OtherShapes.scala";
+    let shapes = "package scala\r\nclass Function0[R]; class Function1[A, R]; class Function2[A, B, R]; class Function4[A, B, C, D, R]; class Tuple2[A, B]; class Tuple4[A, B, C, D]";
+    let model = "package model\r\nclass `Café`\r\nclass B; class C; class D; class Box[T]";
+    let other = "package other\r\nclass `Café`\r\nclass B; class C; class D; class Function1[A, R]";
+    let lines = [
+        "package model",
+        "class Use(input: model.`Café` => model.B, pair: (model.`Café`, model.B)) {",
+        " val field: model.`Café` => model.B = input",
+        " def id[T](x: T): T = x",
+        " def shape(f: (model.`Café`, model.B) ?=> model.C): Int = 1",
+        " def copy(x: model.`Café` => model.B): model.`Café` => model.B = { /* 😀 */ var local: model.`Café` => model.B = x; id[model.`Café` => model.B](local) }",
+        " def pairs(x: (model.`Café`, model.B)): (model.`Café`, model.B) = { val saved: (model.`Café`, model.B) = x; id[(model.`Café`, model.B)](saved) }",
+        " def four(x: (model.`Café`, model.B, model.C, model.D) => model.`Café`): Int = 1",
+        " def nested(x: Box[((model.`Café`, model.B), model.C => model.D)]): Int = 1",
+        " def make(): Int = { new Box[model.`Café` => model.B](); new Box[(model.`Café`, model.B)](); 7 }",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Model.scala", "file:///second/Use.scala"),
+            ("file:///second/Model.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![SHAPES, OTHER, provider, consumer]);
+            let mut docs = [
+                (SHAPES, shapes),
+                (OTHER, other),
+                (provider, model),
+                (consumer, "class Use {}"),
+            ];
+            docs.sort_by_key(|(uri, _)| *uri);
+            for (uri, text) in docs {
+                client.open(uri, text);
+            }
+            let width = |s: &str| {
+                if enc == "utf-8" {
+                    s.len()
+                } else {
+                    s.encode_utf16().count()
+                }
+            };
+            let text = lines.join("\r\n");
+            let whole =
+                || json!({"start":{"line":0,"character":0},"end":{"line":10,"character":1}});
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &text);
+            client.diagnostics(consumer, 2, json!([]));
+            let len = width("`Café`");
+            let expected: Vec<_> = lines
+                .iter()
+                .enumerate()
+                .flat_map(|(row, line)| {
+                    line.match_indices("model.`Café`").map(move |(byte, _)| {
+                        let at = width(&line[..byte]) + 6;
+                        json!({"uri":consumer,"range":range(row,at,at+len)})
+                    })
+                })
+                .collect();
+            assert_eq!(client.references(provider, 1, 6, false), json!(expected));
+            assert_eq!(client.references(OTHER, 1, 6, false), json!([]));
+            for (row, line) in lines.iter().enumerate() {
+                for (byte, _) in line.match_indices("model.`Café`") {
+                    let at = width(&line[..byte]) + 6;
+                    assert_eq!(
+                        client.hover(consumer, row, at),
+                        json!({"contents":{"kind":"plaintext","value":"class Café"},"range":range(row,at,at+len)})
+                    );
+                    let definition = client.request("textDocument/definition",json!({"textDocument":{"uri":consumer},"position":{"line":row,"character":at}}));
+                    assert_eq!(definition[0]["targetUri"], provider);
+                    assert_eq!(
+                        definition[0]["originSelectionRange"],
+                        range(row, at, at + len)
+                    );
+                    assert_eq!(definition[0]["targetSelectionRange"], range(1, 6, 6 + len));
+                }
+                for (byte, _) in line.match_indices("=>") {
+                    let at = width(&line[..byte]);
+                    assert_eq!(client.hover(consumer, row, at), Value::Null);
+                    assert_eq!(client.request("textDocument/definition",json!({"textDocument":{"uri":consumer},"position":{"line":row,"character":at}})),Value::Null);
+                }
+            }
+            let nested = token_column(enc, lines[8], "Box[");
+            assert_eq!(
+                client.hover(consumer, 8, nested)["contents"]["value"],
+                "class Box[Tuple2[Tuple2[Café, B], Function1[C, D]]]"
+            );
+            let local = token_column(enc, lines[5], "local:");
+            assert_eq!(
+                client.hover(consumer, 5, local)["contents"]["value"],
+                "local: Function1[Café, B]"
+            );
+            let shape = token_column(enc, lines[4], "shape(");
+            assert_eq!(
+                client.hover(consumer, 4, shape)["contents"]["value"],
+                "def shape(f: ContextFunction2[Café, B, C]): Int"
+            );
+            let argument = width(&lines[5][..lines[5].rfind("(local)").unwrap()]) + 1;
+            let help = client.request(
+                "textDocument/signatureHelp",
+                json!({"textDocument":{"uri":consumer},"position":{"line":5,"character":argument}}),
+            );
+            assert_eq!(
+                help["signatures"][0]["label"],
+                "def id[Function1[Café, B]](x: Function1[Café, B]): Function1[Café, B]"
+            );
+            let changed = text.replace(
+                lines[4],
+                " def shape(f: (other.`Café`, other.B, other.C, other.D)): Int = 1",
+            );
+            client.edit(consumer, 3, whole(), &changed);
+            client.diagnostics(consumer, 3, json!([]));
+            assert_eq!(
+                client.hover(consumer, 4, shape)["contents"]["value"],
+                "def shape(f: Tuple4[Café, B, C, D]): Int"
+            );
+            let line = changed.split("\r\n").nth(4).unwrap();
+            let at = token_column(enc, line, "other.`Café`") + 6;
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":consumer},"position":{"line":4,"character":at}}),
+            );
+            assert_eq!(definition[0]["targetUri"], OTHER);
+            assert_eq!(
+                client
+                    .references(OTHER, 1, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let wrong = text.replace("](local)", "](true)");
+            client.edit(consumer, 4, whole(), &wrong);
+            let line = wrong.split("\r\n").nth(5).unwrap();
+            let at = token_column(enc, line, "true");
+            client.diagnostics(consumer,4,json!([{"range":range(5,at,at+4),"severity":1,"source":"dotty","code":"typer.application_argument_type_mismatch","message":"Expected Function1[Café, B], found Boolean"}]));
+            assert_eq!(client.hover(consumer, 5, local), Value::Null);
+            let at = width(&line[..line.rfind("model.`Café`").unwrap()]) + 6;
+            assert_eq!(client.hover(consumer, 5, at), Value::Null);
+            assert_eq!(
+                client.hover(consumer, 4, shape)["contents"]["value"],
+                "def shape(f: ContextFunction2[Café, B, C]): Int"
+            );
+            client.edit(consumer, 5, whole(), &text);
+            client.diagnostics(consumer, 5, json!([]));
+            assert_eq!(client.references(provider, 1, 6, false), json!(expected));
+            assert_eq!(
+                client.hover(consumer, 5, local)["contents"]["value"],
+                "local: Function1[Café, B]"
+            );
+            let missing = text.replace(
+                "local: model.`Café` => model.B",
+                "local: model.`Café` => model.Missing",
+            );
+            client.edit(consumer, 6, whole(), &missing);
+            let line = missing.split("\r\n").nth(5).unwrap();
+            let at = token_column(enc, line, "model.Missing");
+            client.diagnostics(consumer,6,json!([{"range":range(5,at,at+13),"severity":1,"source":"dotty","code":"typer.type_name_not_found","message":"Unknown type name"}]));
+            assert_eq!(client.hover(consumer, 5, local), Value::Null);
+            let field = token_column(enc, lines[2], "field:");
+            assert_eq!(
+                client.hover(consumer, 2, field)["contents"]["value"],
+                "field: Function1[Café, B]"
+            );
+            client.edit(consumer, 7, whole(), &text);
+            client.diagnostics(consumer, 7, json!([]));
+            assert_eq!(client.references(provider, 1, 6, false), json!(expected));
+            client.shutdown();
+        }
+    }
+}

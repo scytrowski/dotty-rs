@@ -532,6 +532,7 @@ mod tests {
     mod constructor_types;
     mod explicit_overloads;
     mod field_access;
+    mod function_tuple_types;
     mod generic_calls;
     mod generic_constructors;
     mod headers;

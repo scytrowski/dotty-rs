@@ -2733,7 +2733,8 @@ The facade's `ResolvedMemberIndex::type_reference_at` projects canonical symbols
 owners, exact token ranges, optional source targets, typed roles and owned
 `SourceType` values from completed signatures and committed call evidence.
 The supported syntax includes unqualified or package-qualified named/nested
-applied types, unions, intersections and parentheses in method and
+applied types, unions, intersections, parentheses, function components and tuple
+elements in method and
 single ordinary primary-constructor parameter signatures, method results,
 completed class-body field annotations and committed ordinary method-local
 annotations, explicit class/method type parameter bounds, and explicit checked method or
@@ -2954,3 +2955,57 @@ in both file orders: sixteen checks. Scala accepts the intersection-conformance
 control that Rust reports as typed unsupported behavior. Source acceptance is
 separate evidence from the Rust API identity, rollback and navigation assertions;
 this change adds no intersection-subtyping or generic JVM emission guarantee.
+
+### Written function and tuple components and clients
+
+`ResolvedMemberIndex::type_reference_at` projects named components of already
+completed ordinary/contextual function and tuple annotations. Functions retain
+the canonical `scala.FunctionN`/`ContextFunctionN` application with parameter
+arguments followed by the result; tuple elements retain `scala.TupleN` order.
+Function arities 0–22 and tuple arities 2–22 follow existing typer projection.
+Named function parameters contribute their type components under the containing
+annotation role, without introducing navigation declarations for their names.
+Arrows, commas, parentheses and implicit constructors contribute no symbol.
+Owned structural types remain the existing `SourceTypeKind::Applied` values.
+Erased, impure, annotated and other unsupported function modifiers remain outside
+this occurrence view. This does not add general dependent function typing.
+
+The shared traversal validates the selected semantic constructor's family,
+arity, package ownership and prefix, plus exact original child positions and
+source order. It performs no constructor lookup. Named parameter wrappers count
+against the same 64-level/256-node budget. Mismatched families, same-named decoys
+outside the root `scala` package, reordered semantic arguments and exhausted
+budgets publish no partial annotation. Store reads are immutable.
+
+The typer retains already-checked function/tuple method arguments and ordinary
+local annotations as one exact typed `TypeTree`. Reification requires that same
+source/tree/type entry in its transactional `SourceTypeIndex`; another tree with
+the same spelling is insufficient. Rollback restores cache entries, typed/source
+mappings, local bindings and selected method instantiations together. Existing
+bounds and conformance checks still run first. Contextual-value evaluation keeps
+its existing argument search and can report `MissingContextualArgument` even
+where Scala's expected contextual-function typing accepts the source below.
+This increment does not change that separate typing limitation.
+
+The sole-dependency `function_tuple_type_api` compiler client verifies canonical
+identities, applied shapes and containing roles after arena release in both file
+orders. It checks explicit allocations, a selected generic overload, missing
+local components, a wrong explicit operand, repair and a function-to-tuple edit
+targeting a same-named class in another package. The LSP stdio test additionally
+checks exact Unicode ranges, definition/references, structural hover and checked
+signature help through errors and edits in both URI orders and UTF-8/UTF-16,
+including CRLF and emoji. Small source declarations provide nominal Scala
+identities in these isolated API fixtures; they are not implementations of the
+standard library.
+
+A focused Scala 3.9.0 oracle at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts and the real standard library, accepts six controls (ordinary function
+components, tuple/contextual components, compiler-client sources, contextual
+value evaluation, LSP sources and a function-to-tuple edit) and rejects missing
+local components and a wrong explicit operand in both file orders: sixteen
+checks. The contextual-value control is accepted by Scala and retains Rust's
+existing typed `MissingContextualArgument` boundary. Source-language acceptance
+is separate evidence from the Rust API identity, rollback, navigation and
+revision tests. Function/tuple invocation semantics, general conformance and
+JVM emission remain outside this change.

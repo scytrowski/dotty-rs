@@ -753,8 +753,9 @@ impl ResolvedMemberIndex {
     /// occurrence. Deferred/failed applications supply none. The half-open UTF-8
     /// token range belongs to this revision. Inferred result placeholders,
     /// incomplete signatures and unsupported syntax yield `None`. Unqualified and
-    /// package-qualified named/applied types, unions, intersections and parentheses
-    /// are walked with a 64-level and 256-node limit per annotation, including
+    /// package-qualified named/applied types, unions, intersections, parentheses and
+    /// ordinary/contextual function components and tuple elements are walked with
+    /// a 64-level and 256-node limit per annotation, including
     /// structural wrappers and qualifier segments;
     /// malformed or unsupported annotations publish no partial occurrences. A known type
     /// can be returned without a local source target; no typing occurs here.
@@ -763,6 +764,11 @@ impl ResolvedMemberIndex {
     /// Package qualifiers, dots, aliases and non-package type selections supply no
     /// occurrences. Operators and parentheses have no symbol occurrence. Each
     /// compound operand must match the corresponding completed type structure.
+    /// Function and tuple components pair with the selected canonical `scala.FunctionN`,
+    /// `scala.ContextFunctionN` or `scala.TupleN` arguments, retaining the containing
+    /// role and argument order. Function arities 0–22 and tuple arities 2–22 are
+    /// supported. Erased, impure, annotated or otherwise modified function syntax
+    /// supplies none. Arrows and implicit constructors have no written occurrence.
     /// Unsupported syntax suppresses the complete annotation.
     /// Field annotations require only a completed canonical signature; local
     /// annotations additionally require the original committed source/typed/local
@@ -784,7 +790,7 @@ impl ResolvedMemberIndex {
     /// constructor parameter, including `val` and `var`. Requires a completed
     /// constructor signature with one plain value list and a class target in
     /// the selected files. Includes package-qualified names, nested applied
-    /// arguments and union/intersection operands. Independent of class headers
+    /// arguments, union/intersection operands and function/tuple components. Independent of class headers
     /// and bodies.
     /// Other type shapes and the exclusive end of the token yield `None`.
     pub fn constructor_type_at(
@@ -801,7 +807,7 @@ impl ResolvedMemberIndex {
 
     /// Resolves a byte within a simple written class type in a method parameter
     /// or result, including package-qualified names, nested applied arguments and
-    /// union/intersection operands. Requires a completed method signature with authenticated parameter order; generic
+    /// union/intersection operands and function/tuple components. Requires a completed method signature with authenticated parameter order; generic
     /// methods and multiple value clauses are supported. Both files must be indexed.
     /// Body checking is independent. Inferred results, aliases, non-package or
     /// other unsupported annotations and offsets outside the name yield `None`.
