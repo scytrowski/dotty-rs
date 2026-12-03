@@ -2809,6 +2809,32 @@ This checks source-language acceptance independently; it does not certify the
 facade's navigation data, which the focused and client regressions assert.
 
 
+### Generic class-body field initialization and clients
+
+The focused regressions exercise ordinary, `val` and `var` constructor formals,
+explicit class-parameter fields, nested applied field types, inferred signatures,
+receiver-specialized reads and writes, and retry after a rejected initializer.
+Class and constructor symbols stay distinct. The conformance relation uses only
+the authenticated primary-constructor correspondence; it preserves typed failures
+for unrelated parameters, different ordinals and shadowing method binders.
+
+The standalone `generic_field_api` compiler client has only the `dotty` dependency.
+It retains declaration and receiver-adapted types after dropping the session,
+checks both source orders with a same-named decoy class, and rebuilds through a
+wrong initializer, repair and a field-type edit. The original snapshot remains
+readable. The LSP stdio regression adds definition/references, the exact typed
+failure marker, changing receiver arguments, UTF-8/UTF-16, CRLF and emoji.
+
+A focused Scala 3.9.0 oracle run at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts, accepted four controls (plain fields, accessor parameters, nested
+inferred types and method shadowing) and rejected three (swapped class
+parameters, a shadowing method's incompatible result, and swapped nested types)
+in both file orders: fourteen checks. This verifies Scala source acceptance;
+the Rust tests separately verify API identity, rollback, owned views and editor
+updates. Generic JVM emission and general type-parameter-bound inference remain
+outside this change.
+
 ### Explicit overloaded method applications and clients
 
 `SourceTyper::explicit_type_application_candidates` prepares accessible bare or

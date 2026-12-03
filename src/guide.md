@@ -1879,6 +1879,55 @@ selection, defaults, multiple value lists or named generic operands to these
 construction queries.
 
 
+## Check generic field initializers
+
+A generic field initializer can use the class's primary-constructor parameters.
+The checked RHS preserves executable formal identities. An inferred field
+signature instead uses the canonical class parameter so a later applied receiver
+can specialize it. Both representations stay in the original semantic session.
+
+```rust
+use dotty::{parse_source, SourceType, SourceTypeKind};
+use dotty::core::{Definitions, Packages, SemanticStore, SourceId, TermRefTarget, Type};
+use dotty::typer::SourceTyper;
+
+let source = SourceId::from_index(7);
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let mut packages = Packages::new();
+let file = parse_source(source,
+    "class Box[T](x: T) { val value: T = x; val inferred = x }", Default::default())?
+    .bind(&mut store.names).name("Box.scala", &mut store, &mut packages)?
+    .into_classes(&store)?;
+let class = &file.classes()[0];
+let parameter = store.source_class_type_parameters(class.symbol).unwrap()[0].symbol;
+let mut typer = SourceTyper::new(file.ast(), source, file.index(), &mut store, defs, &packages);
+let mut fields = class.fields();
+let value = fields.next().ok_or("expected value field")?.symbol;
+let inferred_field = fields.next().ok_or("expected inferred field")?.symbol;
+let rhs = typer.type_field_initializer(value)?;
+let Type::TermRef { target: TermRefTarget::Symbol(formal), .. } =
+    typer.store().types.get(typer.typed_ast().get(rhs).ty) else {
+    return Err("expected the executable constructor formal".into());
+};
+assert_eq!(typer.store().symbols.owner(*formal), Some(class.constructor));
+let inferred = typer.complete_symbol(inferred_field)?;
+let signature = SourceType::capture(typer.store(), inferred)?;
+assert!(matches!(signature.kind, SourceTypeKind::TypeParameter { symbol, .. }
+    if symbol == parameter));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The correspondence uses registered parameter order. Other class parameters and
+shadowing method parameters retain their distinct identities. Unsupported
+comparisons retain `TyperError::ExpectedExpressionConformanceUnsupported` and
+its nested typed cause, with a separate diagnostic code and an authenticated
+initializer span when available. [`ReportedTyperError`] can retain that ADT
+and span after rollback; clients can match it or request its default rendering.
+The existing [`ResolvedMemberIndex::member_type_at`] query exposes the concrete
+field type at a committed receiver use. This typing contract does not establish
+generic JVM emission support.
+
 ## Inspect written types without resolving them again
 
 [`ResolvedMemberIndex::type_reference_at`] pairs each supported written type-name

@@ -4794,3 +4794,154 @@ fn a_local_type_parameter_annotation_navigates_to_the_shadowing_method_parameter
         client.shutdown();
     }
 }
+
+#[test]
+fn generic_field_initializers_and_inferred_types_refresh_through_typed_failure_and_repair() {
+    let model_lines = [
+        "class Cell[T]",
+        "class Box[A, B](x: A, y: B, nested: Cell[Cell[A]]) {",
+        " /* 😀 */ val value: A = x",
+        " var state: B = y",
+        " val inferred = x",
+        " val deep = nested",
+        " def copy[A](v: A): A = { val local: A = v; local }",
+        "}",
+    ];
+    let caller_lines = [
+        "class Use(b: Box[Int, Boolean]) {",
+        " def read: Int = b.value",
+        " def inferred: Int = b.inferred",
+        " def deep: Cell[Cell[Int]] = b.deep",
+        " def write(n: Boolean): Unit = b.state = n",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Model.scala", "file:///second/Use.scala"),
+            ("file:///second/Model.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let model = model_lines.join("\r\n");
+            let caller = caller_lines.join("\r\n");
+            let mut docs = [(provider, model.as_str()), (consumer, "class Use {}")];
+            docs.sort_by_key(|(uri, _)| *uri);
+            for (uri, text) in docs {
+                client.open(uri, text);
+            }
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &caller);
+            client.diagnostics(consumer, 2, json!([]));
+            for (row, name, ty, declaration_row) in [
+                (1, "value", "Int", 2),
+                (2, "inferred", "Int", 4),
+                (3, "deep", "Cell[Cell[Int]]", 5),
+                (4, "state", "Boolean", 3),
+            ] {
+                let at = token_column(enc, caller_lines[row], &format!("b.{name}")) + 2;
+                assert_eq!(
+                    client.hover(consumer, row, at),
+                    json!({"contents":{"kind":"plaintext","value":format!("{name}: {ty}")},"range":range(row,at,at+name.len())})
+                );
+                let definition = client.request(
+                    "textDocument/definition",
+                    json!({"textDocument":{"uri":consumer},"position":{"line":row,"character":at}}),
+                );
+                let target = token_column(enc, model_lines[declaration_row], name);
+                assert_eq!(definition[0]["targetUri"], provider);
+                assert_eq!(
+                    definition[0]["targetSelectionRange"],
+                    range(declaration_row, target, target + name.len())
+                );
+                assert_eq!(
+                    client.references(provider, declaration_row, target, false),
+                    json!([{"uri":consumer,"range":range(row,at,at+name.len())}])
+                );
+            }
+            let parameter = token_column(enc, model_lines[1], "[A,") + 1;
+            let written = token_column(enc, model_lines[2], ": A") + 2;
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":provider},"position":{"line":2,"character":written}}),
+            );
+            assert_eq!(
+                definition[0]["targetSelectionRange"],
+                range(1, parameter, parameter + 1)
+            );
+            let method = token_column(enc, model_lines[6], "copy[A]") + 5;
+            let local = token_column(enc, model_lines[6], "local: A") + 7;
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":provider},"position":{"line":6,"character":local}}),
+            );
+            assert_eq!(
+                definition[0]["targetSelectionRange"],
+                range(6, method, method + 1)
+            );
+            let whole_model =
+                || json!({"start":{"line":0,"character":0},"end":{"line":7,"character":1}});
+            let reports =
+                |client: &Client, provider_version: i32, consumer_version: i32, findings: Value| {
+                    let mut reports = [
+                        (provider, provider_version, findings),
+                        (consumer, consumer_version, json!([])),
+                    ];
+                    reports.sort_by_key(|(uri, _, _)| *uri);
+                    for (uri, version, diagnostics) in reports {
+                        client.diagnostics(uri, version, diagnostics);
+                    }
+                };
+            let broken = model.replace("value: A = x", "value: A = y");
+            client.edit(provider, 2, whole_model(), &broken);
+            let at = token_column(enc, &model_lines[2].replace("= x", "= y"), "= y") + 2;
+            reports(
+                &client,
+                2,
+                2,
+                json!([{"range":range(2,at,at+1),"severity":1,"source":"dotty","code":"typer.expected_expression_conformance_unsupported","message":"Cannot check expression conformance for these types"}]),
+            );
+            let read = token_column(enc, caller_lines[1], "b.value") + 2;
+            assert_eq!(
+                client.hover(consumer, 1, read)["contents"]["value"],
+                "value: Int"
+            );
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":provider},"position":{"line":6,"character":local}}),
+            );
+            assert_eq!(
+                definition[0]["targetSelectionRange"],
+                range(6, method, method + 1)
+            );
+            client.edit(provider, 3, whole_model(), &model);
+            reports(&client, 3, 2, json!([]));
+            // Changing the actual receiver arguments updates inferred as well as
+            // explicit field views without changing either field declaration.
+            let changed = caller
+                .replace("Box[Int, Boolean]", "Box[Boolean, Int]")
+                .replace("def read: Int", "def read: Boolean")
+                .replace("def inferred: Int", "def inferred: Boolean")
+                .replace("Cell[Cell[Int]]", "Cell[Cell[Boolean]]")
+                .replace("write(n: Boolean)", "write(n: Int)");
+            client.edit(
+                consumer,
+                3,
+                json!({"start":{"line":0,"character":0},"end":{"line":5,"character":1}}),
+                &changed,
+            );
+            reports(&client, 3, 3, json!([]));
+            for (row, name, ty) in [
+                (1, "value", "Boolean"),
+                (2, "inferred", "Boolean"),
+                (3, "deep", "Cell[Cell[Boolean]]"),
+                (4, "state", "Int"),
+            ] {
+                let line = changed.split("\r\n").nth(row).unwrap();
+                let at = token_column(enc, line, &format!("b.{name}")) + 2;
+                assert_eq!(
+                    client.hover(consumer, row, at)["contents"]["value"],
+                    format!("{name}: {ty}")
+                );
+            }
+            client.shutdown();
+        }
+    }
+}
