@@ -2732,7 +2732,7 @@ source frontend; generic JVM class emission is outside this increment.
 The facade's `ResolvedMemberIndex::type_reference_at` projects canonical symbols,
 owners, exact token ranges, optional source targets, typed roles and owned
 `SourceType` values from completed signatures and committed call evidence.
-The supported syntax is unqualified named/nested applied types in method and
+The supported syntax is unqualified or package-qualified named/nested applied types in method and
 single ordinary primary-constructor parameter signatures, method results,
 completed class-body field annotations and committed ordinary method-local
 annotations, explicit class/method type parameter bounds, and explicit checked method or
@@ -2761,8 +2761,13 @@ there is no new name resolution or inference. Explicit field types survive
 initializer failures. Local annotations require an exact retained source/typed
 binding and matching typed declaration; rolling back the member removes all
 its local occurrences. Missing bodies or typed roots yield no local projection.
-Qualified nested syntax contributes no partial annotation, even when typing
-accepts the underlying program. Inferred placeholders and pattern binders,
+Qualified package-owned types contribute only their terminal class/trait token;
+package prefixes and dots have no occurrence. The original parser name metadata
+supplies exact ranges, including comments and backticks; completed semantic types
+supply canonical identity. Qualifier segments count against the existing walk
+budgets. Aliases, non-package selections and unsupported nested shapes still
+discard the whole annotation, even when the typer accepts the underlying program.
+Inferred placeholders and pattern binders,
 field-initializer locals and local-method declarations remain outside this view.
 
 Generic class-body field initializers compare class parameters with the matching
@@ -2808,6 +2813,38 @@ nested applications, explicit call/allocation arguments and shadowed parameters.
 This checks source-language acceptance independently; it does not certify the
 facade's navigation data, which the focused and client regressions assert.
 
+
+### Qualified written type occurrences and clients
+
+`SourceMemberNames::type_name` retains exact parser tokens for ordinary identifier
+and dotted type-reference paths, including intermediate qualifier segments and
+backticks. Intervening comments stay outside the name token. `ResolvedMemberIndex` uses this metadata with completed
+semantic types to project terminal package-owned class/trait names. It does not
+perform another lookup or infer identity from qualifier spelling. The shared
+walk covers method and ordinary primary-constructor annotations, fields, checked
+method locals, explicit bounds and checked type arguments in the existing
+method/allocation shapes. Compatibility method/constructor type queries include
+the same supported class-name tokens. Package prefixes and dots have no class
+occurrence; aliases, non-package selections and unsupported nested shapes still
+suppress the whole annotation. The existing allocation/parent query restrictions
+remain; this does not add qualified allocation or parent class-name queries.
+
+The qualifier traversal shares the 64-level/256-node budget and validates original
+source IDs, positions and syntax tokens. Projection is read-only. Signature
+occurrences survive body failure; local and call-argument occurrences require
+committed evidence and disappear when their enclosing attempt rolls back.
+
+The sole-dependency `qualified_type_api` compiler client checks canonical owners,
+same-named decoys, typed errors, edits, repair and owned snapshots after dropping
+the arenas. The LSP stdio case checks exact backquoted Unicode ranges and targets,
+references, missing local types, rejected calls and a qualifier edit to another
+package in both URI orders and UTF-8/UTF-16. The pinned Scala 3.9.0 oracle at
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts, accepts four controls (all annotation/argument roles, Unicode types,
+a union outside this occurrence view, and the LSP source) and rejects missing
+types and a wrong explicit generic operand in both file orders: twelve checks.
+Scala source acceptance and the Rust projection/rollback assertions are separate
+evidence; this adds no source-language or generic JVM emission guarantee.
 
 ### Generic class-body field initialization and clients
 

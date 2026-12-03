@@ -177,7 +177,7 @@ fn completed_signature_references_survive_a_body_error_and_failed_signatures_pub
 }
 
 #[test]
-fn unsupported_nested_syntax_does_not_publish_partial_annotation_references() {
+fn qualified_nested_signature_annotations_publish_the_selected_type_tokens() {
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
@@ -197,7 +197,7 @@ fn unsupported_nested_syntax_does_not_publish_partial_annotation_references() {
         assert!(
             index
                 .type_reference_at(caller.source(), at as u32)
-                .is_none()
+                .is_some()
         );
     }
 }

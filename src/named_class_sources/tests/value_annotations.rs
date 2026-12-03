@@ -44,7 +44,7 @@ fn completed_field_annotations_have_type_references_without_checked_initializers
     }
 }
 
-fn check_values(
+pub(super) fn check_values(
     provider: &str,
     text: &str,
     reverse: bool,
@@ -367,7 +367,7 @@ fn a_rejected_field_signature_has_no_type_reference_while_successful_siblings_re
 }
 
 #[test]
-fn unsupported_nested_value_syntax_publishes_no_partial_annotation() {
+fn qualified_nested_value_annotations_publish_type_tokens_without_package_tokens() {
     let text = "package model\nclass Use(input: Box[Item]) { val field: Box[model.Item] = input; def copy(x: Box[Item]): Box[Item] = { val local: Box[model.Item] = x; local } }";
     for reverse in [false, true] {
         let (index, errors) =
@@ -375,14 +375,18 @@ fn unsupported_nested_value_syntax_publishes_no_partial_annotation() {
         assert!(errors.is_empty(), "{errors:?}");
         let source = SourceId::from_index(2);
         for (start, _) in text.match_indices("Box[model.Item]") {
-            for offset in [0, 4, 10] {
+            for offset in [0, 10] {
                 assert!(
                     index
                         .type_reference_at(source, (start + offset) as u32)
-                        .is_none()
+                        .is_some()
                 );
-                assert!(index.symbol_at(source, (start + offset) as u32).is_none());
+                assert!(index.symbol_at(source, (start + offset) as u32).is_some());
             }
+        }
+        for (start, _) in text.match_indices("Box[model.Item]") {
+            assert!(index.type_reference_at(source, start as u32 + 4).is_none());
+            assert!(index.symbol_at(source, start as u32 + 4).is_none());
         }
         for name in ["field:", "local:"] {
             assert!(

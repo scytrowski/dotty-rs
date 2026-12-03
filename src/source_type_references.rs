@@ -2,8 +2,8 @@
 use std::collections::HashMap;
 
 use crate::core::{
-    SemanticStore, SourceSpan, SymbolId, SymbolKind, TreeId, TreeKind, Type, TypeId, TypeRefTarget,
-    Untyped,
+    AstArena, SemanticStore, SourceId, SourceSpan, Span, SymbolId, SymbolKind, TreeId, TreeKind,
+    Type, TypeId, TypeRefTarget, Untyped,
 };
 use crate::source_declarations::canonical_symbol;
 use crate::{NamedClassSource, SourceMemberTarget, SourceType};
@@ -387,6 +387,54 @@ impl Walk<'_> {
         let origin = node.position.filter(|p| p.source() == self.file.source())?;
         match (&node.kind, self.store.types.try_get(ty)?) {
             (
+                TreeKind::Select(select),
+                Type::TypeRef {
+                    prefix,
+                    target: TypeRefTarget::Symbol(symbol),
+                },
+            ) if !select.is_type_projection => {
+                if !self.store.symbols.contains(*symbol) {
+                    return None;
+                }
+                let entry = self.store.symbols.get(*symbol);
+                let owner = entry
+                    .owner
+                    .filter(|owner| self.store.symbols.contains(*owner))?;
+                let package_prefix = match self.store.types.try_get(*prefix) {
+                    Some(Type::NoPrefix) => true,
+                    Some(Type::TypeRef {
+                        target: TypeRefTarget::Symbol(package),
+                        ..
+                    }) => *package == owner,
+                    _ => false,
+                };
+                if !matches!(entry.kind, SymbolKind::Class | SymbolKind::Trait)
+                    || entry.name != select.name
+                    || self.store.symbols.get(owner).kind != SymbolKind::Package
+                    || !package_prefix
+                {
+                    return None;
+                }
+                let origin = dotted_type_name(
+                    self.file.ast(),
+                    &self.file.named().syntax().member_names,
+                    self.file.source(),
+                    tree,
+                    depth,
+                    &mut self.remaining,
+                )?;
+                out.push(ResolvedTypeReference {
+                    symbol: *symbol,
+                    owner: entry.owner,
+                    kind: entry.kind,
+                    origin,
+                    target: self.targets.get(symbol).copied(),
+                    role: self.role,
+                    ty: SourceType::capture(self.store, display.unwrap_or(ty)).ok()?,
+                });
+                Some(())
+            }
+            (
                 TreeKind::Ident(ident),
                 Type::TypeRef {
                     target: TypeRefTarget::Symbol(symbol),
@@ -456,6 +504,57 @@ impl Walk<'_> {
             // Inferred results have no written token.
             (TreeKind::TypeTree(_), _) => Some(()),
             _ => None,
+        }
+    }
+}
+
+// Validate the original syntax path and its exact recorded terminal token.
+// Package resolution has already happened in the completed semantic type;
+// this walk neither compares qualifier spellings nor resolves names again.
+fn dotted_type_name(
+    ast: &AstArena<Untyped>,
+    names: &crate::parser::SourceMemberNames,
+    source: SourceId,
+    tree: TreeId<Untyped>,
+    depth: usize,
+    remaining: &mut usize,
+) -> Option<SourceSpan> {
+    let terminal = names.type_name(tree)?;
+    let mut current = tree;
+    let mut level = depth;
+    loop {
+        if level >= 64 {
+            return None;
+        }
+        let node = ast.try_get(current)?;
+        let position = node
+            .position
+            .filter(|p| p.source() == source)?
+            .span()
+            .range();
+        let token = names.type_name(current)?;
+        if token.is_empty() || token.start() < position.start() || token.end() > position.end() {
+            return None;
+        }
+        match &node.kind {
+            TreeKind::Ident(ident) if ident.name.is_type() && token == position => {
+                return Some(SourceSpan::new(source, Span::without_point(terminal)));
+            }
+            TreeKind::Select(select) if select.name.is_type() && !select.is_type_projection => {
+                let qualifier = ast
+                    .try_get(select.qualifier)?
+                    .position
+                    .filter(|p| p.source() == source)?
+                    .span()
+                    .range();
+                if qualifier.start() < position.start() || qualifier.end() >= token.start() {
+                    return None;
+                }
+                *remaining = remaining.checked_sub(1)?;
+                current = select.qualifier;
+                level += 1;
+            }
+            _ => return None,
         }
     }
 }
@@ -573,4 +672,56 @@ pub(crate) fn constructor_arguments(
     }
 
     references
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dotted_name_requires_original_positions_syntax_metadata_and_traversal_budget() {
+        let source = SourceId::from_index(7);
+        let text = "class Use(x: model./* 😀 */`Item`)";
+        let mut names = crate::core::NameInterner::new();
+        let mut parsed = crate::parser::Parser::new(
+            crate::core::SourceText::new(text).unwrap(),
+            source,
+            crate::lexer::ContextualScanner::new(text).unwrap(),
+            &mut names,
+        )
+        .source_compilation_unit();
+        assert!(parsed.diagnostics.is_empty());
+        let tree = parsed
+            .ast
+            .iter()
+            .find(|(_, n)| matches!(n.kind, TreeKind::Select(_)))
+            .unwrap()
+            .0;
+        let locate = |ast: &AstArena<Untyped>, mut budget: usize, depth| {
+            dotted_type_name(ast, &parsed.member_names, source, tree, depth, &mut budget)
+        };
+        let span = locate(&parsed.ast, 256, 0).unwrap().span().range();
+        assert_eq!(&text[span.start() as usize..span.end() as usize], "`Item`");
+        assert_eq!(locate(&parsed.ast, 0, 0), None);
+        assert_eq!(locate(&parsed.ast, 256, 63), None);
+        let position = parsed.ast.get(tree).position;
+        parsed.ast.get_mut(tree).position = None;
+        assert_eq!(locate(&parsed.ast, 256, 0), None);
+        parsed.ast.get_mut(tree).position = Some(SourceSpan::new(
+            SourceId::from_index(8),
+            position.unwrap().span(),
+        ));
+        assert_eq!(locate(&parsed.ast, 256, 0), None);
+        parsed.ast.get_mut(tree).position = position;
+        let TreeKind::Select(mut select) = parsed.ast.get(tree).kind else {
+            panic!()
+        };
+        let qualifier_position = parsed.ast.get(select.qualifier).position;
+        parsed.ast.get_mut(select.qualifier).position = position;
+        assert_eq!(locate(&parsed.ast, 256, 0), None);
+        parsed.ast.get_mut(select.qualifier).position = qualifier_position;
+        select.is_type_projection = true;
+        parsed.ast.get_mut(tree).kind = TreeKind::Select(select);
+        assert_eq!(locate(&parsed.ast, 256, 0), None);
+    }
 }

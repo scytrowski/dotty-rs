@@ -96,3 +96,26 @@ This does not certify that a recovered declaration is safe to type. Unrelated
 syntax errors and missing enclosing class closers remain unattributed. Preserve
 the original parse and diagnostic ordering; taking diagnostics from a driver
 clears existing provenance indices.
+
+`ParseResult::member_names` also retains exact tokens for ordinary identifier
+and dotted type-reference paths. `SourceMemberNames::type_name` takes a tree
+from that same parse and excludes qualifiers, comments and applied arguments
+from a selector's name. Qualifier segments have their own tokens. These ranges
+supply syntax evidence; semantic resolution remains a later operation. Synthetic
+nodes, `#` projection selectors and `this`/`super` paths have no entry here.
+
+```rust
+use dotty_core::{NameInterner, SourceId, SourceText, TreeKind};
+use dotty_lexer::ContextualScanner;
+use dotty_parser::parse_compilation_unit;
+
+let text = "class Use(value: model./* note */`Item`)";
+let parsed = parse_compilation_unit(SourceText::new(text)?, SourceId::from_index(7),
+    ContextualScanner::new(text)?, &mut NameInterner::new());
+assert!(parsed.diagnostics.is_empty());
+let (tree, _) = parsed.ast.iter().find(|(_, n)| matches!(n.kind, TreeKind::Select(_)))
+    .ok_or("expected the selected type")?;
+let token = parsed.member_names.type_name(tree).ok_or("expected a written name")?;
+assert_eq!(&text[token.start() as usize..token.end() as usize], "`Item`");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```

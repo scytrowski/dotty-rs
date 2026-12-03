@@ -79,12 +79,13 @@ fn constructor_type_queries_resolve_completed_formals_and_exact_class_targets() 
     }
     let index =
         crate::ResolvedMemberIndex::build(&sources, &Default::default(), &AstArena::new(), &store);
-    for (token, param, class) in [
-        ("Base", "seed", &model.classes()[0]),
-        ("`Base`", "first", &model.classes()[0]),
-        ("Peer", "next", &model.classes()[1]),
+    for (search, token, param, class) in [
+        ("Base", "Base", "seed", &model.classes()[0]),
+        ("`Base`", "`Base`", "first", &model.classes()[0]),
+        ("Peer", "Peer", "next", &model.classes()[1]),
+        ("demo.Peer", "Peer", "qualified", &model.classes()[1]),
     ] {
-        let start = text.find(token).unwrap() as u32;
+        let start = (text.find(search).unwrap() + search.len() - token.len()) as u32;
         let site = index.constructor_type_at(file.source(), start).unwrap();
         let source_param = index
             .symbol_at(file.source(), text.find(param).unwrap() as u32)
@@ -123,7 +124,7 @@ fn constructor_type_queries_resolve_completed_formals_and_exact_class_targets() 
                 .is_none()
         );
     }
-    for token in ["seed", "Int", "demo.Peer", "x: Base", "y: Base"] {
+    for token in ["seed", "Int", "demo.", "x: Base", "y: Base"] {
         let start = text.find(token).unwrap() as u32;
         for offset in start..start + token.len() as u32 {
             assert!(index.constructor_type_at(file.source(), offset).is_none());

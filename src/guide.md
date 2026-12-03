@@ -1951,14 +1951,14 @@ use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, So
 
 let provider = SourceId::from_index(7);
 let caller = SourceId::from_index(2);
-let text = "class Use(input: Item) { val field: Item = input; def id[U](x: U): U = x; def plain(i: Item): Item = i; def applied(b: Box[Item]): Box[Item] = b; def make(i: Item): Box[Item] = new Box[Item](i); def invoke(i: Item): Item = id[Item](i); def copy(i: Item): Item = { var saved: Item = i; saved } }";
+let text = "package model\nclass Use(input: Item) { val field: model.Item = input; def id[U](x: U): U = x; def plain(i: Item): Item = i; def applied(b: Box[Item]): Box[Item] = b; def make(i: Item): Box[Item] = new Box[Item](i); def invoke(i: Item): Item = id[Item](i); def copy(i: Item): Item = { var saved: model.Item = i; saved } }";
 let index = {
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
     let mut units = Vec::new();
     for (source, filename, input) in [(caller, "Use.scala", text),
-        (provider, "Model.scala", "class Item; class Box[T](val value: T)")] {
+        (provider, "Model.scala", "package model\nclass Item; class Box[T](val value: T)")] {
         let parsed = parse_source(source, input, Default::default())?.bind(&mut store.names);
         assert!(parsed.diagnostics.is_empty());
         units.push(parsed.name(filename, &mut store, &mut packages)?.into_classes(&store)?);
@@ -1997,12 +1997,13 @@ assert!(matches!(index.type_reference_at(caller, explicit).unwrap().role,
 let u_at = text.find("id[U]").unwrap() as u32 + 3;
 let parameter = index.type_parameter_at(caller, u_at).ok_or("missing U")?;
 assert_eq!(index.references_to(parameter.symbol).len(), 2);
-let field = text.find("field: Item").unwrap() as u32;
-let field_type = index.type_reference_at(caller, field + 7).unwrap();
+let field = text.find("field: model.Item").unwrap() as u32;
+let field_type = index.type_reference_at(caller, field + 13).unwrap();
+assert!(index.type_reference_at(caller, field + 7).is_none()); // package qualifier
 assert!(matches!(field_type.role, TypeReferenceRole::Field { field: id, .. }
     if id == index.symbol_at(caller, field).unwrap().symbol));
-let saved = text.find("saved: Item").unwrap() as u32;
-assert!(matches!(index.type_reference_at(caller, saved + 7).unwrap().role,
+let saved = text.find("saved: model.Item").unwrap() as u32;
+assert!(matches!(index.type_reference_at(caller, saved + 13).unwrap().role,
     TypeReferenceRole::Local { local, .. }
     if local == index.symbol_at(caller, saved).unwrap().symbol));
 # Ok::<(), Box<dyn std::error::Error>>(())
@@ -2016,13 +2017,17 @@ the contextual type still retains its original binder. Implicit default bounds
 have no written references. Parser name metadata preserves backticks and excludes
 variance markers and comments.
 
-The supported occurrence subset is unqualified named/applied types in completed
+The supported occurrence subset is unqualified and package-qualified named/applied types in completed
 method and single ordinary primary-constructor signatures, completed class-body
 field annotations, committed ordinary method-local `val`/`var` annotations, explicit class/method
 parameter bounds, and explicit arguments of authenticated checked method calls
 and primary allocations. Each annotation is captured atomically with a 64-level,
-256-node traversal budget and the existing owned-type projection limits. Qualified,
-aliased, higher-kinded or other unsupported syntax contributes no partial prefix.
+256-node traversal budget and the existing owned-type projection limits. Qualifier
+segments count against these budgets. For a package-qualified type, only the terminal
+class/trait token is projected; package names and dots have no occurrence. Exact
+parser metadata supplies the token, while the completed type supplies identity.
+Aliased, non-package, higher-kinded or other unsupported syntax contributes no
+partial prefix.
 Inferred arguments have no source tokens. Deferred or failed calls, including the
 `OverloadedTypeApplicationDeferred` boundary for standalone overloaded type
 applications without a value call, do not produce checked argument references. This does not change
