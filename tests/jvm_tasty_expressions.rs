@@ -479,3 +479,6 @@ mod int_alternative_call_arguments;
 
 #[path = "support/long_match_call_arguments.rs"]
 mod long_match_call_arguments;
+
+#[path = "support/floating_match_call_arguments.rs"]
+mod floating_match_call_arguments;
