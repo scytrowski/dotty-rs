@@ -896,4 +896,121 @@ mod tests {
         }
         assert_eq!(before, store.checkpoint());
     }
+    #[test]
+    fn floating_match_argument_audit_reuses_compact_one_and_two_slot_temporaries() {
+        use dotty_core::ast::{CaseDef, Ident, Literal, Match, Tree};
+        use dotty_core::names::{Name, Namespace};
+        for single in [true, false] {
+            let mut store = SemanticStore::new();
+            let definitions = Definitions::bootstrap(&mut store);
+            let Type::TypeRef {
+                target: TypeRefTarget::Symbol(class),
+                ..
+            } = store.types.get(definitions.int)
+            else {
+                panic!()
+            };
+            let class = *class;
+            let mut ast = AstArena::<Typed>::new();
+            let (selector, pattern, first, last) = {
+                let mut literal = |value: dotty_core::Constant| {
+                    let ty = store.types.alloc(Type::Constant(value.clone()));
+                    ast.alloc(Tree {
+                        kind: TreeKind::Literal(Literal { value }),
+                        position: None,
+                        ty,
+                    })
+                };
+                (
+                    literal(if single {
+                        dotty_core::Constant::FloatBits(0)
+                    } else {
+                        dotty_core::Constant::DoubleBits(0)
+                    }),
+                    literal(if single {
+                        dotty_core::Constant::FloatBits(1.0f32.to_bits())
+                    } else {
+                        dotty_core::Constant::DoubleBits(1.0f64.to_bits())
+                    }),
+                    literal(dotty_core::Constant::Int(1)),
+                    literal(dotty_core::Constant::Int(0)),
+                )
+            };
+            let wildcard = ast.alloc(Tree {
+                kind: TreeKind::Ident(Ident {
+                    name: Name::new(store.names.intern("_"), Namespace::Term),
+                    backquoted: false,
+                }),
+                position: None,
+                ty: if single {
+                    definitions.float
+                } else {
+                    definitions.double
+                },
+            });
+            let cases = [(pattern, first), (wildcard, last)].map(|(pattern, body)| {
+                let ty = ast.get(body).ty;
+                ast.alloc(Tree {
+                    kind: TreeKind::CaseDef(CaseDef {
+                        pattern,
+                        guard: None,
+                        body,
+                    }),
+                    position: None,
+                    ty,
+                })
+            });
+            let matched = ast.alloc(Tree {
+                kind: TreeKind::Match(Match {
+                    selector,
+                    cases: cases.to_vec(),
+                }),
+                position: None,
+                ty: definitions.int,
+            });
+            let pool = ConstantPool::from_entries(vec![]);
+            let code = [
+                if single { 0x0b } else { 0x0e },
+                if single { 0x44 } else { 0x48 },
+                if single { 0x23 } else { 0x27 },
+                if single { 0x0c } else { 0x0f },
+                if single { 0x95 } else { 0x97 },
+                0x9a,
+                0,
+                7,
+                0x04,
+                0xa7,
+                0,
+                4,
+                0x03,
+            ]
+            .repeat(2);
+            let before = store.checkpoint();
+            let mut audit = ArgumentAudit {
+                pool: &pool,
+                code: &code,
+                store: &store,
+                definitions: &definitions,
+                ast: &ast,
+                fields: &[],
+                class,
+                internal_name: "unused",
+                parameters: &[],
+                remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
+                next_local: 1,
+                max_locals: 1,
+            };
+            let mut pc = 0;
+            for expected_pc in [13, 26] {
+                assert_eq!(
+                    audit.take(matched, &JvmType::Int, &mut pc, 0),
+                    Ok(if single { 2 } else { 4 })
+                );
+                assert_eq!(pc, expected_pc);
+                assert_eq!(audit.next_local, 1);
+                assert_eq!(audit.max_locals, if single { 2 } else { 3 });
+            }
+            assert_eq!(before, store.checkpoint());
+        }
+    }
 }
