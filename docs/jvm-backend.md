@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Ordered multi-case Int matches in primitive call arguments follow
+[the multi-case argument contract](jvm-multi-int-match-call-arguments.md).
+
 Int-selector matches with a literal prefix and final wildcard in call arguments
 follow [the Int match argument contract](jvm-int-match-call-arguments.md).
 

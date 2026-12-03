@@ -1,5 +1,9 @@
 # Int-selector matches in primitive call arguments
 
+This document records the initial two-case increment. The
+[multi-case follow-up](jvm-multi-int-match-call-arguments.md) extends Int argument
+matches to ordered literal prefixes with optional guards and a final wildcard.
+
 Base main: `d9456e558031cbf8e198edfe36c8e84a9821b7fb`. Scala 3.9.0 reference
 revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0, JVM major 65.
 

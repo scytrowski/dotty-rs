@@ -59,11 +59,13 @@ impl ArgumentAudit<'_> {
             .try_get(argument)
             .ok_or("stale primitive argument")?;
         if let TreeKind::Match(matched) = &node.kind {
-            let [first, last] = matched.cases.as_slice() else {
-                return Err("match argument requires two primitive cases".into());
-            };
-            let mut cases = Vec::with_capacity(2);
-            for &case in [first, last] {
+            let count = matched.cases.len();
+            // Bound allocation before following externally supplied case IDs.
+            if count < 2 || count > self.remaining / 2 {
+                return Err("match argument has an unsupported or oversized case list".into());
+            }
+            let mut cases = Vec::with_capacity(count);
+            for &case in &matched.cases {
                 if self.remaining < 2 {
                     return Err("match argument exceeds the JVM audit limits".into());
                 }
@@ -86,7 +88,7 @@ impl ArgumentAudit<'_> {
                         Some(literal.value.clone())
                     }
                     TreeKind::Ident(ident)
-                        if cases.len() == 1
+                        if cases.len() + 1 == count
                             && !ident.backquoted
                             && ident.name.is_term()
                             && self.store.names.try_resolve(ident.name.text()) == Some("_") =>
@@ -95,7 +97,7 @@ impl ArgumentAudit<'_> {
                     }
                     _ => return Err("match argument has an unsupported pattern".into()),
                 };
-                if case.guard.is_some() && cases.len() == 1 {
+                if case.guard.is_some() && cases.len() + 1 == count {
                     return Err("match argument has a guarded final case".into());
                 }
                 cases.push((value, case.body, case.guard));
@@ -106,11 +108,19 @@ impl ArgumentAudit<'_> {
             } else {
                 JvmType::Boolean
             };
-            if let Some(last_pattern) = cases[1].0.as_ref()
-                && (!matches!((pattern, last_pattern), (dotty_core::Constant::Boolean(left), dotty_core::Constant::Boolean(right)) if left != right)
-                    || cases[0].2.is_some())
+            if selector_type == JvmType::Int {
+                if cases[count - 1].0.is_some()
+                    || cases[..count - 1].iter().any(|(value, _, _)|
+                        !matches!(value, Some(dotty_core::Constant::Int(_))))
+                {
+                    return Err("Int match argument requires literal prefixes and a final wildcard".into());
+                }
+            } else if count != 2
+                || cases[1].0.as_ref().is_some_and(|last_pattern|
+                    !matches!((pattern, last_pattern), (dotty_core::Constant::Boolean(left), dotty_core::Constant::Boolean(right)) if left != right)
+                        || cases[0].2.is_some())
             {
-                return Err("match argument is not exhaustive".into());
+                return Err("Boolean match argument is not a supported exhaustive pair".into());
             }
             let selector = self.take(matched.selector, &selector_type, pc, depth + 1)?;
             let slot = self.next_local;
@@ -132,41 +142,46 @@ impl ArgumentAudit<'_> {
                     "match selector slot",
                 )?;
             }
-            take_int_local(self.code, pc, slot)?;
-            // Preserve all signed Int bits and the encoder's exact push width,
-            // including ldc_w, using the existing canonical literal audit.
-            literal_call_argument::take_literal(self.pool, self.code, pc, pattern)?;
-            let branch_pc = *pc;
-            take_factory_call_opcode(self.code, pc, 0xa0, "match pattern if_icmpne")?;
-            let next = take_factory_branch_target(self.code, pc, branch_pc)?;
-            let guard_peak = if let Some(guard) = cases[0].2 {
-                let peak = self.take(guard, &JvmType::Boolean, pc, depth + 2)?;
-                let guard_pc = *pc;
-                take_factory_call_opcode(self.code, pc, 0x99, "match guard ifeq")?;
-                if take_factory_branch_target(self.code, pc, guard_pc)? != next {
-                    return Err("match guard differs from canonical fallback target".into());
+            let mut peak = selector.max(2);
+            let mut join = None;
+            for (pattern, body, guard) in &cases[..count - 1] {
+                take_int_local(self.code, pc, slot)?;
+                // Preserve all signed Int bits and the encoder's exact push width.
+                literal_call_argument::take_literal(
+                    self.pool,
+                    self.code,
+                    pc,
+                    pattern.as_ref().ok_or("match prefix is not a literal")?,
+                )?;
+                let branch_pc = *pc;
+                take_factory_call_opcode(self.code, pc, 0xa0, "match pattern if_icmpne")?;
+                let next = take_factory_branch_target(self.code, pc, branch_pc)?;
+                if let Some(guard) = guard {
+                    peak = peak.max(self.take(*guard, &JvmType::Boolean, pc, depth + 2)?);
+                    let guard_pc = *pc;
+                    take_factory_call_opcode(self.code, pc, 0x99, "match guard ifeq")?;
+                    if take_factory_branch_target(self.code, pc, guard_pc)? != next {
+                        return Err("match guard differs from canonical next-case target".into());
+                    }
                 }
-                peak
-            } else {
-                0
-            };
-            let first_peak = self.take_case_body(cases[0].1, expected, pc, depth + 2)?;
-            let goto_pc = *pc;
-            take_factory_call_opcode(self.code, pc, 0xa7, "match result goto")?;
-            let join = take_factory_branch_target(self.code, pc, goto_pc)?;
-            if next != *pc {
-                return Err("match next case differs from canonical target".into());
+                peak = peak.max(self.take_case_body(*body, expected, pc, depth + 2)?);
+                let goto_pc = *pc;
+                take_factory_call_opcode(self.code, pc, 0xa7, "match result goto")?;
+                let target = take_factory_branch_target(self.code, pc, goto_pc)?;
+                if join.is_some_and(|join| join != target) {
+                    return Err("match cases differ from canonical result join".into());
+                }
+                join = Some(target);
+                if next != *pc {
+                    return Err("match next case differs from canonical target".into());
+                }
             }
-            let last_peak = self.take_case_body(cases[1].1, expected, pc, depth + 2)?;
-            if join != *pc {
+            peak = peak.max(self.take_case_body(cases[count - 1].1, expected, pc, depth + 2)?);
+            if join != Some(*pc) {
                 return Err("match join differs from canonical target".into());
             }
             self.next_local = slot;
-            return Ok(selector
-                .max(2)
-                .max(guard_peak)
-                .max(first_peak)
-                .max(last_peak));
+            return Ok(peak);
         }
         if let TreeKind::Typed(ascription) = &node.kind {
             let category = match expected {

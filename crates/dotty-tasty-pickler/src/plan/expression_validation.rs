@@ -659,7 +659,8 @@ impl Validator<'_, '_> {
         }
         match (&source_node.kind, &typed_node.kind) {
             (TreeKind::Match(source_match), TreeKind::Match(typed_match))
-                if source_match.cases.len() == 2 && typed_match.cases.len() == 2 =>
+                if source_match.cases.len() >= 2
+                    && source_match.cases.len() == typed_match.cases.len() =>
             {
                 let selector = self.plan.typed_ast.try_get(typed_match.selector).ok_or(
                     PickleError::InvalidTypedTree {
@@ -675,6 +676,12 @@ impl Validator<'_, '_> {
                         tree: typed_match.selector,
                         ty: selector.ty,
                     })?;
+                if selector_type == self.plan.definitions.boolean && typed_match.cases.len() != 2 {
+                    return Err(
+                        self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
+                    );
+                }
+                let last = typed_match.cases.len() - 1;
                 self.primitive_call_argument_shape(
                     source_match.selector,
                     typed_match.selector,
@@ -733,14 +740,14 @@ impl Validator<'_, '_> {
                         (
                             TreeKind::Literal(_) | TreeKind::PhaseSpecific(UntypedNode::Number(_)),
                             TreeKind::Literal(literal),
-                        ) if ordinal == 0
+                        ) if ordinal < last
                             && selector_type == self.plan.definitions.int
                             && matches!(literal.value, Constant::Int(_)) =>
                         {
                             0
                         }
                         (TreeKind::Ident(source), TreeKind::Ident(typed))
-                            if ordinal == 1
+                            if ordinal == last
                                 && source.name == typed.name
                                 && !source.backquoted
                                 && !typed.backquoted
@@ -758,7 +765,7 @@ impl Validator<'_, '_> {
                     };
                     match (source_case.guard, typed_case.guard) {
                         (None, None) => coverage |= pattern_coverage,
-                        (Some(source_guard), Some(guard)) if ordinal == 0 => {
+                        (Some(source_guard), Some(guard)) if ordinal < last => {
                             self.primitive_call_argument_shape(
                                 source_guard,
                                 guard,
