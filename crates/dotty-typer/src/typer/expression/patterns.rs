@@ -4930,8 +4930,7 @@ package scala.util {
                     source: error_source,
                     tree_index,
                     actual,
-                    expected,
-                } if error_source == source
+                    expected, .. } if error_source == source
                     && tree_index == first_case_guard.index()
                     && actual == definitions.int
                     && expected == definitions.boolean

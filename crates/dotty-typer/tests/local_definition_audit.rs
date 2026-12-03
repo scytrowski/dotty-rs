@@ -3933,8 +3933,7 @@ fn source_expression_failure_rolls_back_module_before_successful_member_retry() 
             source: error_source,
             tree_index,
             actual,
-            expected,
-        } if error_source == source
+            expected, .. } if error_source == source
             && tree_index == rhs.index()
             && actual == definitions.boolean
             && expected == definitions.int

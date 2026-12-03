@@ -22635,6 +22635,7 @@ public final class ConditionalMutableCounterHarness {
                     tree_index,
                     actual,
                     expected,
+                    ..
                 }),
             ) => *source == INVALID_SOURCE_ID && *tree_index > 0 && actual != expected,
             (

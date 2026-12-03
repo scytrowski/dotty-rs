@@ -2397,6 +2397,7 @@ fn captures_acceptance_vi_prop_clear_before_rollback() {
                     tree_index,
                     actual,
                     expected,
+                    ..
                 } => {
                     assert_eq!(*error_source, source);
                     let (diagnostic_tree, diagnostic_node) = parsed_ast

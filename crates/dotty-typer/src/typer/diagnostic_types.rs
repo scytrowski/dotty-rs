@@ -86,6 +86,22 @@ impl TyperError {
         }
     }
 
+    pub(super) fn expected_type_mismatch(
+        store: &SemanticStore,
+        source: SourceId,
+        tree_index: u32,
+        actual: TypeId,
+        expected: TypeId,
+    ) -> Self {
+        Self::ExpectedExpressionTypeMismatch {
+            source,
+            tree_index,
+            actual,
+            expected,
+            types: Box::new(TypeMismatchTypes::capture(store, actual, expected)),
+        }
+    }
+
     pub(super) fn argument_type_mismatch(
         store: &SemanticStore,
         source: SourceId,

@@ -670,11 +670,14 @@ impl SourceTyper<'_> {
             }
             Ok(false) => self
                 .try_implicit_conversion(tree, typed, actual, expected, context, info_journal)?
-                .ok_or(TyperError::ExpectedExpressionTypeMismatch {
-                    source: self.source,
-                    tree_index: tree.index(),
-                    actual,
-                    expected,
+                .ok_or_else(|| {
+                    TyperError::expected_type_mismatch(
+                        self.store,
+                        self.source,
+                        tree.index(),
+                        actual,
+                        expected,
+                    )
                 }),
             Err(error) => Err(TyperError::ExpectedExpressionConformanceUnsupported {
                 source: self.source,

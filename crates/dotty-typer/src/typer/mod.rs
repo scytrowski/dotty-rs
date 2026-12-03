@@ -35443,7 +35443,7 @@ mod tests {
         assert_eq!(typer.source_typed_index().len(), source_mappings);
         assert!(matches!(
             typer.type_expression_expected(tree, context, definitions.boolean),
-            Err(TyperError::ExpectedExpressionTypeMismatch { source: error_source, tree_index, actual, expected })
+            Err(TyperError::ExpectedExpressionTypeMismatch { source: error_source, tree_index, actual, expected, .. })
                 if error_source == source && tree_index == tree.index()
                     && actual == definitions.int && expected == definitions.boolean
         ));
@@ -36348,12 +36348,13 @@ mod tests {
                     info_journal,
                     new_mappings,
                 )?);
-                Err(TyperError::ExpectedExpressionTypeMismatch {
+                Err(TyperError::expected_type_mismatch(
+                    typer.store(),
                     source,
-                    tree_index: rhs.index(),
-                    actual: definitions.int,
-                    expected: definitions.boolean,
-                })
+                    rhs.index(),
+                    definitions.int,
+                    definitions.boolean,
+                ))
             });
 
         assert!(matches!(
@@ -36821,8 +36822,7 @@ mod tests {
                 source: actual_source,
                 tree_index,
                 actual,
-                expected,
-            }) if actual_source == source
+                expected, .. }) if actual_source == source
                 && tree_index == falsehood_rhs.index()
                 && expected == true_type
                 && actual != definitions.boolean
@@ -37054,8 +37054,7 @@ mod tests {
                 source: actual_source,
                 tree_index,
                 actual,
-                expected,
-            }) if actual_source == source
+                expected, .. }) if actual_source == source
                 && tree_index == rhs.index()
                 && actual == definitions.int
                 && expected == definitions.boolean
@@ -41615,8 +41614,7 @@ mod tests {
                     source: error_source,
                     tree_index,
                     actual,
-                    expected,
-                } if error_source == source
+                    expected, .. } if error_source == source
                     && tree_index == rhs.index()
                     && expected == definitions.int
                 && actual != expected
@@ -41629,6 +41627,7 @@ mod tests {
                 tree_index,
                 actual: _,
                 expected,
+                ..
             } => (*error_source, *tree_index, *expected),
             other => panic!("unexpected complete-method result diagnostic: {other:?}"),
         };
@@ -41701,6 +41700,7 @@ mod tests {
                 tree_index,
                 actual,
                 expected,
+                ..
             } if actual != expected => (error_source, tree_index, expected),
             other => panic!("retry changed the complete-method diagnostic: {other:?}"),
         };

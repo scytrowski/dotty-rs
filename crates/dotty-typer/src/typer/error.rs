@@ -1913,6 +1913,9 @@ pub enum TyperError {
         actual: TypeId,
         /// Required semantic type identity in the caller’s type arena.
         expected: TypeId,
+        /// Owned evidence captured before rollback. A projection error records
+        /// an unavailable view without replacing the original mismatch.
+        types: Box<super::TypeMismatchTypes>,
     },
     /// The supported conformance relation cannot decide an expected-type comparison.
     ExpectedExpressionConformanceUnsupported {
