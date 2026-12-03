@@ -1180,4 +1180,159 @@ mod tests {
         assert_eq!(audit.max_locals, 1);
         assert_eq!(before, store.checkpoint());
     }
+    #[test]
+    fn guarded_typed_prefix_audit_uses_no_literal_comparison_and_reuses_slots() {
+        use dotty_core::ast::{CaseDef, Ident, Literal, Match, Tree, TypeTree, TypedExpr};
+        use dotty_core::names::{Name, Namespace};
+        for (constant, kind, selector_opcode, store_opcode, width) in [
+            (dotty_core::Constant::Int(0), JvmType::Int, 0x03, 0x3c, 1),
+            (
+                dotty_core::Constant::Boolean(false),
+                JvmType::Boolean,
+                0x03,
+                0x3c,
+                1,
+            ),
+            (dotty_core::Constant::Long(0), JvmType::Long, 0x09, 0x40, 2),
+            (
+                dotty_core::Constant::FloatBits(0),
+                JvmType::Float,
+                0x0b,
+                0x44,
+                1,
+            ),
+            (
+                dotty_core::Constant::DoubleBits(0),
+                JvmType::Double,
+                0x0e,
+                0x48,
+                2,
+            ),
+        ] {
+            let mut store = SemanticStore::new();
+            let definitions = Definitions::bootstrap(&mut store);
+            let Type::TypeRef {
+                target: TypeRefTarget::Symbol(class),
+                ..
+            } = store.types.get(definitions.int)
+            else {
+                panic!()
+            };
+            let class = *class;
+            let family = match kind {
+                JvmType::Int => definitions.int,
+                JvmType::Boolean => definitions.boolean,
+                JvmType::Long => definitions.long,
+                JvmType::Float => definitions.float,
+                JvmType::Double => definitions.double,
+                _ => unreachable!(),
+            };
+            let name = Name::new(store.names.intern("_"), Namespace::Term);
+            let mut ast = AstArena::<Typed>::new();
+            let (selector, guard, first, last) = {
+                let mut literal = |value: dotty_core::Constant| {
+                    let ty = store.types.alloc(Type::Constant(value.clone()));
+                    ast.alloc(Tree {
+                        kind: TreeKind::Literal(Literal { value }),
+                        position: None,
+                        ty,
+                    })
+                };
+                (
+                    literal(constant),
+                    literal(dotty_core::Constant::Boolean(false)),
+                    literal(dotty_core::Constant::Int(1)),
+                    literal(dotty_core::Constant::Int(0)),
+                )
+            };
+            let wildcard = ast.alloc(Tree {
+                kind: TreeKind::Ident(Ident {
+                    name,
+                    backquoted: false,
+                }),
+                position: None,
+                ty: family,
+            });
+            let tpt = ast.alloc(Tree {
+                kind: TreeKind::TypeTree(TypeTree),
+                position: None,
+                ty: family,
+            });
+            let pattern = ast.alloc(Tree {
+                kind: TreeKind::Typed(TypedExpr {
+                    expr: wildcard,
+                    tpt,
+                }),
+                position: None,
+                ty: family,
+            });
+            let fallback = ast.alloc(Tree {
+                kind: TreeKind::Ident(Ident {
+                    name,
+                    backquoted: false,
+                }),
+                position: None,
+                ty: family,
+            });
+            let cases = [(pattern, Some(guard), first), (fallback, None, last)].map(
+                |(pattern, guard, body)| {
+                    ast.alloc(Tree {
+                        kind: TreeKind::CaseDef(CaseDef {
+                            pattern,
+                            guard,
+                            body,
+                        }),
+                        position: None,
+                        ty: definitions.int,
+                    })
+                },
+            );
+            let matched = ast.alloc(Tree {
+                kind: TreeKind::Match(Match {
+                    selector,
+                    cases: cases.to_vec(),
+                }),
+                position: None,
+                ty: definitions.int,
+            });
+            let pool = ConstantPool::from_entries(vec![]);
+            let code = [
+                selector_opcode,
+                store_opcode,
+                0x03,
+                0x99,
+                0,
+                7,
+                0x04,
+                0xa7,
+                0,
+                4,
+                0x03,
+            ]
+            .repeat(2);
+            let before = store.checkpoint();
+            let mut audit = ArgumentAudit {
+                pool: &pool,
+                code: &code,
+                store: &store,
+                definitions: &definitions,
+                ast: &ast,
+                fields: &[],
+                class,
+                internal_name: "unused",
+                parameters: &[],
+                remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
+                next_local: 1,
+                max_locals: 1,
+            };
+            let mut pc = 0;
+            for expected in [11, 22] {
+                assert_eq!(audit.take(matched, &JvmType::Int, &mut pc, 0), Ok(width));
+                assert_eq!(pc, expected);
+                assert_eq!(audit.next_local, 1);
+                assert_eq!(audit.max_locals, 1 + width);
+            }
+            assert_eq!(before, store.checkpoint());
+        }
+    }
 }
