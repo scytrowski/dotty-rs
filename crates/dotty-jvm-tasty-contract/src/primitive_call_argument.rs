@@ -248,20 +248,24 @@ impl ArgumentAudit<'_> {
                     JvmType::Boolean
                 };
                 if selector_type != JvmType::Boolean {
-                if !cases[count - 1].0.is_empty()
-                    || cases[..count - 1].iter().any(|(values, _, _)|
-                        values.is_empty() || values.iter().any(|value|
-                            !matches!((pattern,value),(dotty_core::Constant::Int(_),dotty_core::Constant::Int(_)) | (dotty_core::Constant::Long(_),dotty_core::Constant::Long(_)) | (dotty_core::Constant::FloatBits(_),dotty_core::Constant::FloatBits(_)) | (dotty_core::Constant::DoubleBits(_),dotty_core::Constant::DoubleBits(_)))))
-                {
-                    return Err("numeric match argument requires same-family literal prefixes and a final wildcard".into());
+                    let prefixes_match=cases[..count-1].iter().all(|(values,_,_)| {
+                        !values.is_empty() && values.iter().all(|value| matches!(
+                            (pattern,value),
+                            (dotty_core::Constant::Int(_),dotty_core::Constant::Int(_))
+                            | (dotty_core::Constant::Long(_),dotty_core::Constant::Long(_))
+                            | (dotty_core::Constant::FloatBits(_),dotty_core::Constant::FloatBits(_))
+                            | (dotty_core::Constant::DoubleBits(_),dotty_core::Constant::DoubleBits(_))
+                        ))
+                    });
+                    if !cases[count-1].0.is_empty() || !prefixes_match {
+                        return Err("numeric match argument requires same-family literal prefixes and a final wildcard".into());
+                    }
+                } else if count != 2
+                    || cases[1].0.first().is_some_and(|last_pattern|
+                        !matches!((pattern,last_pattern),(dotty_core::Constant::Boolean(left),dotty_core::Constant::Boolean(right)) if left!=right)
+                        || cases[0].2.is_some()) {
+                    return Err("Boolean match argument is not a supported exhaustive pair".into());
                 }
-            } else if count != 2
-                || cases[1].0.first().is_some_and(|last_pattern|
-                    !matches!((pattern, last_pattern), (dotty_core::Constant::Boolean(left), dotty_core::Constant::Boolean(right)) if left != right)
-                        || cases[0].2.is_some())
-            {
-                return Err("Boolean match argument is not a supported exhaustive pair".into());
-            }
                 selector_type
             };
             if typed_fallback.is_some_and(|family| family != selector_type) {
@@ -1076,5 +1080,85 @@ mod tests {
             }
             assert_eq!(before, store.checkpoint());
         }
+    }
+    #[test]
+    fn typed_fallback_children_authenticate_family_and_charge_limits_before_lookup() {
+        use dotty_core::ast::{Ident, Tree, TypeTree, TypedExpr};
+        use dotty_core::names::{Name, Namespace};
+        let mut store = SemanticStore::new();
+        let definitions = Definitions::bootstrap(&mut store);
+        let Type::TypeRef {
+            target: TypeRefTarget::Symbol(class),
+            ..
+        } = store.types.get(definitions.int)
+        else {
+            panic!()
+        };
+        let class = *class;
+        let name = Name::new(store.names.intern("_"), Namespace::Term);
+        let mut ast = AstArena::<Typed>::new();
+        let mut patterns = Vec::new();
+        for (ty, expected) in [
+            (definitions.int, JvmType::Int),
+            (definitions.boolean, JvmType::Boolean),
+            (definitions.long, JvmType::Long),
+            (definitions.float, JvmType::Float),
+            (definitions.double, JvmType::Double),
+        ] {
+            let expr = ast.alloc(Tree {
+                kind: TreeKind::Ident(Ident {
+                    name,
+                    backquoted: false,
+                }),
+                position: None,
+                ty,
+            });
+            let tpt = ast.alloc(Tree {
+                kind: TreeKind::TypeTree(TypeTree),
+                position: None,
+                ty,
+            });
+            let pattern = ast.alloc(Tree {
+                kind: TreeKind::Typed(TypedExpr { expr, tpt }),
+                position: None,
+                ty,
+            });
+            patterns.push((pattern, expected));
+        }
+        let pool = ConstantPool::from_entries(vec![]);
+        let before = store.checkpoint();
+        let mut audit = ArgumentAudit {
+            pool: &pool,
+            code: &[],
+            store: &store,
+            definitions: &definitions,
+            ast: &ast,
+            fields: &[],
+            class,
+            internal_name: "unused",
+            parameters: &[],
+            remaining: 2,
+            next_local: 1,
+            max_locals: 1,
+        };
+        for (pattern, expected) in patterns {
+            audit.remaining = 2;
+            assert_eq!(audit.typed_fallback_family(pattern, 0), Ok(expected));
+            assert_eq!(audit.remaining, 0);
+        }
+        let empty = AstArena::<Typed>::new();
+        audit.ast = &empty;
+        let missing = ast.iter().next().unwrap().0;
+        for (remaining, depth) in [(1, 0), (2, dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT)] {
+            audit.remaining = remaining;
+            assert_eq!(
+                audit.typed_fallback_family(missing, depth),
+                Err("typed fallback exceeds the JVM audit limits".into())
+            );
+            assert_eq!(audit.remaining, remaining);
+        }
+        assert_eq!(audit.next_local, 1);
+        assert_eq!(audit.max_locals, 1);
+        assert_eq!(before, store.checkpoint());
     }
 }
