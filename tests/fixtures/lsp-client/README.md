@@ -329,7 +329,8 @@ a local `T` annotation to the shadowing method's type parameter and keeps its
 references distinct from the class parameter. Message rendering and protocol
 position conversion stay in this fixture.
 
-Written unqualified types now use `ResolvedMemberIndex::type_reference_at`.
+Written unqualified and package-qualified types use
+`ResolvedMemberIndex::type_reference_at`.
 Hover formats the retained applied type (`class Box[Item]`) without repeating
 resolution. Type parameters use `type_parameter_at` for canonical ownership,
 completed lower/upper bounds and exact declaration tokens, including backticks.
@@ -374,3 +375,15 @@ Repair clears the error; changing the receiver from `Box[Int, Boolean]` to
 `Box[Boolean, Int]` refreshes all field types. Both URI orders and UTF-8/UTF-16
 with CRLF and emoji run over the real stdio interface. This fixture remains
 integration-test infrastructure rather than a production LSP implementation.
+
+The qualified-type stdio regression checks complete nested annotations, explicit
+method and primary-allocation type arguments, and backquoted `Café` tokens.
+The terminal class token supplies hover, definition and references; package
+prefixes and dots supply none. The test runs both URI orders and UTF-8/UTF-16,
+including emoji, comments and CRLF. A missing local type removes the failed
+method's body occurrences while completed signatures and independent fields
+remain. A rejected explicit generic call contributes no argument occurrence.
+Repair restores the views, and editing a qualifier to a second package selects
+its same-named class instead of retaining the old target. This consumes existing
+`dotty` typing evidence and the parser's exact tokens without client-side name
+resolution. Allocation and parent names retain their existing query subsets.
