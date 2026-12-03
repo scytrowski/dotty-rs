@@ -2732,7 +2732,8 @@ source frontend; generic JVM class emission is outside this increment.
 The facade's `ResolvedMemberIndex::type_reference_at` projects canonical symbols,
 owners, exact token ranges, optional source targets, typed roles and owned
 `SourceType` values from completed signatures and committed call evidence.
-The supported syntax is unqualified or package-qualified named/nested applied types in method and
+The supported syntax includes unqualified or package-qualified named/nested
+applied types, unions, intersections and parentheses in method and
 single ordinary primary-constructor parameter signatures, method results,
 completed class-body field annotations and committed ordinary method-local
 annotations, explicit class/method type parameter bounds, and explicit checked method or
@@ -2740,6 +2741,16 @@ primary-allocation type arguments. This is a read-only projection of existing
 typing, not additional language acceptance. Unsupported annotations publish no
 partial prefix; each walk is limited to 64 levels and 256 syntax nodes alongside
 the existing owned-type budgets. Inferred arguments have no written occurrences.
+Written `|` and `&` must match the completed `Type::Or` or `Type::And` in
+source operand order; neither operator nor parentheses introduce a symbol.
+Already-checked parenthesized/compound explicit method arguments retain one
+original source/typed root. This does not extend the type relation: unsupported
+intersection conformance and bound checks retain their original typed causes.
+Explicit method and constructor bound-check failures have distinct stable codes
+and point at the complete written type argument when its original AST is
+available; absent or inconsistent ASTs yield no location. Completed signature
+occurrences survive body failure, while failed locals and applications publish
+no speculative occurrences.
 
 `type_parameter_at` retains completed bounds and canonical class/method ownership.
 Constructor-owned type parameter copies redirect navigation to the original
@@ -2841,7 +2852,7 @@ references, missing local types, rejected calls and a qualifier edit to another
 package in both URI orders and UTF-8/UTF-16. The pinned Scala 3.9.0 oracle at
 `777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
 artifacts, accepts four controls (all annotation/argument roles, Unicode types,
-a union outside this occurrence view, and the LSP source) and rejects missing
+a nested union, and the LSP source) and rejects missing
 types and a wrong explicit generic operand in both file orders: twelve checks.
 Scala source acceptance and the Rust projection/rollback assertions are separate
 evidence; this adds no source-language or generic JVM emission guarantee.
@@ -2912,3 +2923,34 @@ type-arity, value and ambiguity controls, in both source orders. Separate contro
 cover a monomorphic child competing with a generic base and a true generic override. This compiler
 check is not a claim of identical diagnostic wording; exact library ADTs and
 source ranges are asserted by focused and client tests.
+
+### Compound written type occurrences and clients
+
+`compound_types` checks constructor, method, result, field, local and bound
+annotations, checked explicit method and allocation arguments, nested
+applications, parentheses and repeated operands in both source orders. Each leaf
+retains its own type, canonical owner and role; the enclosing owned type keeps
+`Union`/`Intersection` structure. Source/semantic operator mismatches, swapped
+operands, missing types and exhausted shared traversal budgets publish no
+partial annotation. Parenthesized applied constructors retain the whole applied
+view at their constructor token.
+
+The sole-dependency `compound_type_api` compiler client exercises the same
+contracts after releasing the session arenas. It checks same-named decoys,
+shadowing method parameters, failed bodies, missing local types, a wrong explicit
+operand, unsupported intersection bound checks, repair and an annotation edit
+to another package. It does not interpret typed IDs across analysis revisions.
+The LSP stdio regression checks individual leaf definitions/references and
+structural hover values, a union-to-intersection edit, the two distinct
+unsupported-bound codes and full argument ranges, rollback and repair in both
+URI orders and UTF-8/UTF-16 with backquoted Unicode names, CRLF and emoji.
+
+A focused Scala 3.9.0 oracle run at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts, accepts six controls (annotation roles, bounds/explicit arguments,
+intersection conformance, compiler-client sources, LSP union sources and an LSP
+intersection edit) and rejects missing local types and a wrong explicit operand
+in both file orders: sixteen checks. Scala accepts the intersection-conformance
+control that Rust reports as typed unsupported behavior. Source acceptance is
+separate evidence from the Rust API identity, rollback and navigation assertions;
+this change adds no intersection-subtyping or generic JVM emission guarantee.

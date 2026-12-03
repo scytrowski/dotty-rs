@@ -120,6 +120,16 @@ final substitution. A failed enclosing operation restores this evidence along
 with the source mappings; no extra type application is inserted into an inferred
 positional call merely to retain its arguments.
 
+An explicit argument whose already-checked type is a union or intersection can
+be retained as one typed `TypeTree` at its original source root, including
+parentheses. Reification checks the matching `|` or `&` syntax and uses the
+existing type-normalization depth limit for parentheses. It does not infer a
+new type or extend subtyping. In particular, an unsupported intersection bound
+comparison remains `TyperError::ExplicitTypeArgumentBoundCheckUnsupported` or
+`TyperError::ConstructorTypeArgumentBoundCheckUnsupported`, with distinct
+`diagnostic_code()` values; it is not a bound violation. Failed enclosing
+operations remove the new type-tree mappings and instantiation evidence.
+
 For a recovered application, [`SourceTyper::type_application_function`] checks
 its completed function prefix without typing the unfinished operands or applying
 trailing contextual arguments as though the prefix were a standalone value.

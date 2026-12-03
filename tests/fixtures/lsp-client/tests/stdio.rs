@@ -5109,3 +5109,179 @@ fn qualified_type_navigation_tracks_exact_tokens_failed_bodies_and_same_named_pa
         }
     }
 }
+
+#[test]
+fn compound_type_navigation_tracks_leaves_structural_hover_and_failed_argument_edits() {
+    const OTHER: &str = "file:///decoy/Compound.scala";
+    let model = "package model\r\nclass `Café`\r\nclass B\r\nclass Box[T]";
+    let decoy = "package other\r\nclass `Café`\r\nclass B";
+    let lines = [
+        "package model",
+        "class Use(input: (model.`Café` | model.B)) {",
+        " val field: ((model.`Café` | model.B)) = input",
+        " def id[T](x: T): T = x",
+        " def nested(x: Box[(model.`Café` | model.B)]): Int = 1",
+        " def copy(x: (model.`Café` | model.B)): (model.`Café` | model.B) = { /* 😀 */ var local: (model.`Café` | model.B) = x; id[(model.`Café` | model.B)](local) }",
+        " def make(): Int = { new Box[(model.`Café` | model.B)](); 7 }",
+        "}",
+    ];
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Model.scala", "file:///second/Use.scala"),
+            ("file:///second/Model.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer, OTHER]);
+            let mut docs = [
+                (provider, model),
+                (consumer, "class Use {}"),
+                (OTHER, decoy),
+            ];
+            docs.sort_by_key(|(uri, _)| *uri);
+            for (uri, text) in docs {
+                client.open(uri, text);
+            }
+            let width = |s: &str| {
+                if enc == "utf-8" {
+                    s.len()
+                } else {
+                    s.encode_utf16().count()
+                }
+            };
+            let text = lines.join("\r\n");
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":7,"character":1}});
+            client.edit(consumer, 2, range(0, 0, "class Use {}".len()), &text);
+            client.diagnostics(consumer, 2, json!([]));
+            let name_len = width("`Café`");
+            let expected: Vec<_> = lines
+                .iter()
+                .enumerate()
+                .flat_map(|(row, line)| {
+                    line.match_indices("model.`Café`").map(move |(byte, _)| {
+                        let at = width(&line[..byte]) + 6;
+                        json!({"uri":consumer,"range":range(row,at,at+name_len)})
+                    })
+                })
+                .collect();
+            assert_eq!(client.references(provider, 1, 6, false), json!(expected));
+            assert_eq!(client.references(OTHER, 1, 6, false), json!([]));
+            for (row, line) in lines.iter().enumerate() {
+                for (byte, _) in line.match_indices("model.`Café`") {
+                    let at = width(&line[..byte]) + 6;
+                    assert_eq!(
+                        client.hover(consumer, row, at),
+                        json!({"contents":{"kind":"plaintext","value":"class Café"},"range":range(row,at,at+name_len)})
+                    );
+                    let definition = client.request("textDocument/definition", json!({"textDocument":{"uri":consumer},"position":{"line":row,"character":at}}));
+                    assert_eq!(definition[0]["targetUri"], provider);
+                    assert_eq!(
+                        definition[0]["originSelectionRange"],
+                        range(row, at, at + name_len)
+                    );
+                    assert_eq!(
+                        definition[0]["targetSelectionRange"],
+                        range(1, 6, 6 + name_len)
+                    );
+                }
+                for (byte, _) in line
+                    .char_indices()
+                    .filter(|(_, c)| matches!(c, '|' | '(' | ')'))
+                {
+                    let at = width(&line[..byte]);
+                    // Parentheses belonging to calls may have other semantic uses;
+                    // the explicit type wrappers themselves have no type symbol.
+                    if line[..byte]
+                        .rfind('[')
+                        .is_some_and(|open| !line[open..byte].contains(']'))
+                        || line[byte..].starts_with('|')
+                    {
+                        assert_eq!(client.hover(consumer, row, at), Value::Null);
+                        assert_eq!(client.request("textDocument/definition",json!({"textDocument":{"uri":consumer},"position":{"line":row,"character":at}})), Value::Null);
+                    }
+                }
+            }
+            let box_at = token_column(enc, lines[4], "Box[");
+            assert_eq!(
+                client.hover(consumer, 4, box_at)["contents"]["value"],
+                "class Box[(Café | B)]"
+            );
+            let local = token_column(enc, lines[5], "local:");
+            assert_eq!(
+                client.hover(consumer, 5, local)["contents"]["value"],
+                "local: (Café | B)"
+            );
+            let intersection = text.replace(
+                lines[4],
+                &lines[4].replace("model.`Café` | model.B", "other.`Café` & other.B"),
+            );
+            client.edit(consumer, 3, whole(), &intersection);
+            client.diagnostics(consumer, 3, json!([]));
+            assert_eq!(
+                client.hover(consumer, 4, box_at)["contents"]["value"],
+                "class Box[(Café & B)]"
+            );
+            let line = intersection.split("\r\n").nth(4).unwrap();
+            let at = token_column(enc, line, "other.`Café`") + 6;
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":consumer},"position":{"line":4,"character":at}}),
+            );
+            assert_eq!(definition[0]["targetUri"], OTHER);
+            assert_eq!(
+                client
+                    .references(OTHER, 1, 6, false)
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let op = token_column(enc, line, "&");
+            assert_eq!(client.hover(consumer, 4, op), Value::Null);
+            let unsupported = text
+                .replace(
+                    "id[(model.`Café` | model.B)]",
+                    "id[(model.`Café` & model.B)]",
+                )
+                .replace(
+                    "new Box[(model.`Café` | model.B)]",
+                    "new Box[(model.`Café` & model.B)]",
+                );
+            client.edit(consumer, 4, whole(), &unsupported);
+            let diagnostics: Vec<_> = [(5,"typer.explicit_type_argument_bound_check_unsupported"),(6,"typer.constructor_type_argument_bound_check_unsupported")].into_iter().map(|(row,code)| {
+                let line = unsupported.split("\r\n").nth(row).unwrap();
+                let byte = line.rfind("(model.`Café` & model.B)").unwrap();
+                let at = width(&line[..byte]);
+                json!({"range":range(row,at,at+width("(model.`Café` & model.B)")),"severity":1,"source":"dotty","code":code,"message":"Cannot check this type argument against its bound"})
+            }).collect();
+            client.diagnostics(consumer, 4, json!(diagnostics));
+            assert_eq!(client.hover(consumer, 5, local), Value::Null);
+            let call_leaf = width(&lines[5][..lines[5].rfind("model.`Café`").unwrap()]) + 6;
+            assert_eq!(client.hover(consumer, 5, call_leaf), Value::Null);
+            let field_leaf = token_column(enc, lines[2], "model.`Café`") + 6;
+            assert_eq!(
+                client.hover(consumer, 2, field_leaf)["contents"]["value"],
+                "class Café"
+            );
+            client.edit(consumer, 5, whole(), &text);
+            client.diagnostics(consumer, 5, json!([]));
+            assert_eq!(client.references(provider, 1, 6, false), json!(expected));
+            assert_eq!(client.references(OTHER, 1, 6, false), json!([]));
+            assert_eq!(
+                client.hover(consumer, 5, local)["contents"]["value"],
+                "local: (Café | B)"
+            );
+            let broken = text.replace(
+                "local: (model.`Café` | model.B)",
+                "local: (model.Missing | model.B)",
+            );
+            client.edit(consumer, 6, whole(), &broken);
+            let line = broken.split("\r\n").nth(5).unwrap();
+            let at = token_column(enc, line, "model.Missing");
+            client.diagnostics(consumer,6,json!([{"range":range(5,at,at+13),"severity":1,"source":"dotty","code":"typer.type_name_not_found","message":"Unknown type name"}]));
+            assert_eq!(client.hover(consumer, 5, local), Value::Null);
+            client.edit(consumer, 7, whole(), &text);
+            client.diagnostics(consumer, 7, json!([]));
+            assert_eq!(client.references(provider, 1, 6, false), json!(expected));
+            client.shutdown();
+        }
+    }
+}

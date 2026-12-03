@@ -387,3 +387,16 @@ Repair restores the views, and editing a qualifier to a second package selects
 its same-named class instead of retaining the old target. This consumes existing
 `dotty` typing evidence and the parser's exact tokens without client-side name
 resolution. Allocation and parent names retain their existing query subsets.
+
+The compound-type regression uses the same queries for parenthesized unions and
+intersections. Each written named operand has its own canonical target and exact
+token range; operators and type parentheses have no symbol. Hover on the enclosing
+applied constructor or value retains the structural type. The test edits an
+unused annotated parameter from a union to an intersection of same-named classes
+in another package, then checks definitions and references against that package.
+Unsupported intersection bound checks in explicit method and constructor arguments
+publish distinct codes and the complete written argument range, keeping completed
+signature occurrences while removing failed body evidence. Repair restores the
+views. Both URI orders, UTF-8/UTF-16, backquoted Unicode, CRLF and emoji run over
+stdio. This is coverage of public library contracts through a test client;
+it does not extend intersection subtyping or add a production server.

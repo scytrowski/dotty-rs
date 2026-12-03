@@ -117,7 +117,7 @@ fn qualified_backticked_utf8_type_names_keep_the_whole_written_token() {
 }
 
 #[test]
-fn unsupported_nested_shapes_discard_the_whole_qualified_annotation() {
+fn nested_qualified_union_annotations_keep_each_written_occurrence() {
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
@@ -137,9 +137,9 @@ fn unsupported_nested_shapes_discard_the_whole_qualified_annotation() {
         assert!(
             index
                 .type_reference_at(caller.source(), at as u32)
-                .is_none()
+                .is_some()
         );
-        assert!(index.symbol_at(caller.source(), at as u32).is_none());
+        assert!(index.symbol_at(caller.source(), at as u32).is_some());
     }
     assert!(
         index

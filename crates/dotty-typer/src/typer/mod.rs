@@ -1292,6 +1292,7 @@ mod tests {
     // so it can restore borrowed session state through private fields without
     // exposing a production mutable accessor.
     mod application_function;
+    mod compound_type_arguments;
     mod explicit_application;
     #[path = "generic_field_initializers.rs"]
     mod generic_field_initializers;

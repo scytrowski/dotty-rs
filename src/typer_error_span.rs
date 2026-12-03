@@ -20,14 +20,16 @@ enum ErrorSite {
 ///   explicit applications identify the offending argument value. Named argument
 ///   binding errors identify the written argument.
 /// - A type argument count mismatch identifies the explicit type application. A
-///   bound violation on explicit types identifies the type argument. For inferred
-///   types a bound violation identifies the call, and a conflicting named contextual
+///   bound violation or unsupported bound comparison on explicit types identifies
+///   the type argument. For inferred types a bound violation identifies the call,
+///   and a conflicting named contextual
 ///   argument identifies its value. Failed or ambiguous overload
 ///   selection, including a candidate with unsupported inference, identifies
 ///   the whole call. A deferred explicit overloaded type
 ///   application identifies its written function and type arguments.
-/// - Constructor bound violations identify the written type argument, or the
-///   whole call when the constructor arguments were inferred.
+/// - Constructor bound violations and unsupported bound comparisons identify
+///   the written type argument, or the whole call when the constructor arguments
+///   were inferred.
 /// - Expected expression type mismatches and unsupported conformance checks
 ///   identify the checked expression.
 ///   Local value type mismatches identify the initializer.
@@ -121,6 +123,12 @@ pub fn typer_error_span_with<'a>(
             tree_index,
             parameter_index,
             ..
+        }
+        | TyperError::ExplicitTypeArgumentBoundCheckUnsupported {
+            source,
+            tree_index,
+            parameter_index,
+            ..
         } => (
             source,
             tree_index,
@@ -129,6 +137,12 @@ pub fn typer_error_span_with<'a>(
             },
         ),
         TyperError::ConstructorTypeArgumentBoundViolation {
+            source,
+            tree_index,
+            parameter_index,
+            ..
+        }
+        | TyperError::ConstructorTypeArgumentBoundCheckUnsupported {
             source,
             tree_index,
             parameter_index,
@@ -288,6 +302,102 @@ mod tests {
         .into_session(&mut store.names);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         parsed.ast
+    }
+
+    #[test]
+    fn unsupported_explicit_bounds_need_the_original_method_or_constructor_argument() {
+        let source = SourceId::from_index(7);
+        let text = "class C { def run(): Int = { id[(A & B)](0); new Box[(A & B)](); 1 } }";
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut ast = parse_ast(text, source, &mut store);
+        let foreign = parse_ast(text, SourceId::from_index(8), &mut store);
+        let method = ast
+            .iter()
+            .find_map(|(id, n)| match &n.kind {
+                TreeKind::TypeApply(app) => Some((id, app.args[0])),
+                _ => None,
+            })
+            .unwrap();
+        let constructor = ast
+            .iter()
+            .find_map(|(id, n)| {
+                let TreeKind::Apply(app) = &n.kind else {
+                    return None;
+                };
+                let TreeKind::Select(select) = &ast.get(app.function).kind else {
+                    return None;
+                };
+                let TreeKind::New(new) = &ast.get(select.qualifier).kind else {
+                    return None;
+                };
+                let TreeKind::AppliedTypeTree(ty) = &ast.get(new.tpt).kind else {
+                    return None;
+                };
+                Some((id, ty.args[0]))
+            })
+            .unwrap();
+        for (is_constructor, (tree, argument)) in [(false, method), (true, constructor)] {
+            let error = |tree_index, parameter_index| {
+                let error = Box::new(crate::typer::TypeRelationError::UnsupportedType {
+                    found: defs.int,
+                    expected: defs.boolean,
+                });
+                if is_constructor {
+                    TyperError::ConstructorTypeArgumentBoundCheckUnsupported {
+                        source,
+                        tree_index,
+                        parameter_index,
+                        constructor: defs.object_class,
+                        argument: defs.int,
+                        bound: defs.boolean,
+                        error,
+                    }
+                } else {
+                    TyperError::ExplicitTypeArgumentBoundCheckUnsupported {
+                        source,
+                        tree_index,
+                        parameter_index,
+                        argument: defs.int,
+                        bound: defs.boolean,
+                        error,
+                    }
+                }
+            };
+            let position = ast.get(argument).position.unwrap();
+            let r = position.span().range();
+            assert_eq!(&text[r.start() as usize..r.end() as usize], "(A & B)");
+            assert_eq!(
+                typer_error_span(&error(tree.index(), 0), &ast),
+                Some(position)
+            );
+            for (tree_index, ordinal) in [(tree.index(), 1), (argument.index(), 0), (u32::MAX, 0)] {
+                assert_eq!(typer_error_span(&error(tree_index, ordinal), &ast), None);
+            }
+            for available in [None, Some(&foreign)] {
+                let report =
+                    crate::ReportedTyperError::from_typer(error(tree.index(), 0), |_| available);
+                assert_eq!(report.source(), Some(source));
+                assert_eq!(report.location(), None);
+                assert_eq!(
+                    report.render().message,
+                    "Cannot check this type argument against its bound"
+                );
+                assert!(matches!(
+                    report.error(),
+                    TyperError::ExplicitTypeArgumentBoundCheckUnsupported {
+                        parameter_index: 0,
+                        ..
+                    } | TyperError::ConstructorTypeArgumentBoundCheckUnsupported {
+                        parameter_index: 0,
+                        ..
+                    }
+                ));
+            }
+            ast.get_mut(argument).position = None;
+            assert_eq!(typer_error_span(&error(tree.index(), 0), &ast), None);
+            ast.get_mut(argument).position = Some(position);
+        }
     }
 
     #[test]

@@ -386,6 +386,38 @@ impl Walk<'_> {
         }
         let origin = node.position.filter(|p| p.source() == self.file.source())?;
         match (&node.kind, self.store.types.try_get(ty)?) {
+            (TreeKind::PhaseSpecific(crate::core::UntypedNode::Parens(parens)), _) => {
+                let inner = parens.inner;
+                annotation_child_range(self.file.ast(), origin, inner)?;
+                // A parenthesized applied constructor still displays the whole
+                // application at its written constructor token.
+                self.visit(inner, ty, display, depth + 1, out)
+            }
+            (
+                TreeKind::PhaseSpecific(crate::core::UntypedNode::InfixOp(infix)),
+                Type::Or { left, right } | Type::And { left, right },
+            ) if display.is_none() => {
+                if self.remaining < 2
+                    || !infix.op.is_type()
+                    || !matches!(
+                        (
+                            self.store.names.try_resolve(infix.op.text()),
+                            self.store.types.try_get(ty)?
+                        ),
+                        (Some("|"), Type::Or { .. }) | (Some("&"), Type::And { .. })
+                    )
+                {
+                    return None;
+                }
+                let (left_tree, right_tree, left, right) = (infix.left, infix.right, *left, *right);
+                let left_range = annotation_child_range(self.file.ast(), origin, left_tree)?;
+                let right_range = annotation_child_range(self.file.ast(), origin, right_tree)?;
+                if left_range.end() >= right_range.start() {
+                    return None;
+                }
+                self.visit(left_tree, left, None, depth + 1, out)?;
+                self.visit(right_tree, right, None, depth + 1, out)
+            }
             (
                 TreeKind::Select(select),
                 Type::TypeRef {
@@ -506,6 +538,22 @@ impl Walk<'_> {
             _ => None,
         }
     }
+}
+
+fn annotation_child_range(
+    ast: &AstArena<Untyped>,
+    parent: SourceSpan,
+    child: TreeId<Untyped>,
+) -> Option<crate::core::TextRange> {
+    let range = ast
+        .try_get(child)?
+        .position
+        .filter(|p| p.source() == parent.source())?
+        .span()
+        .range();
+    let parent = parent.span().range();
+    (!range.is_empty() && parent.start() <= range.start() && range.end() <= parent.end())
+        .then_some(range)
 }
 
 // Validate the original syntax path and its exact recorded terminal token.
@@ -677,6 +725,93 @@ pub(crate) fn constructor_arguments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compound_annotations_require_matching_semantic_shape_and_share_wrapper_budgets() {
+        let source = SourceId::from_index(7);
+        let mut store = SemanticStore::new();
+        let defs = crate::core::Definitions::bootstrap(&mut store);
+        let mut packages = crate::core::Packages::new();
+        let file = crate::parse_source(
+            source,
+            "class A; class B; class Use { def f(x: (A | B)): Int = 1 }",
+            Default::default(),
+        )
+        .unwrap()
+        .bind(&mut store.names)
+        .name("Use.scala", &mut store, &mut packages)
+        .unwrap()
+        .into_classes(&store)
+        .unwrap();
+        let method = file.classes()[2].methods().next().unwrap().symbol;
+        let ty = crate::typer::SourceTyper::new(
+            file.ast(),
+            source,
+            file.index(),
+            &mut store,
+            defs,
+            &packages,
+        )
+        .complete_symbol(method)
+        .unwrap();
+        let Type::Method(method_type) = store.types.get(ty) else {
+            panic!()
+        };
+        let ty = method_type.params[0].ty;
+        let Type::Or { left, right } = *store.types.get(ty) else {
+            panic!()
+        };
+        let tree = file
+            .ast()
+            .iter()
+            .find(|(_, n)| {
+                matches!(
+                    n.kind,
+                    TreeKind::PhaseSpecific(crate::core::UntypedNode::Parens(_))
+                )
+            })
+            .unwrap()
+            .0;
+        let mismatched = store.types.alloc(Type::And { left, right });
+        let swapped = store.types.alloc(Type::Or {
+            left: right,
+            right: left,
+        });
+        let checkpoint = store.checkpoint();
+        let missing = store.types.alloc(Type::NoType);
+        store.rollback_to(checkpoint);
+        let targets = HashMap::new();
+        let parameters = crate::source_type_parameters::TypeParameters::default();
+        let role = TypeReferenceRole::MethodResult { method };
+        assert_eq!(
+            capture_annotation(&file, &targets, &store, tree, ty, role, &parameters)
+                .unwrap()
+                .len(),
+            2
+        );
+        for rejected in [mismatched, swapped, missing] {
+            assert_eq!(
+                capture_annotation(&file, &targets, &store, tree, rejected, role, &parameters),
+                None
+            );
+        }
+        for (remaining, depth, accepted) in
+            [(4, 0, true), (3, 0, false), (4, 61, true), (4, 62, false)]
+        {
+            let mut walk = Walk {
+                file: &file,
+                targets: &targets,
+                store: &store,
+                remaining,
+                role,
+                parameters: &parameters,
+            };
+            assert_eq!(
+                walk.visit(tree, ty, None, depth, &mut Vec::new()).is_some(),
+                accepted
+            );
+        }
+    }
 
     #[test]
     fn dotted_name_requires_original_positions_syntax_metadata_and_traversal_budget() {
