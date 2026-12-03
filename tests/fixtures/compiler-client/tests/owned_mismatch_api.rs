@@ -238,3 +238,215 @@ fn applied_type_evidence_keeps_the_canonical_constructor_and_each_literal_argume
         }
     }
 }
+
+#[derive(Clone, Copy)]
+enum ComparedLeaf {
+    Named(&'static str),
+    Int(i32),
+}
+
+fn assert_leaf(view: &Result<dotty::SourceType, dotty::SourceTypeError>, expected: ComparedLeaf) {
+    let view = view.as_ref().unwrap();
+    match expected {
+        ComparedLeaf::Named(name) => assert_eq!(view.as_named().unwrap().name.as_ref(), name),
+        ComparedLeaf::Int(value) => assert_eq!(literal(view), &dotty::SourceLiteral::Int(value)),
+    }
+}
+
+#[test]
+fn specialized_errors_keep_owned_types_exact_sites_and_independent_calls_through_repair() {
+    use ComparedLeaf::{Int, Named};
+    let model = "package model\nclass Ops { def value(): Int = 7 }";
+    for (body, result, repair, code, actual, expected) in [
+        (
+            "if «1» then 1 else 0",
+            "Int",
+            "if flag then 1 else 0",
+            "typer.if_condition_type_mismatch",
+            Named("Int"),
+            Named("Boolean"),
+        ),
+        (
+            "while «1» do ()",
+            "Unit",
+            "while false do ()",
+            "typer.while_condition_type_mismatch",
+            Named("Int"),
+            Named("Boolean"),
+        ),
+        (
+            "return «false»",
+            "Int",
+            "return 7",
+            "typer.return_expression_type_mismatch",
+            Named("Boolean"),
+            Named("Int"),
+        ),
+        (
+            "«return»",
+            "Int",
+            "return 7",
+            "typer.return_expression_type_mismatch",
+            Named("Unit"),
+            Named("Int"),
+        ),
+        (
+            "return «2»",
+            "1",
+            "return 1",
+            "typer.return_expression_type_mismatch",
+            Int(2),
+            Int(1),
+        ),
+        (
+            "{ val n: 1 = «2»; 7 }",
+            "Int",
+            "{ val n: 1 = 1; 7 }",
+            "typer.local_value_type_mismatch",
+            Int(2),
+            Int(1),
+        ),
+        (
+            "{ var n: Int = «false»; 7 }",
+            "Int",
+            "{ var n: Int = 1; 7 }",
+            "typer.local_value_type_mismatch",
+            Named("Boolean"),
+            Named("Int"),
+        ),
+        (
+            "{ var n: 1 = 1; n = «2»; 7 }",
+            "Int",
+            "{ var n: 1 = 1; n = 1; 7 }",
+            "typer.expected_expression_type_mismatch",
+            Int(2),
+            Int(1),
+        ),
+    ] {
+        let caller = |body: &str| {
+            format!(
+                "package model\nclass Use {{ def bad(o: Ops, flag: Boolean): {result} = {{ /* 😀 */ {body} }}; def good(o: Ops): Int = o.value() }}"
+            )
+        };
+        let marked = caller(body);
+        let (before, tail) = marked.split_once('«').unwrap();
+        let (selected, after) = tail.split_once('»').unwrap();
+        let text = format!("{before}{selected}{after}");
+        for reverse in [false, true] {
+            let (index, _, errors, preparation, _) = analyze(model, &text, reverse);
+            assert!(preparation.is_empty());
+            let [diagnostic] = errors.as_slice() else {
+                panic!("{errors:?}")
+            };
+            assert_eq!(diagnostic.phase, dotty::SemanticPhase::ClassBody);
+            let dotty::SemanticIssue::Typing(report) = &diagnostic.issue else {
+                panic!()
+            };
+            assert_eq!(report.code(), Some(code));
+            assert_eq!(report.source(), Some(USE));
+            assert_eq!(
+                report.class(),
+                Some(
+                    index
+                        .symbol_at(USE, text.find("Use").unwrap() as u32)
+                        .unwrap()
+                        .symbol
+                )
+            );
+            assert_eq!(
+                report.member(),
+                Some(
+                    index
+                        .symbol_at(USE, text.find("bad(").unwrap() as u32)
+                        .unwrap()
+                        .symbol
+                )
+            );
+            let location = report.location().unwrap();
+            assert_eq!(location.source(), USE);
+            let span = location.span().range();
+            assert_eq!(
+                (span.start() as usize, span.end() as usize),
+                (before.len(), before.len() + selected.len())
+            );
+            let owned = report.mismatched_types().unwrap().clone();
+            assert_leaf(&owned.actual, actual);
+            assert_leaf(&owned.expected, expected);
+            let unlocated = dotty::SourceDiagnostic::from_typer(report.error(), |_| None);
+            assert_eq!(unlocated.code, Some(code));
+            assert_eq!(unlocated.location, None);
+            assert!(
+                index
+                    .call_at(USE, text.find("o.value()").unwrap() as u32 + 2)
+                    .is_some()
+            );
+            if let Some(local) = text.find("n:") {
+                assert!(
+                    index.symbol_at(USE, local as u32).is_none(),
+                    "failed body publishes no checked local"
+                );
+            }
+            drop(errors);
+            assert_leaf(&owned.actual, actual);
+            assert_leaf(&owned.expected, expected);
+            let repaired = caller(repair);
+            let (fixed, _, errors, preparation, _) = analyze(model, &repaired, reverse);
+            assert!(
+                preparation.is_empty() && errors.is_empty(),
+                "{preparation:?}, {errors:?}"
+            );
+            assert!(
+                fixed
+                    .call_at(USE, repaired.find("o.value()").unwrap() as u32 + 2)
+                    .is_some()
+            );
+            assert_leaf(&owned.actual, actual);
+            assert_leaf(&owned.expected, expected);
+        }
+    }
+}
+
+#[test]
+fn local_applied_comparison_keeps_canonical_provider_identity_and_survives_annotation_repair() {
+    let model = "package model\nclass Box[T]; class Ops { def value(): Int = 7 }";
+    let caller = "package model\nclass Use { def bad(b: Box[2]): Int = { val n: Box[1] = b; 7 }; def good(o: Ops): Int = o.value() }";
+    for reverse in [false, true] {
+        let (index, _, errors, preparation, _) = analyze(model, caller, reverse);
+        assert!(preparation.is_empty());
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        let dotty::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        assert_eq!(report.code(), Some("typer.local_value_type_mismatch"));
+        let owned = report.mismatched_types().unwrap().clone();
+        let canonical = index
+            .symbol_at(OPS, model.find("Box[").unwrap() as u32)
+            .unwrap()
+            .symbol;
+        drop(errors);
+        for (view, value) in [(&owned.actual, 2), (&owned.expected, 1)] {
+            let dotty::SourceTypeKind::Applied {
+                constructor,
+                arguments,
+            } = &view.as_ref().unwrap().kind
+            else {
+                panic!()
+            };
+            assert_eq!(constructor.as_named().unwrap().symbol, canonical);
+            assert_eq!(arguments.len(), 1);
+            assert_eq!(literal(&arguments[0]), &dotty::SourceLiteral::Int(value));
+        }
+        let repaired = caller.replace("b: Box[2]", "b: Box[1]");
+        let (_, _, errors, preparation, _) = analyze(model, &repaired, reverse);
+        assert!(
+            preparation.is_empty() && errors.is_empty(),
+            "{preparation:?}, {errors:?}"
+        );
+        let dotty::SourceTypeKind::Applied { arguments, .. } = &owned.actual.unwrap().kind else {
+            panic!()
+        };
+        assert_eq!(literal(&arguments[0]), &dotty::SourceLiteral::Int(2));
+    }
+}
