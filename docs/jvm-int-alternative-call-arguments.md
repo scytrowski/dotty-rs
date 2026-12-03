@@ -1,5 +1,9 @@
 # Int literal alternatives in primitive call arguments
 
+This document records the Int-alternative increment. The
+[Long-selector follow-up](jvm-long-match-call-arguments.md) extends the same
+bounded argument path with 64-bit selectors and two-slot temporaries.
+
 Base main: `07708b1989f519876c9d4260b3c012e15b68b18f`. Reference Scala 3.9.0
 revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0, JVM major 65.
 
