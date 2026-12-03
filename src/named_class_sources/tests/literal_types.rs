@@ -181,3 +181,102 @@ fn a_literal_mismatch_keeps_the_error_and_completed_signature_but_no_failed_call
         );
     }
 }
+
+#[test]
+fn nested_literal_arguments_keep_named_occurrences_without_fabricated_literal_symbols() {
+    let provider = "package model\nclass Item; class Box[T](val value: T)";
+    let caller = "package model\nclass Use(input: Box[1]) { val field: Box[1] = input; def accept(box: Box[1], value: 1 | Item): Box[1] = { val local: Box[1] = box; local }; def generic[T](x: T): Int = 1; def invoke(): Int = generic[1](1); def make(): Box[1] = new Box[1](1); def bound[T <: Box[1]](value: T): Int = 1; def by(value: => (1 | Item), values: Box[true]*): Int = 1 }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values(provider, caller, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceId::from_index(2);
+        let boxed = index
+            .symbol_at(
+                SourceId::from_index(7),
+                provider.find("Box[").unwrap() as u32,
+            )
+            .unwrap()
+            .symbol;
+        let mut roles = Vec::new();
+        for (byte, _) in caller.match_indices("Box[") {
+            let reference = index
+                .type_reference_at(source, byte as u32)
+                .expect("missing Box with literal argument");
+            assert_eq!(reference.symbol, boxed);
+            let SourceTypeKind::Applied { arguments, .. } = &reference.ty.kind else {
+                panic!()
+            };
+            assert!(matches!(arguments[0].kind, SourceTypeKind::Literal(_)));
+            roles.push(reference.role);
+        }
+        assert_eq!(
+            index.references_to(boxed).len(),
+            caller.matches("Box[").count()
+        );
+        assert!(
+            roles
+                .iter()
+                .any(|r| matches!(r, crate::TypeReferenceRole::ConstructorParameter { .. }))
+        );
+        assert!(
+            roles
+                .iter()
+                .any(|r| matches!(r, crate::TypeReferenceRole::Field { .. }))
+        );
+        assert!(
+            roles
+                .iter()
+                .any(|r| matches!(r, crate::TypeReferenceRole::Local { .. }))
+        );
+        assert!(
+            roles
+                .iter()
+                .any(|r| matches!(r, crate::TypeReferenceRole::UpperBound { .. }))
+        );
+        assert!(
+            roles
+                .iter()
+                .any(|r| matches!(r, crate::TypeReferenceRole::MethodParameter { .. }))
+        );
+        for (byte, _) in caller.match_indices("[1]") {
+            assert!(index.symbol_at(source, byte as u32 + 1).is_none());
+            assert!(index.type_reference_at(source, byte as u32 + 1).is_none());
+        }
+        let make_at = caller.find("new Box[1](1)").unwrap() as u32 + 4;
+        let help = index
+            .primary_constructor_signature_at(source, make_at + "Box[1](".len() as u32)
+            .unwrap();
+        assert_eq!(
+            help.parameters[0].ty.kind,
+            SourceTypeKind::Literal(SourceLiteral::Int(1))
+        );
+        let generic = caller.find("generic[1]").unwrap() as u32;
+        assert_eq!(
+            index
+                .call_instantiation_at(source, generic)
+                .unwrap()
+                .type_arguments[0]
+                .kind,
+            SourceTypeKind::Literal(SourceLiteral::Int(1))
+        );
+    }
+}
+
+#[test]
+fn function_tuple_and_union_components_do_not_lose_named_siblings_of_literals() {
+    let text = "package model\nclass Use { def f(fun: (1 | A) => B, pair: (true, A), nested: Box[1 | B]): Int = 1 }";
+    for reverse in [false, true] {
+        let (index, errors) = super::function_tuple_types::check_shapes(text, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        for (byte, _) in text.match_indices('A').chain(text.match_indices('B')) {
+            let reference = index
+                .type_reference_at(SourceId::from_index(2), byte as u32)
+                .expect("missing named sibling of a literal");
+            assert_eq!(reference.target.unwrap().source, SourceId::from_index(7));
+            assert!(matches!(
+                reference.role,
+                crate::TypeReferenceRole::MethodParameter { .. }
+            ));
+        }
+    }
+}

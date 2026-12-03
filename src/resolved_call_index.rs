@@ -774,7 +774,9 @@ impl ResolvedMemberIndex {
     /// require the canonical parameter marker and matching method varargs flag;
     /// their components use the method binder's contextual element type. `=>`
     /// and `*` have no symbol occurrence. Unsupported syntax suppresses the
-    /// complete annotation.
+    /// complete annotation. Literal singleton components retain surrounding
+    /// named occurrences after exact payload validation, but have no symbol,
+    /// definition or reference occurrence of their own.
     /// Field annotations require only a completed canonical signature; local
     /// annotations additionally require the original committed source/typed/local
     /// binding from a successful method. Rolled-back members and locals in field
