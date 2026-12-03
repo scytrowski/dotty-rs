@@ -18,7 +18,7 @@ enum ApplicationFunctionShape {
     },
 }
 
-// Defer the two type descriptions until the entire overload set fails. These IDs
+// Defer descriptions and owned type evidence until the overload set fails. These IDs
 // are consumed inside the same typing transaction, before the caller can roll it back.
 enum CandidateFailure {
     Known(OverloadRejection),
@@ -46,6 +46,7 @@ impl CandidateFailure {
                 expected,
                 actual_description: diagnostic_types::type_description(store, actual),
                 expected_description: diagnostic_types::type_description(store, expected),
+                types: Box::new(TypeMismatchTypes::capture(store, actual, expected)),
             },
         }
     }
@@ -1787,6 +1788,7 @@ impl SourceTyper<'_> {
                     expected,
                     actual_description,
                     expected_description,
+                    types,
                     ..
                 }) => {
                     candidate.rejection = Some(OverloadRejection::ArgumentNonConformance {
@@ -1801,6 +1803,7 @@ impl SourceTyper<'_> {
                             .unwrap_or(argument_index),
                         actual_description,
                         expected_description,
+                        types,
                         actual,
                         expected,
                     });
@@ -2458,5 +2461,52 @@ fn overload_arity_rejection(method: &MethodType, actual: usize) -> Option<usize>
         }
         Some(_) => None,
         None => (actual != method.params.len()).then_some(method.params.len()),
+    }
+}
+
+#[cfg(test)]
+mod retained_type_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_rejections_keep_literal_types_after_slot_reuse() {
+        use dotty_core::{Constant, SourceLiteral, SourceTypeKind};
+        let reason = {
+            let mut store = SemanticStore::new();
+            let _defs = Definitions::bootstrap(&mut store);
+            let expected = store.types.alloc(Type::Constant(Constant::Int(1)));
+            let checkpoint = store.checkpoint();
+            let actual = store.types.alloc(Type::Constant(Constant::Int(3)));
+            let reason = CandidateFailure::Mismatch {
+                written: 2,
+                formal: 1,
+                actual,
+                expected,
+            }
+            .retain(&store);
+            store.rollback_to(checkpoint);
+            assert_eq!(
+                store.types.alloc(Type::Constant(Constant::Boolean(false))),
+                actual
+            );
+            reason
+        };
+        let OverloadRejection::ArgumentNonConformance {
+            argument_index: 2,
+            parameter_index: 1,
+            types,
+            ..
+        } = reason
+        else {
+            panic!()
+        };
+        assert_eq!(
+            types.actual.unwrap().kind,
+            SourceTypeKind::Literal(SourceLiteral::Int(3))
+        );
+        assert_eq!(
+            types.expected.unwrap().kind,
+            SourceTypeKind::Literal(SourceLiteral::Int(1))
+        );
     }
 }

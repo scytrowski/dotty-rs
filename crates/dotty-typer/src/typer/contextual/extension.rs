@@ -500,6 +500,11 @@ impl SourceTyper<'_> {
                         ),
                         actual: argument.widened_type,
                         expected: *formal,
+                        types: Box::new(crate::TypeMismatchTypes::capture(
+                            self.store,
+                            argument.widened_type,
+                            *formal,
+                        )),
                     });
                 }
             }

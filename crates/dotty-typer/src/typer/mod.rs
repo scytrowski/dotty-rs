@@ -113,6 +113,8 @@ pub enum OverloadRejection {
         actual: TypeId,
         /// Required semantic type identity in the caller’s type arena.
         expected: TypeId,
+        /// Owned evidence captured while this candidate's types are live.
+        types: Box<TypeMismatchTypes>,
     },
     /// A written argument cannot bind to this candidate's clause.
     NamedArgument {

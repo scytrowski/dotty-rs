@@ -442,3 +442,48 @@ fn expected_type_evidence_survives_failed_field_and_method_attempts() {
         );
     }
 }
+
+#[test]
+fn every_rejected_overload_retains_its_own_literal_comparison_after_the_session() {
+    let provider =
+        "class Ops { def pick(a: 1, b: Int): Int = 1; def pick(a: 2, b: Boolean): Int = 1 }";
+    let caller = "class Use { def bad(o: Ops): Int = o.pick(3,0); def good(): Int = 7 }";
+    for reverse in [false, true] {
+        let (_, errors) = check_values(provider, caller, reverse);
+        let [diagnostic] = errors.as_slice() else {
+            panic!("{errors:?}")
+        };
+        let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+            panic!()
+        };
+        let crate::typer::TyperError::OverloadApplicationNoApplicable { candidates, .. } =
+            report.error()
+        else {
+            panic!()
+        };
+        assert_eq!(candidates.len(), 2);
+        for ((_, reason), expected) in candidates.iter().zip([1, 2]) {
+            let crate::typer::OverloadRejection::ArgumentNonConformance {
+                argument_index: 0,
+                types,
+                ..
+            } = reason
+            else {
+                panic!("{reason:?}")
+            };
+            assert_eq!(
+                types.actual.as_ref().unwrap().kind,
+                SourceTypeKind::Literal(SourceLiteral::Int(3))
+            );
+            assert_eq!(
+                types.expected.as_ref().unwrap().kind,
+                SourceTypeKind::Literal(SourceLiteral::Int(expected))
+            );
+        }
+        let range = report.location().unwrap().span().range();
+        assert_eq!(
+            &caller[range.start() as usize..range.end() as usize],
+            "o.pick(3,0)"
+        );
+    }
+}
