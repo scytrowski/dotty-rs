@@ -4814,7 +4814,7 @@ fn validate_primitive_sibling_call_code(
                 .map(|next| end.max(next))
         })
         .ok_or_else(|| "primitive local layout overflows".to_owned())?;
-    if code.max_locals != locals || !code.exception_table.is_empty() {
+    if !code.exception_table.is_empty() {
         return Err(
             "primitive caller has an invalid stack/local layout or exception metadata".into(),
         );
@@ -4891,6 +4891,8 @@ fn validate_primitive_sibling_call_code(
         class: proof.metadata.identity().symbol(),
         internal_name: proof.internal_name(),
         remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
+        next_local: locals,
+        max_locals: locals,
     };
     let mut stack = 1u16;
     let mut peak = 1u16;
@@ -4898,8 +4900,8 @@ fn validate_primitive_sibling_call_code(
         peak = peak.max(stack + operands.take(argument, expected, &mut pc, 0)?);
         stack += u16::from(expected.slot_width());
     }
-    if code.max_stack != peak {
-        return Err("primitive caller has an invalid operand stack bound".into());
+    if code.max_stack != peak || code.max_locals != operands.max_locals {
+        return Err("primitive caller has an invalid operand stack/local bound".into());
     }
     let index = take_factory_call_operand(code.code, &mut pc, 0xb6, "invokevirtual")?;
     let Some(ConstantPoolEntry::Methodref {

@@ -112,7 +112,7 @@ new nested calls remain excluded.
 If arguments produce exact Int/Boolean/Long/Float/Double values; their conditions
 and branches recursively use the bounded operand subset, including nested If.
 Both branches retain the callee's exact category; widening, boxing, local returns
-and general Block/Match/local/nested-call arguments are excluded. Existing IF
+and general Block/local/nested-call arguments and other Match shapes are excluded. Existing IF
 projection is reused, with canonical callee parameter types even for singleton
 results. The conditional audit checks both targets and uses max(condition peak,
 then peak, else peak), including the receiver and earlier arguments at each join.
@@ -134,6 +134,18 @@ conditions/branches, including conditions of all five primitive call categories.
 The relative stack peak is max(left peak, 1 + right peak), with receiver/earlier
 arguments accounted for by the enclosing call. Other Int bitwise/shift operators,
 Long operators, conversions and new call/receiver shapes remain excluded.
+
+Exhaustive Boolean matches may also supply primitive call arguments. Exactly two
+unguarded literal cases must cover true and false, in either source order. The
+selector and primitive bodies compose with existing bounded operands, including
+nested matches; the parser's empty-statements case-body wrapper is accepted only
+at that boundary. Original MATCH/CASEDEF patterns and order remain in TASTy.
+The JVM audit authenticates the selector store/load, exact case/join targets and
+peak stack, then checks the local-slot high-water mark: nested bodies reserve
+another slot, nested selectors release theirs before the outer reservation, and
+sequential arguments reuse slots. Guards, binders, alternatives, wildcards,
+non-Boolean selectors and general blocks/locals/returns/nested calls in arguments
+remain excluded. See the Boolean match argument contract in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators

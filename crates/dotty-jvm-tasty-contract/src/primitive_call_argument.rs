@@ -15,9 +15,34 @@ pub(super) struct ArgumentAudit<'a> {
     pub internal_name: &'a str,
     pub parameters: &'a [JvmParameterLocal],
     pub remaining: usize,
+    // The local layout contains only this/formals in this bounded call shape.
+    // Match selectors reserve one slot after evaluating their selector, release
+    // it after both bodies, and retain the high-water mark across sibling arms.
+    pub next_local: u16,
+    pub max_locals: u16,
 }
 
 impl ArgumentAudit<'_> {
+    fn take_case_body(
+        &mut self,
+        body: TreeId<Typed>,
+        expected: &JvmType,
+        pc: &mut usize,
+        depth: usize,
+    ) -> Result<u16, String> {
+        if let Some(TreeKind::Block(block)) = self.ast.try_get(body).map(|n| &n.kind) {
+            if !block.stats.is_empty()
+                || depth > dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT
+                || self.remaining == 0
+            {
+                return Err("unsupported or oversized match argument body".into());
+            }
+            self.remaining -= 1;
+            return self.take(block.expr, expected, pc, depth + 1);
+        }
+        self.take(body, expected, pc, depth)
+    }
+
     pub fn take(
         &mut self,
         argument: TreeId<Typed>,
@@ -33,6 +58,79 @@ impl ArgumentAudit<'_> {
             .ast
             .try_get(argument)
             .ok_or("stale primitive argument")?;
+        if let TreeKind::Match(matched) = &node.kind {
+            let [first, last] = matched.cases.as_slice() else {
+                return Err("match argument requires two Boolean cases".into());
+            };
+            let mut cases = Vec::with_capacity(2);
+            for &case in [first, last] {
+                if self.remaining < 2 {
+                    return Err("match argument exceeds the JVM audit limits".into());
+                }
+                self.remaining -= 2;
+                let Some(TreeKind::CaseDef(case)) = self.ast.try_get(case).map(|n| &n.kind) else {
+                    return Err("match argument has no canonical case".into());
+                };
+                let Some(TreeKind::Literal(literal)) =
+                    self.ast.try_get(case.pattern).map(|n| &n.kind)
+                else {
+                    return Err("match argument has no Boolean literal pattern".into());
+                };
+                let dotty_core::Constant::Boolean(value) = literal.value else {
+                    return Err("match argument has a non-Boolean pattern".into());
+                };
+                if case.guard.is_some() {
+                    return Err("match argument has a guard".into());
+                }
+                cases.push((value, case.body));
+            }
+            if cases[0].0 == cases[1].0 {
+                return Err("match argument is not exhaustive".into());
+            }
+            let selector = self.take(matched.selector, &JvmType::Boolean, pc, depth + 1)?;
+            let slot = self.next_local;
+            self.next_local = slot.checked_add(1).ok_or("match argument local overflow")?;
+            self.max_locals = self.max_locals.max(self.next_local);
+            if slot <= 3 {
+                take_factory_call_opcode(
+                    self.code,
+                    pc,
+                    0x3b + slot as u8,
+                    "match selector istore",
+                )?;
+            } else {
+                take_factory_call_opcode(self.code, pc, 0x36, "match selector istore")?;
+                take_factory_call_opcode(
+                    self.code,
+                    pc,
+                    u8::try_from(slot).map_err(|_| "match selector slot exceeds bounded layout")?,
+                    "match selector slot",
+                )?;
+            }
+            take_int_local(self.code, pc, slot)?;
+            take_factory_call_opcode(
+                self.code,
+                pc,
+                if cases[0].0 { 0x04 } else { 0x03 },
+                "match pattern constant",
+            )?;
+            let branch_pc = *pc;
+            take_factory_call_opcode(self.code, pc, 0xa0, "match pattern if_icmpne")?;
+            let next = take_factory_branch_target(self.code, pc, branch_pc)?;
+            let first_peak = self.take_case_body(cases[0].1, expected, pc, depth + 2)?;
+            let goto_pc = *pc;
+            take_factory_call_opcode(self.code, pc, 0xa7, "match result goto")?;
+            let join = take_factory_branch_target(self.code, pc, goto_pc)?;
+            if next != *pc {
+                return Err("match next case differs from canonical target".into());
+            }
+            let last_peak = self.take_case_body(cases[1].1, expected, pc, depth + 2)?;
+            if join != *pc {
+                return Err("match join differs from canonical target".into());
+            }
+            self.next_local = slot;
+            return Ok(selector.max(2).max(first_peak).max(last_peak));
+        }
         if let TreeKind::Typed(ascription) = &node.kind {
             let category = match expected {
                 JvmType::Int => self.definitions.int,
@@ -429,6 +527,8 @@ mod tests {
                 internal_name: "unused",
                 parameters: &[],
                 remaining,
+                next_local: 1,
+                max_locals: 1,
             };
             let mut pc = 0;
             assert_eq!(
@@ -437,6 +537,77 @@ mod tests {
             );
             assert_eq!(pc, 0);
             assert_eq!(before, store.checkpoint());
+        }
+    }
+
+    #[test]
+    fn match_argument_audit_reuses_selector_slot_between_operands() {
+        use dotty_core::ast::{CaseDef, Literal, Match, Tree};
+        let mut store = SemanticStore::new();
+        let definitions = Definitions::bootstrap(&mut store);
+        let Type::TypeRef {
+            target: dotty_core::TypeRefTarget::Symbol(class),
+            ..
+        } = store.types.get(definitions.int)
+        else {
+            panic!()
+        };
+        let class = *class;
+        let mut ast = AstArena::<Typed>::new();
+        let mut literal = |value: dotty_core::Constant| {
+            let ty = store.types.alloc(Type::Constant(value.clone()));
+            ast.alloc(Tree {
+                kind: TreeKind::Literal(Literal { value }),
+                position: None,
+                ty,
+            })
+        };
+        let selector = literal(dotty_core::Constant::Boolean(true));
+        let first = literal(dotty_core::Constant::Int(0));
+        let last = literal(dotty_core::Constant::Int(1));
+        let false_pattern = literal(dotty_core::Constant::Boolean(false));
+        let cases = [(selector, first), (false_pattern, last)].map(|(pattern, body)| {
+            let ty = ast.get(body).ty;
+            ast.alloc(Tree {
+                kind: TreeKind::CaseDef(CaseDef {
+                    pattern,
+                    guard: None,
+                    body,
+                }),
+                position: None,
+                ty,
+            })
+        });
+        let matched = ast.alloc(Tree {
+            kind: TreeKind::Match(Match {
+                selector,
+                cases: cases.to_vec(),
+            }),
+            position: None,
+            ty: definitions.int,
+        });
+        let pool = ConstantPool::from_entries(vec![]);
+        let code = [0x04, 0x3e, 0x1d, 0x04, 0xa0, 0, 7, 0x03, 0xa7, 0, 4, 0x04].repeat(2);
+        let mut audit = ArgumentAudit {
+            pool: &pool,
+            code: &code,
+            store: &store,
+            definitions: &definitions,
+            ast: &ast,
+            fields: &[],
+            class,
+            internal_name: "unused",
+            parameters: &[],
+            remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
+            next_local: 3,
+            max_locals: 3,
+        };
+        let mut pc = 0;
+        for expected_pc in [12, 24] {
+            assert_eq!(audit.take(matched, &JvmType::Int, &mut pc, 0), Ok(2));
+            assert_eq!(pc, expected_pc);
+            assert_eq!(audit.next_local, 3);
+            assert_eq!(audit.max_locals, 4);
         }
     }
 }

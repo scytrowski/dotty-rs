@@ -658,6 +658,107 @@ impl Validator<'_, '_> {
             return Err(PickleError::RepeatedExpression { tree: typed });
         }
         match (&source_node.kind, &typed_node.kind) {
+            (TreeKind::Match(source_match), TreeKind::Match(typed_match))
+                if source_match.cases.len() == 2 && typed_match.cases.len() == 2 =>
+            {
+                self.primitive_call_argument_shape(
+                    source_match.selector,
+                    typed_match.selector,
+                    method,
+                    self.plan.definitions.boolean,
+                    depth + 1,
+                    seen,
+                )?;
+                let mut coverage = 0;
+                for (&source_case, &typed_case) in source_match.cases.iter().zip(&typed_match.cases)
+                {
+                    self.charge(2)?;
+                    if !seen.insert(typed_case) {
+                        return Err(PickleError::RepeatedExpression { tree: typed_case });
+                    }
+                    let source_case = self.source_tree(source_case)?;
+                    let typed_case = self
+                        .plan
+                        .typed_ast
+                        .try_get(typed_case)
+                        .ok_or(PickleError::InvalidTypedTree { tree: typed_case })?;
+                    let (TreeKind::CaseDef(source_case), TreeKind::CaseDef(typed_case)) =
+                        (&source_case.kind, &typed_case.kind)
+                    else {
+                        return Err(self
+                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
+                    };
+                    if !seen.insert(typed_case.pattern) {
+                        return Err(PickleError::RepeatedExpression {
+                            tree: typed_case.pattern,
+                        });
+                    }
+                    let source_pattern = self.source_tree(source_case.pattern)?;
+                    let typed_pattern = self.plan.typed_ast.try_get(typed_case.pattern).ok_or(
+                        PickleError::InvalidTypedTree {
+                            tree: typed_case.pattern,
+                        },
+                    )?;
+                    let (TreeKind::Literal(source_literal), TreeKind::Literal(typed_literal)) =
+                        (&source_pattern.kind, &typed_pattern.kind)
+                    else {
+                        return Err(self
+                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
+                    };
+                    let Constant::Boolean(value) = typed_literal.value else {
+                        return Err(self
+                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
+                    };
+                    if source_case.guard.is_some()
+                        || typed_case.guard.is_some()
+                        || source_literal.value != typed_literal.value
+                    {
+                        return Err(self
+                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
+                    }
+                    coverage |= if value { 2 } else { 1 };
+                    // The parser preserves a case body as an empty-statements
+                    // Block. Admit that wrapper only here, never general blocks
+                    // or declarations in argument positions.
+                    let source_body = self.source_tree(source_case.body)?;
+                    let typed_body = self.plan.typed_ast.try_get(typed_case.body).ok_or(
+                        PickleError::InvalidTypedTree {
+                            tree: typed_case.body,
+                        },
+                    )?;
+                    let (source_body, typed_body, body_depth) =
+                        match (&source_body.kind, &typed_body.kind) {
+                            (TreeKind::Block(s), TreeKind::Block(t))
+                                if s.stats.is_empty() && t.stats.is_empty() =>
+                            {
+                                self.charge(1)?;
+                                if !seen.insert(typed_case.body) {
+                                    return Err(PickleError::RepeatedExpression {
+                                        tree: typed_case.body,
+                                    });
+                                }
+                                (s.expr, t.expr, depth + 3)
+                            }
+                            _ => (source_case.body, typed_case.body, depth + 2),
+                        };
+                    self.primitive_call_argument_shape(
+                        source_body,
+                        typed_body,
+                        method,
+                        value_type,
+                        body_depth,
+                        seen,
+                    )?;
+                }
+                if coverage != 3 {
+                    return Err(
+                        self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
+                    );
+                }
+                // Ordinary match validation below authenticates all bindings,
+                // spans, singleton types, joins and canonical selector identity.
+                Ok(())
+            }
             (TreeKind::Typed(source_value), TreeKind::Typed(typed_value)) => self
                 .primitive_call_argument_shape(
                     source_value.expr,
@@ -1061,10 +1162,12 @@ impl Validator<'_, '_> {
                         if p.definitions.boolean_primitive_operator_ids().is_some_and(|ops| ops.unary_not == *symbol)));
             let conditional = matches!(typed.kind, TreeKind::If(_));
             let ascribed = matches!(typed.kind, TreeKind::Typed(_));
+            let matched = matches!(typed.kind, TreeKind::Match(_));
             let ty = if matches!(typed.kind, TreeKind::Apply(_))
                 || boolean_not
                 || conditional
                 || ascribed
+                || matched
             {
                 let expected = signature
                     .params
@@ -1075,7 +1178,7 @@ impl Validator<'_, '_> {
                     })?
                     .ty;
                 if ![p.definitions.int, p.definitions.boolean].contains(&expected)
-                    && !((conditional || ascribed)
+                    && !((conditional || ascribed || matched)
                         && [
                             p.definitions.long,
                             p.definitions.float,

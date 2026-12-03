@@ -461,3 +461,6 @@ mod ascribed_call_arguments;
 
 #[path = "support/int_mask_call_arguments.rs"]
 mod int_mask_call_arguments;
+
+#[path = "support/boolean_match_call_arguments.rs"]
+mod boolean_match_call_arguments;
