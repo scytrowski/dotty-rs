@@ -832,6 +832,10 @@ mod tests {
             actual: defs.boolean,
             expected: defs.int,
             actual_description: "Boolean".into(),
+            types: Box::new(crate::typer::TypeMismatchTypes {
+                actual: Err(crate::core::SourceTypeError::Unavailable(defs.boolean)),
+                expected: Err(crate::core::SourceTypeError::Unavailable(defs.int)),
+            }),
             expected_description: "Int".into(),
         };
         let error = mismatch(call.index(), 0);

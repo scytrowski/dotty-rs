@@ -96,7 +96,7 @@ fn inherited_constructor_checks_the_argument_against_the_outer_base_view() {
     assert!(
         matches!(&error, TyperError::ApplicationArgumentTypeMismatch {
             source: site, tree_index, argument_index: 0, actual, expected,
-            actual_description, expected_description
+            actual_description, expected_description, ..
         } if (*site, *tree_index, *actual, *expected) == (source, call.index(), defs.boolean, defs.int)
             && actual_description.as_ref() == "Boolean" && expected_description.as_ref() == "Int"),
         "{error:?}"
