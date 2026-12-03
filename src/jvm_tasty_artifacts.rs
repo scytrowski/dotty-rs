@@ -253,18 +253,21 @@ pub fn emit_paired_jvm_tasty_class(
 /// operand evaluation and canonical Int identity, including in conditions. Both arms preserve
 /// the callee's canonical category; widening, boxing, local returns and general
 /// Block/local/nested-call arguments and other Match shapes remain excluded.
-/// Exhaustive Boolean match arguments support exactly two unguarded literal
-/// cases covering true and false in either order, with bounded selectors/bodies
-/// and nested matches. MATCH and ordered CASEDEF nodes remain in TASTy; the JVM
-/// audit checks selector temporary slots, their reuse and exact stack/local bounds.
-/// Guards, binders, alternatives and wildcards in arguments remain unsupported.
+/// Boolean match arguments support two opposite unguarded literal cases, or
+/// a Boolean literal with an optional guard and a final unguarded plain wildcard.
+/// Bounded selectors, guards and bodies may contain nested matches. A guard runs
+/// only after its pattern matches; a false guard and a pattern mismatch reach the
+/// same fallback. TASTy retains original patterns/order/guards; the JVM audit
+/// checks selector slots, both fallback branches, joins and stack/local bounds.
+/// Guarded literal pairs without a wildcard, guarded final wildcards, extra cases,
+/// binders, alternatives and typed patterns remain unsupported in arguments.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val mask: Int = 255;
-///       def send(x: Double,target: Sink): Double = target.accept((((mask & 1) != 0) match {case true => (x: Double); case false => -0.0d}): Double)}";
+///       def send(x: Double,target: Sink): Double = target.accept(((true: Boolean) match {case true if (mask & 1) != 0 => (x: Double); case _ => -0.0d}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

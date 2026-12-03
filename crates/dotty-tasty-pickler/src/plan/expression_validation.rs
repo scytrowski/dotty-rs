@@ -670,7 +670,11 @@ impl Validator<'_, '_> {
                     seen,
                 )?;
                 let mut coverage = 0;
-                for (&source_case, &typed_case) in source_match.cases.iter().zip(&typed_match.cases)
+                for (ordinal, (&source_case, &typed_case)) in source_match
+                    .cases
+                    .iter()
+                    .zip(&typed_match.cases)
+                    .enumerate()
                 {
                     self.charge(2)?;
                     if !seen.insert(typed_case) {
@@ -699,24 +703,54 @@ impl Validator<'_, '_> {
                             tree: typed_case.pattern,
                         },
                     )?;
-                    let (TreeKind::Literal(source_literal), TreeKind::Literal(typed_literal)) =
-                        (&source_pattern.kind, &typed_pattern.kind)
-                    else {
-                        return Err(self
-                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
+                    let pattern_coverage = match (&source_pattern.kind, &typed_pattern.kind) {
+                        (TreeKind::Literal(source_literal), TreeKind::Literal(typed_literal))
+                            if source_literal.value == typed_literal.value =>
+                        {
+                            let Constant::Boolean(value) = typed_literal.value else {
+                                return Err(self.unsupported(
+                                    UnsupportedFeature::BodyExpression,
+                                    Some(method.symbol),
+                                ));
+                            };
+                            if value { 2 } else { 1 }
+                        }
+                        (TreeKind::Ident(source), TreeKind::Ident(typed))
+                            if ordinal == 1
+                                && source.name == typed.name
+                                && !source.backquoted
+                                && !typed.backquoted
+                                && typed.name.is_term()
+                                && self.name_text(typed.name.text())? == "_" =>
+                        {
+                            3
+                        }
+                        _ => {
+                            return Err(self.unsupported(
+                                UnsupportedFeature::BodyExpression,
+                                Some(method.symbol),
+                            ));
+                        }
                     };
-                    let Constant::Boolean(value) = typed_literal.value else {
-                        return Err(self
-                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
-                    };
-                    if source_case.guard.is_some()
-                        || typed_case.guard.is_some()
-                        || source_literal.value != typed_literal.value
-                    {
-                        return Err(self
-                            .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
+                    match (source_case.guard, typed_case.guard) {
+                        (None, None) => coverage |= pattern_coverage,
+                        (Some(source_guard), Some(guard)) if ordinal == 0 => {
+                            self.primitive_call_argument_shape(
+                                source_guard,
+                                guard,
+                                method,
+                                self.plan.definitions.boolean,
+                                depth + 2,
+                                seen,
+                            )?;
+                        }
+                        _ => {
+                            return Err(self.unsupported(
+                                UnsupportedFeature::BodyExpression,
+                                Some(method.symbol),
+                            ));
+                        }
                     }
-                    coverage |= if value { 2 } else { 1 };
                     // The parser preserves a case body as an empty-statements
                     // Block. Admit that wrapper only here, never general blocks
                     // or declarations in argument positions.

@@ -46,6 +46,7 @@ fn forms(ty: &str) -> Vec<String> {
         format!("({SIMPLE}):{ty}"),
         "flag match {case true => (other match {case false => x;case true => this.seed});case false => x}".into(),
         "(flag match {case true => other;case false => !other}) match {case false => this.seed;case true => x}".into(),
+        "flag match {case true => x;case _ => this.seed}".into(),
     ]
 }
 
@@ -321,7 +322,6 @@ fn boolean_match_arguments_preserve_call_results_determinism_and_explicit_exclus
         "flag match {case true => x;case false if other => this.seed}",
         "flag match {case n @ true => x;case false => this.seed}",
         "flag match {case true | false => x}",
-        "flag match {case true => x;case _ => this.seed}",
         "x match {case 0 => x;case _ => this.seed}",
         "flag match {case true => {val saved:Int=x;saved};case false => this.seed}",
         "flag match {case true => return x;case false => this.seed}",
