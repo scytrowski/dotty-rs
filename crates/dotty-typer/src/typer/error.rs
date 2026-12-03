@@ -1978,10 +1978,13 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
+        /// Owned comparison evidence moved from the condition check before rollback.
+        /// Projection failures do not replace this mismatch or erase the other side.
+        types: Box<super::TypeMismatchTypes>,
     },
     /// The supported relation cannot decide if-condition conformance.
     IfConditionConformanceUnsupported {
@@ -2037,10 +2040,13 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
+        /// Owned comparison evidence moved from the condition check before rollback.
+        /// Projection failures do not replace this mismatch or erase the other side.
+        types: Box<super::TypeMismatchTypes>,
     },
     /// The supported relation cannot decide while-condition conformance.
     WhileConditionConformanceUnsupported {

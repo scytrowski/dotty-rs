@@ -1946,7 +1946,7 @@ fn conditional_reference_selection_controls_record_scala_and_rust_outcomes() {
     }
     let invalid_reason = |source_id, tree_index, kind: &str| match kind {
         "non-Boolean-condition" => format!(
-            "IfConditionTypeMismatch {{ source: SourceId({source_id}), tree_index: {tree_index}, actual: TypeId(5), expected: TypeId(8) }}"
+            "IfConditionTypeMismatch {{ source: SourceId({source_id}), tree_index: {tree_index}, actual: TypeId(5), expected: TypeId(8), types: TypeMismatchTypes {{ actual: Ok(SourceType {{ ty: TypeId(5), kind: Named(SourceNamedType {{ ty: TypeId(5), symbol: SymbolId(4), name: \"Int\" }}) }}), expected: Ok(SourceType {{ ty: TypeId(8), kind: Named(SourceNamedType {{ ty: TypeId(8), symbol: SymbolId(7), name: \"Boolean\" }}) }}) }} }}"
         ),
         "wrong-branch-type" => format!(
             "LocalValueTypeMismatch {{ source: SourceId({source_id}), tree_index: {tree_index}, actual: TypeId(106), expected: TypeId(102) }}"

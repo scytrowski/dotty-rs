@@ -51,15 +51,17 @@ impl TypeMismatchTypes {
 }
 
 impl TyperError {
-    /// Borrows retained type evidence for a direct argument or expected-expression
-    /// mismatch. No arena access, formatting or allocation occurs. An overload
+    /// Borrows retained evidence for direct argument, expected-expression, or
+    /// if/while condition mismatches. No arena access, formatting or allocation occurs. An overload
     /// failure has no unique comparison: inspect its candidates and call
     /// [`super::OverloadRejection::mismatched_types`] instead. Other variants
     /// return `None`; projection errors inside the pair remain observable.
     pub fn mismatched_types(&self) -> Option<&TypeMismatchTypes> {
         match self {
             Self::ApplicationArgumentTypeMismatch { types, .. }
-            | Self::ExpectedExpressionTypeMismatch { types, .. } => Some(types),
+            | Self::ExpectedExpressionTypeMismatch { types, .. }
+            | Self::IfConditionTypeMismatch { types, .. }
+            | Self::WhileConditionTypeMismatch { types, .. } => Some(types),
             _ => None,
         }
     }

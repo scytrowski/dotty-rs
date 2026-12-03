@@ -1377,6 +1377,7 @@ mod tests {
     mod issue_2355_enumeration_known_size;
     mod method_instantiation;
     mod receiver_members;
+    mod retained_control_flow_types;
     use dotty_classloader::classloader::{
         ClassFormat, ClassOrigin, ClassPathEntry, ClassPathError, ClassResource,
     };

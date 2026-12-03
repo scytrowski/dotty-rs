@@ -235,12 +235,13 @@ impl SourceTyper<'_> {
                 new_mappings,
             )
             .map_err(|error| match error {
-                TyperError::ExpectedExpressionTypeMismatch { actual, .. } => {
+                TyperError::ExpectedExpressionTypeMismatch { actual, types, .. } => {
                     TyperError::IfConditionTypeMismatch {
                         source: self.source,
                         tree_index: tree.index(),
                         actual,
                         expected: self.definitions.boolean,
+                        types,
                     }
                 }
                 TyperError::ExpectedExpressionConformanceUnsupported { actual, error, .. } => {
@@ -365,12 +366,13 @@ impl SourceTyper<'_> {
                 new_mappings,
             )
             .map_err(|error| match error {
-                TyperError::ExpectedExpressionTypeMismatch { actual, .. } => {
+                TyperError::ExpectedExpressionTypeMismatch { actual, types, .. } => {
                     TyperError::WhileConditionTypeMismatch {
                         source: self.source,
                         tree_index: tree.index(),
                         actual,
                         expected: self.definitions.boolean,
+                        types,
                     }
                 }
                 TyperError::ExpectedExpressionConformanceUnsupported { actual, error, .. } => {
