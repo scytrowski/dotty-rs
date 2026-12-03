@@ -754,7 +754,8 @@ impl ResolvedMemberIndex {
     /// token range belongs to this revision. Inferred result placeholders,
     /// incomplete signatures and unsupported syntax yield `None`. Unqualified and
     /// package-qualified named/applied types, unions, intersections, parentheses and
-    /// ordinary/contextual function components and tuple elements are walked with
+    /// ordinary/contextual function components, tuple elements and method-parameter
+    /// by-name/repeated annotations are walked with
     /// a 64-level and 256-node limit per annotation, including
     /// structural wrappers and qualifier segments;
     /// malformed or unsupported annotations publish no partial occurrences. A known type
@@ -769,7 +770,11 @@ impl ResolvedMemberIndex {
     /// role and argument order. Function arities 0–22 and tuple arities 2–22 are
     /// supported. Erased, impure, annotated or otherwise modified function syntax
     /// supplies none. Arrows and implicit constructors have no written occurrence.
-    /// Unsupported syntax suppresses the complete annotation.
+    /// By-name components use their checked result type. Repeated method annotations
+    /// require the canonical parameter marker and matching method varargs flag;
+    /// their components use the method binder's contextual element type. `=>`
+    /// and `*` have no symbol occurrence. Unsupported syntax suppresses the
+    /// complete annotation.
     /// Field annotations require only a completed canonical signature; local
     /// annotations additionally require the original committed source/typed/local
     /// binding from a successful method. Rolled-back members and locals in field
