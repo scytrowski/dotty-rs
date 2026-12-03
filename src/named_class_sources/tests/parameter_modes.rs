@@ -276,3 +276,75 @@ fn unfinished_by_name_calls_compare_values_to_result_types_without_guessing_unsu
         }
     }
 }
+
+#[test]
+fn unsupported_parameter_modes_keep_original_errors_and_exact_source_sites() {
+    let text = "class Ops { def many(values: Int*): Int = 1; def badRead(values: Int*): Int = values; def generic[T](value: => T): Int = 1; def badCall(): Int = many(1); def badGeneric(): Int = generic(1); def good(): Int = 7 }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values(MODEL, text, reverse);
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        let observed: Vec<_> = errors
+            .iter()
+            .map(|d| {
+                let crate::SemanticIssue::Typing(report) = &d.issue else {
+                    panic!()
+                };
+                (
+                    report.error(),
+                    report.location().map(|s| {
+                        let r = s.span().range();
+                        &text[r.start() as usize..r.end() as usize]
+                    }),
+                )
+            })
+            .collect();
+        for (ordinal, diagnostic) in errors.iter().enumerate() {
+            let crate::SemanticIssue::Typing(report) = &diagnostic.issue else {
+                panic!()
+            };
+            assert!(match (ordinal, report.error()) {
+                (0, crate::typer::TyperError::VarargsParameterReferenceDeferred { source, .. })
+                | (
+                    1,
+                    crate::typer::TyperError::VarargsApplicationParameterDeferred {
+                        source,
+                        parameter_index: 0,
+                        ..
+                    },
+                )
+                | (
+                    2,
+                    crate::typer::TyperError::UnsupportedPolymorphicApplicationShape {
+                        source, ..
+                    },
+                ) => *source == SourceId::from_index(2),
+                _ => false,
+            });
+            let (code, message) = [
+                (
+                    "typer.varargs_parameter_reference_deferred",
+                    "Reading a repeated parameter requires sequence typing",
+                ),
+                (
+                    "typer.varargs_application_parameter_deferred",
+                    "Calls with repeated parameters are not supported yet",
+                ),
+                (
+                    "typer.unsupported_polymorphic_application_shape",
+                    "This polymorphic application shape is not supported yet",
+                ),
+            ][ordinal];
+            assert_eq!(report.code(), Some(code));
+            assert_eq!(report.render().message, message);
+        }
+        assert_eq!(
+            observed.iter().map(|(_, site)| *site).collect::<Vec<_>>(),
+            [Some("values"), Some("many(1)"), Some("generic(1)")]
+        );
+        assert!(
+            index
+                .symbol_info_at(SourceId::from_index(2), text.find("good(").unwrap() as u32)
+                .is_some()
+        );
+    }
+}

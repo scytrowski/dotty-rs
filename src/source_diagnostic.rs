@@ -160,6 +160,15 @@ impl SourceDiagnostic {
             | TyperError::ConstructorTypeArgumentBoundCheckUnsupported { .. } => {
                 "Cannot check this type argument against its bound".into()
             }
+            TyperError::VarargsApplicationParameterDeferred { .. } => {
+                "Calls with repeated parameters are not supported yet".into()
+            }
+            TyperError::VarargsParameterReferenceDeferred { .. } => {
+                "Reading a repeated parameter requires sequence typing".into()
+            }
+            TyperError::UnsupportedPolymorphicApplicationShape { .. } => {
+                "This polymorphic application shape is not supported yet".into()
+            }
             _ => error.to_string(),
         };
         Self {
