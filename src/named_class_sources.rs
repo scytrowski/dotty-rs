@@ -536,6 +536,7 @@ mod tests {
     mod generic_calls;
     mod generic_constructors;
     mod headers;
+    mod literal_types;
     mod locals;
     mod members;
     mod method_types;

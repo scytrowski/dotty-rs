@@ -59,7 +59,8 @@ pub struct SourceSignatureParameter {
     /// the parameter symbol separately retains `Type::Repeated`. Capturing this
     /// flag does not enable repeated calls or supply a runtime sequence type.
     pub varargs: bool,
-    /// Exact completed type in the method binder. A by-name formal retains its
+    /// Exact completed type in the method binder, including a literal singleton
+    /// with its original payload rather than an implicit widened type. A by-name formal retains its
     /// wrapper; a repeated formal retains its element type, paired with `varargs`.
     pub ty: crate::SourceType,
 }
