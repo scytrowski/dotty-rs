@@ -659,7 +659,7 @@ impl Validator<'_, '_> {
         }
         match (&source_node.kind, &typed_node.kind) {
             (TreeKind::Match(source_match), TreeKind::Match(typed_match))
-                if source_match.cases.len() >= 2
+                if !source_match.cases.is_empty()
                     && source_match.cases.len() == typed_match.cases.len() =>
             {
                 let selector = self.plan.typed_ast.try_get(typed_match.selector).ok_or(
@@ -683,7 +683,7 @@ impl Validator<'_, '_> {
                         tree: typed_match.selector,
                         ty: selector.ty,
                     })?;
-                if selector_type == self.plan.definitions.boolean && typed_match.cases.len() != 2 {
+                if selector_type == self.plan.definitions.boolean && typed_match.cases.len() > 2 {
                     return Err(
                         self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
                     );
@@ -728,14 +728,30 @@ impl Validator<'_, '_> {
                     )?;
                     // Alternative validation owns its root/child visit accounting
                     // and authenticates the original source edges recursively.
-                    if !matches!(typed_pattern.kind, TreeKind::Alternative(_))
-                        && !seen.insert(typed_case.pattern)
+                    if !matches!(
+                        typed_pattern.kind,
+                        TreeKind::Alternative(_) | TreeKind::Typed(_)
+                    ) && !seen.insert(typed_case.pattern)
                     {
                         return Err(PickleError::RepeatedExpression {
                             tree: typed_case.pattern,
                         });
                     }
                     let pattern_coverage = match (&source_pattern.kind, &typed_pattern.kind) {
+                        (_, TreeKind::Typed(_))
+                            if ordinal == last && typed_case.guard.is_none() =>
+                        {
+                            self.validate_case_pattern(
+                                source_case.pattern,
+                                typed_case.pattern,
+                                selector_type,
+                                method,
+                                depth + 2,
+                                seen,
+                                false,
+                            )?;
+                            3
+                        }
                         (_, TreeKind::Alternative(_))
                             if ordinal < last
                                 && [
@@ -787,6 +803,7 @@ impl Validator<'_, '_> {
                         }
                         (TreeKind::Ident(source), TreeKind::Ident(typed))
                             if ordinal == last
+                                && last > 0
                                 && source.name == typed.name
                                 && !source.backquoted
                                 && !typed.backquoted

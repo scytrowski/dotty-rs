@@ -972,7 +972,13 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// equates signed zeros and never matches NaN to a literal. The wildcard accepts
 /// NaN and infinities. Floating operators, conversions and non-finite patterns
 /// remain excluded. Boolean argument matches retain
-/// their two-case contract; other patterns and selector families remain excluded.
+/// their two-case contract. A final unguarded same-family typed wildcard (`_: Int`,
+/// `_: Boolean`, `_: Long`, `_: Float`, `_: Double`) may replace the plain fallback,
+/// including as the only case. The selector still evaluates/stores once, with no
+/// runtime type test, cast, boxing or conversion. TASTy preserves original pattern
+/// TYPED and exact type-tree/wildcard bindings. Binders, guarded typed cases, typed
+/// alternatives, qualified/aliased pattern types and a lone plain wildcard remain excluded;
+/// other patterns and selector families retain their restrictions.
 /// Preserve
 /// actual order and distinct source/typed
 /// leaves, including repeated uses of one formal. A reference receiver permits

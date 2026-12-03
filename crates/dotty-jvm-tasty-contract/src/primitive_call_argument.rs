@@ -72,6 +72,52 @@ impl ArgumentAudit<'_> {
         Ok(())
     }
 
+    // The case root is already charged. Authenticate both genuine typed-pattern
+    // children before accepting the proved irrefutable family; never treat an
+    // expression ascription or a binder as a typed wildcard.
+    fn typed_fallback_family(
+        &mut self,
+        pattern: TreeId<Typed>,
+        depth: usize,
+    ) -> Result<JvmType, String> {
+        if depth + 1 > dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT || self.remaining < 2 {
+            return Err("typed fallback exceeds the JVM audit limits".into());
+        }
+        self.remaining -= 2;
+        let node = self.ast.try_get(pattern).ok_or("stale typed fallback")?;
+        let TreeKind::Typed(typed) = &node.kind else {
+            return Err("fallback is not typed".into());
+        };
+        let family = [
+            (self.definitions.int, JvmType::Int),
+            (self.definitions.boolean, JvmType::Boolean),
+            (self.definitions.long, JvmType::Long),
+            (self.definitions.float, JvmType::Float),
+            (self.definitions.double, JvmType::Double),
+        ]
+        .into_iter()
+        .find(|(ty, _)| *ty == node.ty)
+        .map(|(_, family)| family)
+        .ok_or("typed fallback is not a canonical primitive")?;
+        let tpt = self
+            .ast
+            .try_get(typed.tpt)
+            .ok_or("stale fallback type tree")?;
+        let wildcard = self
+            .ast
+            .try_get(typed.expr)
+            .ok_or("stale fallback wildcard")?;
+        if tpt.ty != node.ty
+            || !matches!(tpt.kind, TreeKind::TypeTree(_))
+            || wildcard.ty != node.ty
+            || !matches!(&wildcard.kind,TreeKind::Ident(ident) if !ident.backquoted && ident.name.is_term()
+                && self.store.names.try_resolve(ident.name.text())==Some("_"))
+        {
+            return Err("typed fallback differs from its canonical primitive wildcard".into());
+        }
+        Ok(family)
+    }
+
     fn take_case_body(
         &mut self,
         body: TreeId<Typed>,
@@ -110,10 +156,11 @@ impl ArgumentAudit<'_> {
         if let TreeKind::Match(matched) = &node.kind {
             let count = matched.cases.len();
             // Bound allocation before following externally supplied case IDs.
-            if count < 2 || count > self.remaining / 2 {
+            if count == 0 || count > self.remaining / 2 {
                 return Err("match argument has an unsupported or oversized case list".into());
             }
             let mut cases = Vec::with_capacity(count);
+            let mut typed_fallback = None;
             for &case in &matched.cases {
                 if self.remaining < 2 {
                     return Err("match argument exceeds the JVM audit limits".into());
@@ -165,8 +212,13 @@ impl ArgumentAudit<'_> {
                         )?;
                         values
                     }
+                    TreeKind::Typed(_) if cases.len() + 1 == count && case.guard.is_none() => {
+                        typed_fallback = Some(self.typed_fallback_family(case.pattern, depth + 2)?);
+                        Vec::new()
+                    }
                     TreeKind::Ident(ident)
-                        if cases.len() + 1 == count
+                        if count > 1
+                            && cases.len() + 1 == count
                             && !ident.backquoted
                             && ident.name.is_term()
                             && self.store.names.try_resolve(ident.name.text()) == Some("_") =>
@@ -180,32 +232,44 @@ impl ArgumentAudit<'_> {
                 }
                 cases.push((values, case.body, case.guard));
             }
-            let pattern = cases[0].0.first().ok_or("match prefix is not a literal")?;
-            let selector_type = if matches!(pattern, dotty_core::Constant::Int(_)) {
-                JvmType::Int
-            } else if matches!(pattern, dotty_core::Constant::Long(_)) {
-                JvmType::Long
-            } else if matches!(pattern, dotty_core::Constant::FloatBits(_)) {
-                JvmType::Float
-            } else if matches!(pattern, dotty_core::Constant::DoubleBits(_)) {
-                JvmType::Double
+            let selector_type = if count == 1 {
+                typed_fallback.ok_or("single-case match argument requires a typed fallback")?
             } else {
-                JvmType::Boolean
-            };
-            if selector_type != JvmType::Boolean {
-                if !cases[count - 1].0.is_empty()
-                    || cases[..count - 1].iter().any(|(values, _, _)|
-                        values.is_empty() || values.iter().any(|value|
-                            !matches!((pattern,value),(dotty_core::Constant::Int(_),dotty_core::Constant::Int(_)) | (dotty_core::Constant::Long(_),dotty_core::Constant::Long(_)) | (dotty_core::Constant::FloatBits(_),dotty_core::Constant::FloatBits(_)) | (dotty_core::Constant::DoubleBits(_),dotty_core::Constant::DoubleBits(_)))))
-                {
-                    return Err("numeric match argument requires same-family literal prefixes and a final wildcard".into());
+                let pattern = cases[0].0.first().ok_or("match prefix is not a literal")?;
+                let selector_type = if matches!(pattern, dotty_core::Constant::Int(_)) {
+                    JvmType::Int
+                } else if matches!(pattern, dotty_core::Constant::Long(_)) {
+                    JvmType::Long
+                } else if matches!(pattern, dotty_core::Constant::FloatBits(_)) {
+                    JvmType::Float
+                } else if matches!(pattern, dotty_core::Constant::DoubleBits(_)) {
+                    JvmType::Double
+                } else {
+                    JvmType::Boolean
+                };
+                if selector_type != JvmType::Boolean {
+                    let prefixes_match=cases[..count-1].iter().all(|(values,_,_)| {
+                        !values.is_empty() && values.iter().all(|value| matches!(
+                            (pattern,value),
+                            (dotty_core::Constant::Int(_),dotty_core::Constant::Int(_))
+                            | (dotty_core::Constant::Long(_),dotty_core::Constant::Long(_))
+                            | (dotty_core::Constant::FloatBits(_),dotty_core::Constant::FloatBits(_))
+                            | (dotty_core::Constant::DoubleBits(_),dotty_core::Constant::DoubleBits(_))
+                        ))
+                    });
+                    if !cases[count-1].0.is_empty() || !prefixes_match {
+                        return Err("numeric match argument requires same-family literal prefixes and a final wildcard".into());
+                    }
+                } else if count != 2
+                    || cases[1].0.first().is_some_and(|last_pattern|
+                        !matches!((pattern,last_pattern),(dotty_core::Constant::Boolean(left),dotty_core::Constant::Boolean(right)) if left!=right)
+                        || cases[0].2.is_some()) {
+                    return Err("Boolean match argument is not a supported exhaustive pair".into());
                 }
-            } else if count != 2
-                || cases[1].0.first().is_some_and(|last_pattern|
-                    !matches!((pattern, last_pattern), (dotty_core::Constant::Boolean(left), dotty_core::Constant::Boolean(right)) if left != right)
-                        || cases[0].2.is_some())
-            {
-                return Err("Boolean match argument is not a supported exhaustive pair".into());
+                selector_type
+            };
+            if typed_fallback.is_some_and(|family| family != selector_type) {
+                return Err("typed fallback differs from the selector family".into());
             }
             let selector = self.take(matched.selector, &selector_type, pc, depth + 1)?;
             let slot = self.next_local;
@@ -241,7 +305,11 @@ impl ArgumentAudit<'_> {
                     "match selector slot",
                 )?;
             }
-            let mut peak = selector.max(2 * u16::from(selector_type.slot_width()));
+            let mut peak = if count > 1 {
+                selector.max(2 * u16::from(selector_type.slot_width()))
+            } else {
+                selector
+            };
             let mut join = None;
             for (patterns, body, guard) in &cases[..count - 1] {
                 let mut hit = None;
@@ -323,7 +391,7 @@ impl ArgumentAudit<'_> {
                 }
             }
             peak = peak.max(self.take_case_body(cases[count - 1].1, expected, pc, depth + 2)?);
-            if join != Some(*pc) {
+            if count > 1 && join != Some(*pc) {
                 return Err("match join differs from canonical target".into());
             }
             self.next_local = slot;
@@ -1012,5 +1080,85 @@ mod tests {
             }
             assert_eq!(before, store.checkpoint());
         }
+    }
+    #[test]
+    fn typed_fallback_children_authenticate_family_and_charge_limits_before_lookup() {
+        use dotty_core::ast::{Ident, Tree, TypeTree, TypedExpr};
+        use dotty_core::names::{Name, Namespace};
+        let mut store = SemanticStore::new();
+        let definitions = Definitions::bootstrap(&mut store);
+        let Type::TypeRef {
+            target: TypeRefTarget::Symbol(class),
+            ..
+        } = store.types.get(definitions.int)
+        else {
+            panic!()
+        };
+        let class = *class;
+        let name = Name::new(store.names.intern("_"), Namespace::Term);
+        let mut ast = AstArena::<Typed>::new();
+        let mut patterns = Vec::new();
+        for (ty, expected) in [
+            (definitions.int, JvmType::Int),
+            (definitions.boolean, JvmType::Boolean),
+            (definitions.long, JvmType::Long),
+            (definitions.float, JvmType::Float),
+            (definitions.double, JvmType::Double),
+        ] {
+            let expr = ast.alloc(Tree {
+                kind: TreeKind::Ident(Ident {
+                    name,
+                    backquoted: false,
+                }),
+                position: None,
+                ty,
+            });
+            let tpt = ast.alloc(Tree {
+                kind: TreeKind::TypeTree(TypeTree),
+                position: None,
+                ty,
+            });
+            let pattern = ast.alloc(Tree {
+                kind: TreeKind::Typed(TypedExpr { expr, tpt }),
+                position: None,
+                ty,
+            });
+            patterns.push((pattern, expected));
+        }
+        let pool = ConstantPool::from_entries(vec![]);
+        let before = store.checkpoint();
+        let mut audit = ArgumentAudit {
+            pool: &pool,
+            code: &[],
+            store: &store,
+            definitions: &definitions,
+            ast: &ast,
+            fields: &[],
+            class,
+            internal_name: "unused",
+            parameters: &[],
+            remaining: 2,
+            next_local: 1,
+            max_locals: 1,
+        };
+        for (pattern, expected) in patterns {
+            audit.remaining = 2;
+            assert_eq!(audit.typed_fallback_family(pattern, 0), Ok(expected));
+            assert_eq!(audit.remaining, 0);
+        }
+        let empty = AstArena::<Typed>::new();
+        audit.ast = &empty;
+        let missing = ast.iter().next().unwrap().0;
+        for (remaining, depth) in [(1, 0), (2, dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT)] {
+            audit.remaining = remaining;
+            assert_eq!(
+                audit.typed_fallback_family(missing, depth),
+                Err("typed fallback exceeds the JVM audit limits".into())
+            );
+            assert_eq!(audit.remaining, remaining);
+        }
+        assert_eq!(audit.next_local, 1);
+        assert_eq!(audit.max_locals, 1);
+        assert_eq!(before, store.checkpoint());
     }
 }

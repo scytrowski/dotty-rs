@@ -272,14 +272,20 @@ pub fn emit_paired_jvm_tasty_class(
 /// NaN matches only the final wildcard. Floating operators, conversions and
 /// non-finite patterns remain excluded.
 /// Numeric matches without a wildcard, guarded final
-/// wildcards, binders, typed patterns and parenthesized standalone literal patterns remain excluded.
+/// wildcards, binders, other typed patterns and parenthesized standalone literal patterns remain excluded.
+/// A final unguarded same-family `_: Int`, `_: Boolean`, `_: Long`, `_: Float` or
+/// `_: Double` may replace the plain wildcard, including as the only case. Its
+/// selector still evaluates and stores once even when unused. Pattern TYPED and
+/// its genuine source/type-tree/wildcard bindings remain in TASTy; no runtime type
+/// test, cast, boxing or conversion is emitted. Guarded typed cases, typed
+/// alternatives, qualified/aliased pattern types and a lone plain wildcard remain excluded.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val selector: Float = -0.0f;
-///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _ => -0.0d}): Double)}";
+///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _: Float => -0.0d}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

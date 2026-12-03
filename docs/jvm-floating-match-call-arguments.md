@@ -87,3 +87,6 @@ All 38 strict targets passed across the four unchanged assignments: 540 tests,
 no ignored tests. The three focused follow-ups, the expanded 1,647-test JVM
 gate (20 targets, no ignored tests) and the aggregate all pass. All sixteen
 producer receipts and original artifact hashes match their recorded expectations.
+
+Final same-family typed wildcards were subsequently added by the
+[typed match fallback contract](jvm-typed-match-fallbacks.md).
