@@ -255,12 +255,14 @@ pub fn emit_paired_jvm_tasty_class(
 /// Block/local/nested-call arguments and other Match shapes remain excluded.
 /// Boolean match arguments retain two opposite unguarded literals, or a literal
 /// with an optional guard and final unguarded plain wildcard. Int selectors admit
-/// one exact Int literal, optional Boolean guard and final unguarded plain wildcard.
+/// one or more exact signed Int literal cases, each with an optional Boolean guard,
+/// and a final unguarded plain wildcard. Repeated literals retain source order.
 /// Bounded selectors, guards and bodies may contain nested Int/Boolean matches.
 /// A guard runs only on a pattern hit; mismatch and false-guard edges reach the
-/// same fallback. TASTy retains original patterns/order/guards. The JVM audit
+/// next case, including a repeated literal. Selected bodies share one result join.
+/// TASTy retains original patterns/order/guards. The JVM audit
 /// checks all signed Int bits and push widths, selector slots, branches/joins and
-/// stack/local bounds. Extra cases, Int matches without a wildcard, guarded final
+/// stack/local bounds. Int matches without a wildcard, guarded final
 /// wildcards, binders, alternatives and typed/parenthesized patterns remain excluded.
 ///
 /// ```
@@ -268,7 +270,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val mask: Int = 255;
-///       def send(x: Double,target: Sink): Double = target.accept((((mask & 1): Int) match {case 1 if true => (x: Double); case _ => -0.0d}): Double)}";
+///       def send(x: Double,target: Sink): Double = target.accept((((mask & 1): Int) match {case 1 if true => (x: Double); case 0 if false => 4.9e-324; case 0 => -0.0d; case _ => x}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
