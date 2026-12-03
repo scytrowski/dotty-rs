@@ -201,3 +201,78 @@ fn written_parameter_modes_project_canonical_leaf_types_in_the_method_binder() {
         }
     }
 }
+
+#[test]
+fn checked_by_name_calls_keep_formal_bindings_and_all_signature_clauses() {
+    let provider = "class Ops { def take(a: Int, b: => Int, c: Boolean, d: => Int): Int = b; def curried(a: => Int)(b: Int): Int = b }";
+    let caller = "class Use { def run(o: Ops): Int = o.take(1, 2, true, 4); def more(o: Ops): Int = o.curried(1)(2) }";
+    for reverse in [false, true] {
+        let (index, errors) = check_values(provider, caller, reverse);
+        assert!(errors.is_empty(), "{errors:?}");
+        let source = SourceId::from_index(2);
+        let at = caller.find("true, 4").unwrap() as u32 + 6;
+        let help = index
+            .call_signature_at(source, at)
+            .expect("missing checked by-name call");
+        assert_eq!(help.active_parameter, Some(3));
+        assert!(matches!(
+            help.parameters[3].ty.kind,
+            crate::SourceTypeKind::ByName { .. }
+        ));
+        let arguments = index.call_clause_arguments_at(source, at).unwrap();
+        assert_eq!(
+            arguments
+                .written
+                .iter()
+                .map(|w| w.ordinal)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        let label = index
+            .parameter_at(
+                SourceId::from_index(7),
+                provider.find("d: =>").unwrap() as u32,
+            )
+            .unwrap();
+        assert_eq!((label.method, label.ordinal), (help.call.method, 3));
+        let more = caller.find("curried(1)(2)").unwrap();
+        let help = index.call_signature_at(source, more as u32 + 11).unwrap();
+        assert_eq!((help.active_clause, help.active_parameter), (1, Some(0)));
+        assert_eq!(help.clauses.len(), 2);
+        assert!(matches!(
+            help.clauses[0].parameters[0].ty.kind,
+            crate::SourceTypeKind::ByName { .. }
+        ));
+    }
+}
+
+#[test]
+fn unfinished_by_name_calls_compare_values_to_result_types_without_guessing_unsupported_calls() {
+    let provider = "class Box[T] { def take(a: T, b: => Int, c: Boolean, d: => Int): Int = b; def generic[U](x: => U): Int = 1; def pick(x: Int): Int = x; def pick(x: => Boolean): Int = 1; def many(values: Int*): Int = 1; def choose[U](x: U): Int = 1; def choose[U](x: => Box[U]): Int = 1; def visible(x: Int): Int = x; private def visible(x: => Boolean): Int = 1 }";
+    for reverse in [false, true] {
+        for (expression, supported) in [
+            ("b.take(1, 2, true,", true),
+            ("b.take(1, false,", false),
+            ("b.generic[Int](", false),
+            ("b.pick(", false),
+            ("b.many(", false),
+            ("b.choose[Int](", false),
+            ("b.visible(", true),
+        ] {
+            let (index, text) =
+                super::unfinished_receivers::probe(provider, expression, "Box[Int]", reverse);
+            let start = text.find(expression).unwrap();
+            let help = index.at(SourceId::from_index(2), (start + expression.len()) as u32);
+            assert_eq!(help.is_some(), supported, "{expression}");
+            if let Some(help) = help.filter(|_| expression.starts_with("b.take")) {
+                let [candidate] = help.candidates.as_slice() else {
+                    panic!()
+                };
+                assert_eq!(candidate.active_parameter, Some(3));
+                assert!(
+                    matches!(&candidate.parameters[3].ty.kind, crate::SourceTypeKind::ByName { result } if result.as_named().unwrap().name.as_ref() == "Int")
+                );
+            }
+        }
+    }
+}

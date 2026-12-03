@@ -31,6 +31,9 @@ pub struct ResolvedDefaultArgument {
 }
 
 /// Arguments of a direct, successfully checked source call in one revision.
+/// Includes positional non-polymorphic by-name arguments already accepted by
+/// the typer. Their original argument expressions remain unchanged; this view
+/// neither synthesizes delayed evaluation nor enables repeated applications.
 /// All symbols belong to the originating session. Source ranges remain usable
 /// after the semantic arenas are released, with the corresponding source texts.
 /// For a supported generic method, these are the original declaration's
@@ -79,9 +82,7 @@ impl ResolvedCallArguments {
         let omitted = binding.map_or(&[][..], |b| &*b.defaulted);
         if (clause_index == 0 && list.callee != Some(call.origin.span().range()))
             || method.params.len() != formals.len()
-            || method.params.iter().any(|p| {
-                p.erased || p.varargs || matches!(store.types.get(p.ty), Type::ByName { .. })
-            })
+            || method.params.iter().any(|p| p.erased || p.varargs)
             || list.arguments.len() + omitted.len() != formals.len()
         {
             return None;
