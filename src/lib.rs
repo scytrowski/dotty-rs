@@ -94,7 +94,9 @@ mod class_preparation;
 pub use class_preparation::{ClassPreparation, PreparationDiagnostic};
 
 mod source_parse;
-pub use source_parse::{DetachedSource, ParsedSource, SyntaxDiagnostic, parse_source};
+pub use source_parse::{
+    DetachedSource, ParsedSource, SyntaxDiagnostic, parse_source, parse_source_controlled,
+};
 
 mod semantic_diagnostic;
 pub use semantic_diagnostic::{SemanticDiagnostic, SemanticIssue, SemanticPhase};

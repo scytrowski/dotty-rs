@@ -77,6 +77,35 @@ pub fn parse_source(
     })
 }
 
+/// Scans and parses with one cooperative control before returning a detached
+/// file. Successful syntax and typed lexer/parser reports match [`parse_source`].
+/// Cancellation is `AnalysisError::Cancelled`, separate from fatal raw errors
+/// (`Failed`) and recoverable source diagnostics. No partial tree, diagnostics
+/// or worker-local names are returned on interruption; the session interner is
+/// untouched. Retry from the original text with a fresh control and bind only
+/// completed files in input order. Checks run within long lexical runs,
+/// contextual construction and token advancement. Individual allocation,
+/// line-index, lookahead/feedback and final sorting helpers must return before
+/// another checkpoint; no latency or stable poll count is promised.
+pub fn parse_source_controlled(
+    id: SourceId,
+    text: &str,
+    features: ParserFeatures,
+    control: std::sync::Arc<dyn crate::AnalysisControl>,
+) -> Result<DetachedSource, crate::AnalysisError<RawLexerError>> {
+    control.check().map_err(crate::AnalysisError::Cancelled)?;
+    let source = SourceText::new(text).map_err(|e| crate::AnalysisError::Failed(e.into()))?;
+    let mut scanner = ContextualScanner::new_controlled(text, control.clone())?;
+    let lexer_diagnostics = scanner.take_diagnostics();
+    let syntax = DetachedParse::parse_controlled(source, id, scanner, features, control.as_ref())
+        .map_err(crate::AnalysisError::Cancelled)?;
+    Ok(DetachedSource {
+        syntax,
+        source: id,
+        lexer_diagnostics,
+    })
+}
+
 impl DetachedSource {
     /// Binds syntax and structured diagnostics without formatting messages.
     /// Bind files in input order for reproducible name IDs.
