@@ -289,6 +289,7 @@ fn empty_block_arguments_authenticate_bindings_types_cycles_and_statement_exclus
             "{this.seed=x;x}",
             "{target.accept(x)}",
             "{return x}",
+            "{if ({flag && other}) x else this.seed}",
             "{}",
             "{target}",
         ] {
@@ -303,4 +304,102 @@ fn empty_block_arguments_authenticate_bindings_types_cycles_and_statement_exclus
             );
         }
     }
+}
+
+fn fixture_source() -> String {
+    let source = super::single_wildcard_call_arguments::fixture_source();
+    let mut methods = 0;
+    let mut operands = 0;
+    let lines = source
+        .lines()
+        .map(|line| {
+            let Some(start) = line.find("=target.").or_else(|| line.find("=inner.")) else {
+                return line.to_owned();
+            };
+            methods += 1;
+            let first = start + line[start..].find('(').unwrap();
+            let last = line.rfind(')').unwrap();
+            let mut depth = 0;
+            let mut mark = first + 1;
+            let mut args = Vec::new();
+            for (offset, c) in line[first + 1..last].char_indices() {
+                let index = first + 1 + offset;
+                match c {
+                    '(' | '{' | '[' => depth += 1,
+                    ')' | '}' | ']' => depth -= 1,
+                    ',' if depth == 0 => {
+                        args.push(&line[mark..index]);
+                        mark = index + 1;
+                    }
+                    _ => {}
+                }
+                assert!(depth >= 0);
+            }
+            assert_eq!(depth, 0);
+            args.push(&line[mark..last]);
+            operands += args.len();
+            let args = args
+                .into_iter()
+                .map(|arg| format!("{{{{{arg}}}}}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{}{args}{}", &line[..first + 1], &line[last..])
+        })
+        .collect::<Vec<_>>();
+    assert_eq!((methods, operands), (26, 52));
+    lines.join("\n") + "\n"
+}
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = emit(&fixture_source());
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-empty-block-arguments-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn empty_block_arguments_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    super::guarded_typed_match_arguments::execute_fixture_on_jdk21(write_fixture("java"));
+}
+
+#[test]
+fn empty_block_arguments_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_empty_block_arguments/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains(
+        "Original Rust empty-block primitive argument calls accepted by pinned Scala 3.9"
+    ));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
 }
