@@ -96,8 +96,9 @@ Condition and explicit-value return errors move the already captured comparison
 from the expected-expression check. Bare returns capture canonical `Unit`, and
 local initializers capture their adapted type and annotation before rollback.
 An assignment's nonconforming RHS already uses `ExpectedExpressionTypeMismatch`;
-assignment-target failures, unsupported-conformance errors and branch joins
-have no pair. A `None` getter differs from a
+assignment-target failures and branch joins have no pair. Indecisive relations
+return `None` from `mismatched_types()` and retain their evidence through
+[`TyperError::compared_types`] instead. A `None` getter differs from a
 present pair with a typed projection failure. Clients choose wording and escaping.
 
 The specialized errors expose stable codes through [`TyperError::diagnostic_code`]:
@@ -113,7 +114,40 @@ The variants retain their original source/tree IDs and actual/expected IDs.
 Their new `types` field contains the owned evidence. A failed operation still
 restores its semantic allocations, local state and typed mappings; previously
 successful work remains available. Unsupported relations retain their original
-typed causes and do not receive a mismatch code or invented comparison.
+typed causes and do not receive a mismatch code.
+
+[`TypeComparisonTypes`] is an outcome-neutral alias for `TypeMismatchTypes`:
+both names denote the same Rust type. `compared_types()` includes the proven
+mismatches above and six indecisive relation variants. Inspect the error ADT
+and its [`TypeRelationError`] cause to distinguish the outcomes; an available
+type view is not proof of conformance or a mismatch. A per-side projection
+error describes evidence quality, separately from that original relation cause.
+
+| Indecisive variant | Stable code |
+| --- | --- |
+| `ApplicationArgumentConformanceUnsupported` | `typer.application_argument_conformance_unsupported` |
+| `ExpectedExpressionConformanceUnsupported` | `typer.expected_expression_conformance_unsupported` |
+| `IfConditionConformanceUnsupported` | `typer.if_condition_conformance_unsupported` |
+| `WhileConditionConformanceUnsupported` | `typer.while_condition_conformance_unsupported` |
+| `ReturnExpressionConformanceUnsupported` | `typer.return_expression_conformance_unsupported` |
+| `LocalValueConformanceUnsupported` | `typer.local_value_conformance_unsupported` |
+
+These variants require a `types` field when constructed manually. Capture it
+before rollback with `Box::new(TypeComparisonTypes::capture(&store, actual,
+expected))`; condition and explicit-return adapters move an already captured
+pair. Bare returns capture `Unit`, while local initializers capture their adapted
+type and annotation. No additional inference, normalization or conformance check
+is performed. Failed attempts retain their existing transactional behavior.
+
+The argument variant also carries `argument_tree: Option<TreeId<Untyped>>`.
+For written arguments, `argument_index` is the index in the current source
+argument list, even when named arguments reorder formals. `argument_tree` points
+to that exact value tree, excluding a named-argument wrapper. An unsupported
+extension receiver has `None` and retains its legacy ordinal zero; that zero
+does not identify the first written argument. The facade validates the recorded
+value before publishing an argument range and leaves receiver failures unlocated.
+Use the original same-session AST: same-slot foreign arena IDs cannot be
+authenticated. The stable code and retained types need no source tree.
 
 [`TyperError::diagnostic_code`] also classifies missing type and term names
 and an expression that does not conform to its expected type. Other variants

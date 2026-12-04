@@ -214,6 +214,9 @@ impl SourceTyper<'_> {
                 actual,
                 expected,
                 error: Box::new(error),
+                types: Box::new(crate::TypeComparisonTypes::capture(
+                    self.store, actual, expected,
+                )),
             }),
         }
     }
@@ -247,15 +250,19 @@ impl SourceTyper<'_> {
                         types,
                     }
                 }
-                TyperError::ExpectedExpressionConformanceUnsupported { actual, error, .. } => {
-                    TyperError::IfConditionConformanceUnsupported {
-                        source: self.source,
-                        tree_index: tree.index(),
-                        actual,
-                        expected: self.definitions.boolean,
-                        error,
-                    }
-                }
+                TyperError::ExpectedExpressionConformanceUnsupported {
+                    actual,
+                    error,
+                    types,
+                    ..
+                } => TyperError::IfConditionConformanceUnsupported {
+                    source: self.source,
+                    tree_index: tree.index(),
+                    actual,
+                    expected: self.definitions.boolean,
+                    error,
+                    types,
+                },
                 other => other,
             })?;
         let then_branch = self.type_value_expression_inner(
@@ -378,15 +385,19 @@ impl SourceTyper<'_> {
                         types,
                     }
                 }
-                TyperError::ExpectedExpressionConformanceUnsupported { actual, error, .. } => {
-                    TyperError::WhileConditionConformanceUnsupported {
-                        source: self.source,
-                        tree_index: tree.index(),
-                        actual,
-                        expected: self.definitions.boolean,
-                        error,
-                    }
-                }
+                TyperError::ExpectedExpressionConformanceUnsupported {
+                    actual,
+                    error,
+                    types,
+                    ..
+                } => TyperError::WhileConditionConformanceUnsupported {
+                    source: self.source,
+                    tree_index: tree.index(),
+                    actual,
+                    expected: self.definitions.boolean,
+                    error,
+                    types,
+                },
                 other => other,
             })?;
         let body =
@@ -453,13 +464,17 @@ impl SourceTyper<'_> {
                         }
                     }
                     TyperError::ExpectedExpressionConformanceUnsupported {
-                        actual, error, ..
+                        actual,
+                        error,
+                        types,
+                        ..
                     } => TyperError::ReturnExpressionConformanceUnsupported {
                         source: self.source,
                         tree_index: tree.index(),
                         actual,
                         expected,
                         error,
+                        types,
                     },
                     other => other,
                 })?,

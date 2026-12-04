@@ -177,7 +177,7 @@ fn local_applied_comparison_keeps_both_ordered_literal_arguments_and_one_constru
 }
 
 #[test]
-fn unsupported_condition_and_local_relations_do_not_acquire_mismatch_evidence_or_codes() {
+fn unsupported_condition_and_local_relations_keep_distinct_codes_and_comparison_evidence() {
     for (text, category) in [
         ("def bad[T](value: T): Int = if value then 1 else 0", "if"),
         ("def bad[T](value: T): Unit = while value do ()", "while"),
@@ -204,6 +204,13 @@ fn unsupported_condition_and_local_relations_do_not_acquire_mismatch_evidence_or
             ),
             "{category}: {error:?}"
         );
-        assert_eq!(error.diagnostic_code(), None);
+        assert!(error.compared_types().is_some());
+        let code = match category {
+            "if" => "typer.if_condition_conformance_unsupported",
+            "while" => "typer.while_condition_conformance_unsupported",
+            "local" => "typer.local_value_conformance_unsupported",
+            _ => unreachable!(),
+        };
+        assert_eq!(error.diagnostic_code(), Some(code));
     }
 }

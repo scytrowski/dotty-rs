@@ -124,6 +124,16 @@ fn comparison_message(types: &dotty::TypeMismatchTypes) -> Option<String> {
     ))
 }
 
+fn indecisive_message(types: &dotty::TypeComparisonTypes) -> Option<String> {
+    let actual = types.actual.as_ref().ok()?;
+    let expected = types.expected.as_ref().ok()?;
+    Some(format!(
+        "Cannot check whether {} conforms to {}",
+        type_label(actual),
+        type_label(expected)
+    ))
+}
+
 fn parameter_labels(parameters: &[SourceSignatureParameter]) -> Vec<String> {
     parameters
         .iter()
@@ -680,6 +690,25 @@ fn render_semantic(report: &dotty::SemanticDiagnostic) -> SourceDiagnostic {
     match &report.issue {
         dotty::SemanticIssue::Typing(error) => {
             use dotty::typer::TyperError;
+            if matches!(
+                error.error(),
+                TyperError::ApplicationArgumentConformanceUnsupported { .. }
+                    | TyperError::ExpectedExpressionConformanceUnsupported { .. }
+                    | TyperError::IfConditionConformanceUnsupported { .. }
+                    | TyperError::WhileConditionConformanceUnsupported { .. }
+                    | TyperError::ReturnExpressionConformanceUnsupported { .. }
+                    | TyperError::LocalValueConformanceUnsupported { .. }
+            ) {
+                return SourceDiagnostic {
+                    code: error.code(),
+                    location: error.location(),
+                    severity: DiagnosticSeverity::Error,
+                    message: error
+                        .compared_types()
+                        .and_then(indecisive_message)
+                        .unwrap_or_else(|| "Cannot check this type comparison".into()),
+                };
+            }
             let comparison = error
                 .mismatched_types()
                 .and_then(|types| match error.error() {

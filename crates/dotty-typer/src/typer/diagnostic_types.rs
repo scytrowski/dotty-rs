@@ -9,6 +9,9 @@ use super::{
 /// not a different typing failure, and does not erase the other side.
 /// Names and literal values remain readable after rollback and arena release.
 /// IDs still belong only to the original session; discarded slots may be reused.
+/// [`TypeComparisonTypes`] is an outcome-neutral alias for this same type.
+/// Inspect the enclosing error: retained evidence alone does not establish a
+/// mismatch, and an indecisive relation retains its original typed cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeMismatchTypes {
     /// Complete observed type view, or the typed reason it could not be copied.
@@ -16,6 +19,29 @@ pub struct TypeMismatchTypes {
     /// Complete required type view, or the typed reason it could not be copied.
     pub expected: Result<dotty_core::SourceType, dotty_core::SourceTypeError>,
 }
+
+/// Outcome-neutral name for the existing owned actual/expected type evidence.
+///
+/// This is the same Rust type as [`TypeMismatchTypes`], not a second projection
+/// or allocation. The enclosing error ADT determines whether the relation proved
+/// a mismatch or could not decide it. Each side independently retains a supported
+/// owned view or a typed projection failure; neither proves conformance.
+/// Copied data survives rollback and session release, while IDs remain bound to
+/// their original session and discarded slots may be reused.
+///
+/// ```
+/// use dotty_core::{Constant, SemanticStore, SourceLiteral, SourceTypeKind, Type};
+/// use dotty_typer::{TypeComparisonTypes, TypeMismatchTypes};
+/// let mut store = SemanticStore::new();
+/// let actual = store.types.alloc(Type::Constant(Constant::Int(2)));
+/// let expected = store.types.alloc(Type::Constant(Constant::Int(1)));
+/// let evidence = TypeComparisonTypes::capture(&store, actual, expected);
+/// let same: &TypeMismatchTypes = &evidence;
+/// assert!(std::ptr::eq(same, &evidence));
+/// drop(store);
+/// assert_eq!(evidence.actual.unwrap().kind, SourceTypeKind::Literal(SourceLiteral::Int(2)));
+/// ```
+pub type TypeComparisonTypes = TypeMismatchTypes;
 
 impl TypeMismatchTypes {
     /// Captures both types read-only before their enclosing attempt rolls back.
@@ -52,7 +78,8 @@ impl TypeMismatchTypes {
 
 impl TyperError {
     /// Borrows retained evidence for direct argument, expected-expression, or
-    /// if/while condition, explicit-return or local-initializer mismatches. No arena access, formatting or allocation occurs. An overload
+    /// if/while condition, explicit-return or local-initializer mismatches.
+    /// No arena access, formatting or allocation occurs. An overload
     /// failure has no unique comparison: inspect its candidates and call
     /// [`super::OverloadRejection::mismatched_types`] instead. Other variants
     /// return `None`; projection errors inside the pair remain observable.
@@ -68,9 +95,28 @@ impl TyperError {
         }
     }
 
+    /// Borrows retained actual/expected types without classifying the outcome.
+    /// Includes every proven mismatch supported by [`Self::mismatched_types`]
+    /// and indecisive argument, expected-expression, if/while condition, return
+    /// and local-initializer comparisons. Inspect the error variant and its
+    /// typed relation cause; an owned
+    /// view is not proof of a mismatch or conformance. Other variants return
+    /// `None`. No store access, allocation, formatting or retry occurs.
+    pub fn compared_types(&self) -> Option<&TypeComparisonTypes> {
+        match self {
+            Self::ApplicationArgumentConformanceUnsupported { types, .. }
+            | Self::ExpectedExpressionConformanceUnsupported { types, .. }
+            | Self::IfConditionConformanceUnsupported { types, .. }
+            | Self::WhileConditionConformanceUnsupported { types, .. }
+            | Self::ReturnExpressionConformanceUnsupported { types, .. }
+            | Self::LocalValueConformanceUnsupported { types, .. } => Some(types),
+            _ => self.mismatched_types(),
+        }
+    }
+
     /// Stable category for supported source diagnostics. Covers unresolved type
     /// and term names, expression/condition/return/local-initializer mismatches
-    /// or unsupported expected-expression conformance,
+    /// or indecisive argument/expression/condition/return/local-initializer conformance,
     /// ordinary call failures, and unsupported method/constructor type-argument
     /// bound checks, repeated parameter reads/calls and unsupported polymorphic
     /// application shapes. Unsupported checks remain distinct from bound violations.
@@ -90,6 +136,21 @@ impl TyperError {
             Self::LocalValueTypeMismatch { .. } => Some("typer.local_value_type_mismatch"),
             Self::ExpectedExpressionConformanceUnsupported { .. } => {
                 Some("typer.expected_expression_conformance_unsupported")
+            }
+            Self::ApplicationArgumentConformanceUnsupported { .. } => {
+                Some("typer.application_argument_conformance_unsupported")
+            }
+            Self::IfConditionConformanceUnsupported { .. } => {
+                Some("typer.if_condition_conformance_unsupported")
+            }
+            Self::WhileConditionConformanceUnsupported { .. } => {
+                Some("typer.while_condition_conformance_unsupported")
+            }
+            Self::ReturnExpressionConformanceUnsupported { .. } => {
+                Some("typer.return_expression_conformance_unsupported")
+            }
+            Self::LocalValueConformanceUnsupported { .. } => {
+                Some("typer.local_value_conformance_unsupported")
             }
             Self::ExplicitTypeArgumentBoundCheckUnsupported { .. } => {
                 Some("typer.explicit_type_argument_bound_check_unsupported")
@@ -146,6 +207,24 @@ impl TyperError {
         }
     }
 
+    pub(super) fn expected_conformance_unsupported(
+        store: &SemanticStore,
+        source: SourceId,
+        tree_index: u32,
+        actual: TypeId,
+        expected: TypeId,
+        error: super::TypeRelationError,
+    ) -> Self {
+        Self::ExpectedExpressionConformanceUnsupported {
+            source,
+            tree_index,
+            actual,
+            expected,
+            error: Box::new(error),
+            types: Box::new(TypeComparisonTypes::capture(store, actual, expected)),
+        }
+    }
+
     pub(super) fn argument_type_mismatch(
         store: &SemanticStore,
         source: SourceId,
@@ -168,6 +247,14 @@ impl TyperError {
 }
 
 impl super::OverloadRejection {
+    /// Borrows this candidate's comparison when its argument was proven not to
+    /// conform. This shares the existing pair with [`Self::mismatched_types`];
+    /// no indecisive relation evidence is invented for unsupported, arity, name
+    /// or bounds rejections, which return `None`. No store access or allocation occurs.
+    pub fn compared_types(&self) -> Option<&TypeComparisonTypes> {
+        self.mismatched_types()
+    }
+
     /// Borrows this candidate's retained argument comparison without consulting
     /// arenas. Arity, name, bounds and other rejections have no pair and return
     /// `None`. Candidate identity and written/formal ordinals stay on the rejection.
@@ -438,6 +525,7 @@ mod tests {
                 found: defs.int,
                 expected: defs.boolean,
             }),
+            types: Box::new(TypeComparisonTypes::capture(&store, defs.int, defs.boolean)),
         };
         assert_eq!(
             error.diagnostic_code(),

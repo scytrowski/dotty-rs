@@ -357,6 +357,55 @@ class SourceCaseClassMatchAcceptanceTests(unittest.TestCase):
                 with self.subTest(status=wrong), self.assertRaisesRegex(gate.ReceiptError, identity):
                     gate.validate_cohorts(repository, reports, output, baseline)
 
+    def test_sorted_map_unsorted_retains_only_the_measured_comparison_evidence(self) -> None:
+        repository = Path(__file__).resolve().parents[2]
+        baseline = repository / "docs/typer-sealed-adt-e2e-cohort-receipt-3.9.0.tsv"
+        baseline_bytes = baseline.read_bytes()
+        rows = gate.read_tsv(baseline)[1]
+        identity = gate.SORTED_MAP_UNSORTED_IDENTITY
+        old = next(row["current_status"] for row in gate.read_tsv(repository / gate.CLASSLOADER_COHORT)[1]
+                   if row["identity"] == identity)
+        evidence = (
+            'TypeMismatchTypes { actual: Err(Unsupported(TypeId(1735))), '
+            'expected: Ok(SourceType { ty: TypeId(1734), kind: Applied { '
+            'constructor: SourceType { ty: TypeId(1729), kind: Named(SourceNamedType { '
+            'ty: TypeId(1729), symbol: SymbolId(157), name: "Map" }) }, arguments: ['
+            'SourceType { ty: TypeId(1731), kind: TypeParameter { symbol: SymbolId(48), name: "K" } }, '
+            'SourceType { ty: TypeId(1733), kind: TypeParameter { symbol: SymbolId(49), name: "V" } }'
+            '] } }) }'
+        )
+        live = old[:-2] + ", types: " + evidence + " }"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "live.tsv"
+            reports = self.cohort_reports(rows, root, {identity: (live, "not_available")})
+            gate.validate_cohorts(repository, reports, output, baseline)
+            observed = next(row for row in gate.read_tsv(output)[1] if row["identity"] == identity)
+            self.assertEqual(observed["first_status"], live)
+            self.assertEqual(observed["second_status"], live)
+            self.assertEqual(baseline.read_bytes(), baseline_bytes)
+            for wrong in (
+                live.replace("tree_index: 50", "tree_index: 51"),
+                live.replace("symbol: SymbolId(43)", "symbol: SymbolId(44)"),
+                live.replace("state: Missing", "state: Completing"),
+                live.replace("Unsupported(TypeId(1735))", "Unsupported(TypeId(1734))"),
+                live.replace("ty: TypeId(1734)", "ty: TypeId(1735)"),
+                live.replace("symbol: SymbolId(157)", "symbol: SymbolId(158)"),
+                live.replace('name: "K"', 'name: "V"'),
+                live.replace("SymbolId(49)", "SymbolId(48)"),
+                live.replace("types: TypeMismatchTypes", "types: OtherTypes"),
+            ):
+                reports = self.cohort_reports(rows, root, {identity: (wrong, "not_available")})
+                with self.subTest(status=wrong), self.assertRaisesRegex(gate.ReceiptError, identity):
+                    gate.validate_cohorts(repository, reports, output, baseline)
+            reports = self.cohort_reports(rows, root, {identity: (live, "Int")})
+            with self.assertRaisesRegex(gate.ReceiptError, identity):
+                gate.validate_cohorts(repository, reports, output, baseline)
+            reports = self.cohort_reports(rows, root, {identity: (live, "not_available")})
+            self.set_report_cell(reports, 3, identity, "status", old)
+            with self.assertRaisesRegex(gate.ReceiptError, "two deterministic passes disagree"):
+                gate.validate_cohorts(repository, reports, output, baseline)
+
     def test_live_cohort_receipt_accepts_only_measured_either_swap_completion(self) -> None:
         repository = Path(__file__).resolve().parents[2]
         baseline = repository / "docs/typer-sealed-adt-e2e-cohort-receipt-3.9.0.tsv"

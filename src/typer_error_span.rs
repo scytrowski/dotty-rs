@@ -1,15 +1,23 @@
-use crate::core::{AstArena, SourceId, SourceSpan, TreeKind, Untyped};
+use crate::core::{AstArena, SourceId, SourceSpan, TreeId, TreeKind, Untyped};
 use crate::typer::TyperError;
 
 enum ErrorSite {
     Tree,
     Argument(usize),
-    TypeApplication { argument: Option<usize> },
+    RecordedArgument {
+        index: usize,
+        value: Option<TreeId<Untyped>>,
+    },
+    TypeApplication {
+        argument: Option<usize>,
+    },
     ConstructorTypeArgument(usize),
     IfCondition,
     WhileCondition,
     ReturnValue,
-    AssignmentTarget { reported_lhs: Option<u32> },
+    AssignmentTarget {
+        reported_lhs: Option<u32>,
+    },
     LocalInitializer,
     RecordedName(SourceSpan),
 }
@@ -32,14 +40,17 @@ enum ErrorSite {
 ///   were inferred.
 /// - Expected expression type mismatches and unsupported conformance checks
 ///   identify the checked expression.
-///   Local value type mismatches identify the initializer.
+///   Local value mismatches or indecisive checks identify the initializer.
+///   An indecisive argument check requires its recorded value tree to match the
+///   written operand at the reported index, excluding any named label. A failed
+///   extension-receiver comparison has no written operand and remains unlocated.
 /// - [`TyperError::UnsupportedExpression`] identifies the whole expression
 ///   reported by the typer in the original untyped AST.
 /// - Repeated-application and unsupported polymorphic-shape deferrals identify
 ///   the reported whole call. A repeated-parameter read identifies that read.
 /// - An immutable or non-assignable assignment target identifies the left-hand side.
-/// - A condition type mismatch points to the condition of the `if` or `while`.
-///   A return type mismatch points to the returned expression, or the bare `return`.
+/// - A condition mismatch or indecisive check points to the `if`/`while` condition.
+///   A return mismatch or indecisive check points to its value or the bare `return`.
 /// - Missing, ambiguous and wrong-kind names use the position carried by the
 ///   error when present, otherwise the reported tree's position. A missing
 ///   member points to its reported expression (the whole selection for `x.y`).
@@ -221,14 +232,26 @@ pub fn typer_error_span_with<'a>(
         ),
         TyperError::IfConditionTypeMismatch {
             source, tree_index, ..
+        }
+        | TyperError::IfConditionConformanceUnsupported {
+            source, tree_index, ..
         } => (source, tree_index, ErrorSite::IfCondition),
         TyperError::WhileConditionTypeMismatch {
+            source, tree_index, ..
+        }
+        | TyperError::WhileConditionConformanceUnsupported {
             source, tree_index, ..
         } => (source, tree_index, ErrorSite::WhileCondition),
         TyperError::ReturnExpressionTypeMismatch {
             source, tree_index, ..
+        }
+        | TyperError::ReturnExpressionConformanceUnsupported {
+            source, tree_index, ..
         } => (source, tree_index, ErrorSite::ReturnValue),
         TyperError::LocalValueTypeMismatch {
+            source, tree_index, ..
+        }
+        | TyperError::LocalValueConformanceUnsupported {
             source, tree_index, ..
         } => (source, tree_index, ErrorSite::LocalInitializer),
         TyperError::ApplicationArgumentTypeMismatch {
@@ -237,6 +260,20 @@ pub fn typer_error_span_with<'a>(
             argument_index,
             ..
         } => (source, tree_index, ErrorSite::Argument(argument_index)),
+        TyperError::ApplicationArgumentConformanceUnsupported {
+            source,
+            tree_index,
+            argument_index,
+            argument_tree,
+            ..
+        } => (
+            source,
+            tree_index,
+            ErrorSite::RecordedArgument {
+                index: argument_index,
+                value: argument_tree,
+            },
+        ),
         _ => return None,
     };
     let ast = ast_for(source)?;
@@ -276,6 +313,19 @@ pub fn typer_error_span_with<'a>(
                 _ => arg,
             }
         }
+        (ErrorSite::RecordedArgument { index, value }, TreeKind::Apply(call)) => {
+            let arg = *call.args.get(index)?;
+            let original = match &ast.try_get(arg)?.kind {
+                TreeKind::NamedArg(named) => named.arg,
+                _ => arg,
+            };
+            // A receiver comparison has no written operand. A substituted
+            // argument value is not the expression observed by the typer.
+            if value != Some(original) {
+                return None;
+            }
+            original
+        }
         (ErrorSite::AssignmentTarget { reported_lhs }, TreeKind::Assign(assign))
             if reported_lhs.is_none_or(|index| index == assign.lhs.index()) =>
         {
@@ -298,6 +348,72 @@ pub fn typer_error_span_with<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indecisive_arguments_require_the_recorded_value_and_never_choose_a_receiver_operand() {
+        use crate::core::{Definitions, SemanticStore};
+        let source = SourceId::from_index(7);
+        let text = "class C { def bad(): Int = only(right = true, left = value) }";
+        let mut store = SemanticStore::new();
+        let defs = Definitions::bootstrap(&mut store);
+        let mut ast = parse_ast(text, source, &mut store);
+        let foreign = parse_ast(text, SourceId::from_index(8), &mut store);
+        let (call, arguments) = ast
+            .iter()
+            .find_map(|(tree, node)| match &node.kind {
+                TreeKind::Apply(call) => Some((tree, call.args.clone())),
+                _ => None,
+            })
+            .unwrap();
+        let values: Vec<_> = arguments
+            .iter()
+            .map(|tree| match &ast.get(*tree).kind {
+                TreeKind::NamedArg(named) => named.arg,
+                _ => panic!(),
+            })
+            .collect();
+        let error = |index, value| TyperError::ApplicationArgumentConformanceUnsupported {
+            source,
+            tree_index: call.index(),
+            argument_index: index,
+            argument_tree: value,
+            actual: defs.int,
+            expected: defs.boolean,
+            error: Box::new(crate::typer::TypeRelationError::UnsupportedType {
+                found: defs.int,
+                expected: defs.boolean,
+            }),
+            types: Box::new(crate::TypeComparisonTypes::capture(
+                &store,
+                defs.int,
+                defs.boolean,
+            )),
+        };
+        let position = ast.get(values[1]).position.unwrap();
+        assert_eq!(
+            typer_error_span(&error(1, Some(values[1])), &ast),
+            Some(position)
+        );
+        assert_eq!(typer_error_span(&error(1, Some(values[0])), &ast), None);
+        assert_eq!(
+            typer_error_span(&error(usize::MAX, Some(values[1])), &ast),
+            None
+        );
+        assert_eq!(typer_error_span(&error(1, Some(values[1])), &foreign), None);
+        let report = crate::ReportedTyperError::from_typer(error(0, None), |_| Some(&ast));
+        assert_eq!(report.source(), Some(source));
+        assert_eq!(report.location(), None);
+        assert!(report.compared_types().is_some());
+        assert!(report.mismatched_types().is_none());
+        ast.get_mut(values[1]).position = None;
+        assert_eq!(typer_error_span(&error(1, Some(values[1])), &ast), None);
+        ast.get_mut(values[1]).position = Some(position);
+        let TreeKind::NamedArg(named) = &mut ast.get_mut(arguments[1]).kind else {
+            panic!()
+        };
+        named.arg = values[0];
+        assert_eq!(typer_error_span(&error(1, Some(values[1])), &ast), None);
+    }
     use crate::core::{
         Apply, ApplyKind, Constant, Definitions, Literal, SemanticStore, SourceId, Span, TextRange,
         Tree, TreeKind,
@@ -496,6 +612,11 @@ mod tests {
                 found: defs.int,
                 expected: defs.boolean,
             }),
+            types: Box::new(crate::TypeComparisonTypes::capture(
+                &store,
+                defs.int,
+                defs.boolean,
+            )),
         };
         let report = crate::ReportedTyperError::from_typer(error(), |_| Some(&ast));
         let span = report.location().unwrap().span().range();

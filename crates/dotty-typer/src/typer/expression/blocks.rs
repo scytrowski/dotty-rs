@@ -1478,6 +1478,11 @@ impl SourceTyper<'_> {
                         actual,
                         expected: declared_type,
                         error: Box::new(error),
+                        types: Box::new(crate::TypeComparisonTypes::capture(
+                            self.store,
+                            actual,
+                            declared_type,
+                        )),
                     });
                 }
             }

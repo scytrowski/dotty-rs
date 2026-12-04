@@ -578,16 +578,16 @@ impl SourceTyper<'_> {
         }
         self.complete_relation_type(view, journal, &mut HashSet::new(), 0)?;
         let bases = self.nominal_views_as(view, target).map_err(|error| {
-            TyperError::ExpectedExpressionConformanceUnsupported {
-                source: self.source,
-                tree_index: site,
-                actual: view,
-                expected: {
-                    let prefix = self.type_symbol_prefix(target);
-                    self.store.types.alloc(Type::type_ref(prefix, target))
-                },
-                error: Box::new(error),
-            }
+            let prefix = self.type_symbol_prefix(target);
+            let expected = self.store.types.alloc(Type::type_ref(prefix, target));
+            TyperError::expected_conformance_unsupported(
+                self.store,
+                self.source,
+                site,
+                view,
+                expected,
+                error,
+            )
         })?;
         let Some((&base, rest)) = bases.split_first() else {
             return Ok(None);
