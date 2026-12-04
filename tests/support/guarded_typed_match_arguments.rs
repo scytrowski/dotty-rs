@@ -518,7 +518,10 @@ fn guarded_typed_match_arguments_execute_on_jdk21() {
     if !super::jdk_available() {
         return;
     }
-    let directory = write_fixture("java");
+    execute_fixture_on_jdk21(write_fixture("java"));
+}
+
+pub(super) fn execute_fixture_on_jdk21(directory: std::path::PathBuf) {
     let compile = std::process::Command::new("javac")
         .args(["--release", "21", "-cp"])
         .arg(&directory)

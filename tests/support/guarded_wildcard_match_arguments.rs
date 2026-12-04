@@ -202,3 +202,72 @@ fn guarded_wildcard_match_arguments_authenticate_bindings_types_guards_limits_an
         }
     }
 }
+
+// Change only guarded typed wildcard prefixes in the frozen producer source.
+// Typed final fallbacks and single typed matches remain as regression controls.
+fn fixture_source() -> String {
+    let mut source =
+        include_str!("../fixtures/jvm_tasty_guarded_typed_matches/GuardedTypedMatches.scala")
+            .to_owned();
+    for (selector, _, _) in super::if_call_arguments::TYPES {
+        source = source.replace(&format!("case _:{selector} if"), "case _ if");
+    }
+    assert!(!source.contains("case _:Float if"));
+    assert_eq!(source.matches("case _ if").count(), 27);
+    source
+}
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let source = fixture_source();
+    let output = emit(&source);
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-guarded-wildcard-match-arguments-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn guarded_wildcard_match_arguments_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    super::guarded_typed_match_arguments::execute_fixture_on_jdk21(write_fixture("java"));
+}
+
+#[test]
+fn guarded_wildcard_matches_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_guarded_wildcard_matches/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains(
+        "Original Rust guarded-wildcard match primitive argument calls accepted by pinned Scala 3.9"
+    ));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
