@@ -4896,7 +4896,7 @@ fn generic_field_initializers_and_inferred_types_refresh_through_typed_failure_a
                 &client,
                 2,
                 2,
-                json!([{"range":range(2,at,at+1),"severity":1,"source":"dotty","code":"typer.expected_expression_conformance_unsupported","message":"Cannot check expression conformance for these types"}]),
+                json!([{"range":range(2,at,at+1),"severity":1,"source":"dotty","code":"typer.expected_expression_conformance_unsupported","message":"Cannot check whether B conforms to A"}]),
             );
             let read = token_column(enc, caller_lines[1], "b.value") + 2;
             assert_eq!(
@@ -6262,6 +6262,251 @@ fn specialized_provider_errors_keep_independent_calls_and_refresh_applied_types_
             assert_eq!(
                 client.hover(provider, 3, check)["contents"]["value"],
                 "def check(b: Box[2]): Int"
+            );
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn indecisive_comparisons_transition_to_proven_mismatches_and_clear_after_consumer_edits() {
+    let model = "package model\r\nclass Ops { def only(value: Int): Int = value; def choose(left: Int, right: Boolean): Int = left; def later(flag: Boolean)(value: Int): Int = value; def value(): Int = 7 }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            client.open(provider, model);
+            let mut previous = "class Use {}".to_owned();
+            client.open(consumer, &previous);
+            let width = |s: &str| {
+                if enc == "utf-8" {
+                    s.len()
+                } else {
+                    s.encode_utf16().count()
+                }
+            };
+            let whole = |text: &str| {
+                let lines: Vec<_> = text.split("\r\n").collect();
+                json!({"start":{"line":0,"character":0},"end":{"line":lines.len()-1,"character":width(lines.last().unwrap())}})
+            };
+            let mut version = 1;
+            for (body, result, code, wrong, repair, expected, mismatch_message) in [
+                (
+                    "«value»",
+                    "Int",
+                    "typer.expected_expression_conformance_unsupported",
+                    "Boolean",
+                    "Int",
+                    "Int",
+                    "Expression does not conform to the expected type",
+                ),
+                (
+                    "o.only(«value»)",
+                    "Int",
+                    "typer.application_argument_conformance_unsupported",
+                    "Boolean",
+                    "Int",
+                    "Int",
+                    "Expected Int, found Boolean",
+                ),
+                (
+                    "o.choose(right = true, left = «value»)",
+                    "Int",
+                    "typer.application_argument_conformance_unsupported",
+                    "Boolean",
+                    "Int",
+                    "Int",
+                    "Expected Int, found Boolean",
+                ),
+                (
+                    "o.later(true)(«value»)",
+                    "Int",
+                    "typer.application_argument_conformance_unsupported",
+                    "Boolean",
+                    "Int",
+                    "Int",
+                    "Expected Int, found Boolean",
+                ),
+                (
+                    "if «value» then 1 else 0",
+                    "Int",
+                    "typer.if_condition_conformance_unsupported",
+                    "Int",
+                    "Boolean",
+                    "Boolean",
+                    "Expected Boolean, found Int",
+                ),
+                (
+                    "while «value» do ()",
+                    "Unit",
+                    "typer.while_condition_conformance_unsupported",
+                    "Int",
+                    "Boolean",
+                    "Boolean",
+                    "Expected Boolean, found Int",
+                ),
+                (
+                    "return «value»",
+                    "Int",
+                    "typer.return_expression_conformance_unsupported",
+                    "Boolean",
+                    "Int",
+                    "Int",
+                    "Expected Int, found Boolean",
+                ),
+                (
+                    "«return»",
+                    "T",
+                    "typer.return_expression_conformance_unsupported",
+                    "Int",
+                    "Unit",
+                    "T",
+                    "Expected Int, found Unit",
+                ),
+                (
+                    "{ val n: Int = «value»; 7 }",
+                    "Int",
+                    "typer.local_value_conformance_unsupported",
+                    "Boolean",
+                    "Int",
+                    "Int",
+                    "Expected Int, found Boolean",
+                ),
+                (
+                    "{ var n: Int = «value»; 7 }",
+                    "Int",
+                    "typer.local_value_conformance_unsupported",
+                    "Boolean",
+                    "Int",
+                    "Int",
+                    "Expected Int, found Boolean",
+                ),
+            ] {
+                let source = |parameter: &str, result: &str| {
+                    format!(
+                        "package model\r\nclass Use {{ def bad[T](o: Ops, value: {parameter}): {result} = /* 😀 */ {body}; def good(o: Ops): Int = o.value() }}"
+                    )
+                };
+                for (parameter, result, message, code) in [
+                    (
+                        "T",
+                        result,
+                        format!(
+                            "Cannot check whether {} conforms to {expected}",
+                            if result == "T" { "Unit" } else { "T" }
+                        ),
+                        code.to_owned(),
+                    ),
+                    (
+                        if result == "T" { "T" } else { wrong },
+                        if result == "T" { wrong } else { result },
+                        mismatch_message.to_owned(),
+                        code.replace("_conformance_unsupported", "_type_mismatch"),
+                    ),
+                ] {
+                    let marked = source(parameter, result);
+                    let (before, tail) = marked.split_once('«').unwrap();
+                    let (selected, after) = tail.split_once('»').unwrap();
+                    let text = format!("{before}{selected}{after}");
+                    version += 1;
+                    client.edit(consumer, version, whole(&previous), &text);
+                    let column = width(before.rsplit("\r\n").next().unwrap());
+                    client.diagnostics(consumer,version,json!([{"range":range(1,column,column+width(selected)),"severity":1,"source":"dotty","code":code,"message":message}]));
+                    let line = text.split("\r\n").nth(1).unwrap();
+                    assert_eq!(
+                        client.hover(consumer, 1, token_column(enc, line, "o.value()") + 2)["contents"]
+                            ["value"],
+                        "def value(): Int"
+                    );
+                    previous = text;
+                }
+                let fixed = source(
+                    if result == "T" { "T" } else { repair },
+                    if result == "T" { repair } else { result },
+                )
+                .replace(['«', '»'], "");
+                version += 1;
+                client.edit(consumer, version, whole(&previous), &fixed);
+                client.diagnostics(consumer, version, json!([]));
+                previous = fixed;
+            }
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn indecisive_provider_comparisons_refresh_after_signature_edits_without_hiding_other_calls() {
+    let lines = [
+        "package model",
+        "class Ops {",
+        " def returning[T](value: T): Int = /* 😀 */ 7",
+        " def initializing[T](value: T): Int = { /* 😀 */ val café: Int = 7; 7 }",
+        " def stable(): Int = 7",
+        "}",
+    ];
+    let caller = "package model\r\nclass Use { def run(o: Ops): Int = o.stable() }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let original = lines.join("\r\n");
+            client.open(provider, &original);
+            client.open(consumer, caller);
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":5,"character":1}});
+            let bad = original
+                .replace("/* 😀 */ 7", "/* 😀 */ return value")
+                .replace("café: Int = 7", "café: Int = value");
+            let reports = |text: &str, proven: bool| {
+                let lines: Vec<_> = text.split("\r\n").collect();
+                let ret = token_column(enc, lines[2], "return value") + 7;
+                let local = token_column(enc, lines[3], "= value") + 2;
+                let suffix = if proven {
+                    "type_mismatch"
+                } else {
+                    "conformance_unsupported"
+                };
+                let message = if proven {
+                    "Expected Int, found Boolean"
+                } else {
+                    "Cannot check whether T conforms to Int"
+                };
+                json!([
+                    {"range":range(2,ret,ret+5),"severity":1,"source":"dotty","code":format!("typer.return_expression_{suffix}"),"message":message},
+                    {"range":range(3,local,local+5),"severity":1,"source":"dotty","code":format!("typer.local_value_{suffix}"),"message":message},
+                ])
+            };
+            client.edit(provider, 2, whole(), &bad);
+            client.diagnostics(provider, 2, reports(&bad, false));
+            let stable = token_column(enc, caller.split("\r\n").nth(1).unwrap(), "stable(");
+            assert_eq!(
+                client.hover(consumer, 1, stable)["contents"]["value"],
+                "def stable(): Int"
+            );
+            let wrong = bad.replace("value: T", "value: Boolean");
+            client.edit(provider, 3, whole(), &wrong);
+            client.diagnostics(provider, 3, reports(&wrong, true));
+            let fixed = bad.replace("value: T", "value: Int");
+            client.edit(provider, 4, whole(), &fixed);
+            client.diagnostics(provider, 4, json!([]));
+            let returning = token_column(enc, lines[2], "returning[");
+            assert_eq!(
+                client.hover(provider, 2, returning)["contents"]["value"],
+                "def returning[T >: Nothing <: Any](value: Int): Int"
+            );
+            assert_eq!(
+                client.hover(consumer, 1, stable)["contents"]["value"],
+                "def stable(): Int"
+            );
+            client.edit(provider, 5, whole(), &original);
+            client.diagnostics(provider, 5, json!([]));
+            assert_eq!(
+                client.hover(provider, 2, returning)["contents"]["value"],
+                "def returning[T >: Nothing <: Any](value: T): Int"
             );
             client.shutdown();
         }
