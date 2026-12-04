@@ -76,6 +76,39 @@ fn single_wildcard_arguments_compose_across_selectors_results_receivers_and_slot
                         let text = source(selector, ty, &expression, injected, style);
                         let first = emit(&text);
                         let again = emit(&text);
+                        // Erasing an already-proved type on an irrefutable pattern
+                        // preserves code and all child-control-flow frames.
+                        let control =
+                            emit(&text.replace("case _ =>", &format!("case _:{selector} =>")));
+                        let code =
+                            |output: &dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts| {
+                                use dotty::classfile::{Attribute, ClassFile, Reader};
+                                let f = ClassFile::decode(&mut Reader::new(
+                                    output.classes()[1].classfile_bytes(),
+                                ))
+                                .unwrap();
+                                let m = f
+                                    .methods
+                                    .iter()
+                                    .find(|m| f.constant_pool.utf8(m.name_index) == Ok("call"))
+                                    .unwrap();
+                                let [Attribute::Code(c)] = m.attributes.as_slice() else {
+                                    panic!()
+                                };
+                                let frames: Vec<_> = c
+                                    .attributes
+                                    .iter()
+                                    .map(|a| {
+                                        let Attribute::Other(a) = a else { panic!() };
+                                        (
+                                            f.constant_pool.utf8(a.name_index).unwrap().to_owned(),
+                                            a.bytes.to_vec(),
+                                        )
+                                    })
+                                    .collect();
+                                (c.max_stack, c.max_locals, c.code.to_vec(), frames)
+                            };
+                        assert_eq!(code(&first), code(&control));
                         for (a, b) in first.classes().iter().zip(again.classes()) {
                             assert_eq!(a.classfile_bytes(), b.classfile_bytes());
                             assert_eq!(a.tasty_bytes(), b.tasty_bytes());
@@ -199,4 +232,105 @@ fn single_wildcard_arguments_authenticate_bindings_types_limits_and_exclusions()
             );
         }
     }
+}
+
+// Derive thirteen methods from the frozen source, with unchanged client expectations.
+fn fixture_source() -> String {
+    let mut holder = false;
+    let mut changed = 0;
+    let lines =
+        include_str!("../fixtures/jvm_tasty_guarded_typed_matches/GuardedTypedMatches.scala")
+            .lines()
+            .map(|line| {
+                if line.starts_with("class Holder(") {
+                    holder = true;
+                }
+                if line.contains("def sole") || line.contains("def selectorTrap(") {
+                    changed += 1;
+                    let mut result = line.to_owned();
+                    for family in ["Int", "Boolean", "Long", "Float", "Double"] {
+                        result = result.replace(&format!("case _:{family} =>"), "case _ =>");
+                    }
+                    result
+                } else if holder && line.contains("def call") {
+                    changed += 1;
+                    let start = line.find("(wideKey match").unwrap();
+                    let end = line.rfind(')').unwrap();
+                    let operand = &line[start..end];
+                    format!(
+                        "{}(wideKey match {{case _ => {operand}}}){}",
+                        &line[..start],
+                        &line[end..]
+                    )
+                } else if line.contains("def putInt(") {
+                    changed += 1;
+                    line.replace("(wideKey match {", "(key match {case _ => (wideKey match {")
+                        .replace("}),x)", "})}),x)")
+                } else if line.contains("def mixed(") {
+                    changed += 1;
+                    line.replacen("(x match {", "(x match {case _ => (x match {", 1)
+                        .replace("}),0)", "})}),0)")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>();
+    assert_eq!(changed, 13);
+    let source = lines.join("\n") + "\n";
+    assert_eq!(source.matches("case _ =>").count(), 13);
+    source
+}
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = emit(&fixture_source());
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-single-wildcard-arguments-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn single_wildcard_arguments_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    super::guarded_typed_match_arguments::execute_fixture_on_jdk21(write_fixture("java"));
+}
+
+#[test]
+fn single_wildcard_arguments_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_single_wildcard_arguments/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains(
+        "Original Rust single-wildcard match primitive argument calls accepted by pinned Scala 3.9"
+    ));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
 }
