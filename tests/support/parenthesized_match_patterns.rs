@@ -346,3 +346,65 @@ fn parenthesized_patterns_authenticate_every_wrapper_binding_and_bound_cycles() 
         }
     }
 }
+
+fn fixture_source() -> String {
+    let source = super::single_wildcard_call_arguments::fixture_source();
+    let wrapped = parenthesize(&source, 2);
+    assert_eq!(wrapped.matches("case ").count(), 133);
+    assert_eq!(wrapped.matches("case ((_))").count(), 13);
+    wrapped
+}
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = emit(&fixture_source());
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-parenthesized-match-patterns-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn parenthesized_patterns_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    super::guarded_typed_match_arguments::execute_fixture_on_jdk21(write_fixture("java"));
+}
+
+#[test]
+fn parenthesized_patterns_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_parenthesized_match_patterns/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains(
+        "Original Rust parenthesized-pattern primitive argument calls accepted by pinned Scala 3.9"
+    ));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
