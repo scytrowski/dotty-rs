@@ -474,7 +474,8 @@ fn guarded_typed_match_arguments_authenticate_children_bindings_limits_and_rejec
             );
         }
     }
-    for expression in ["x match {case true if flag => this.seed;case false => value}"] {
+    {
+        let expression = "x match {case true if flag => this.seed;case false => value}";
         assert!(
             dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
                 &source("Boolean", "Int", expression, false, 0),
