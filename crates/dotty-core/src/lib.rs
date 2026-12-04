@@ -17,7 +17,9 @@
 #![deny(missing_docs)]
 #![doc = include_str!("guide.md")]
 
+mod analysis_control;
 pub mod ast;
+pub use analysis_control::{AnalysisCancelled, AnalysisControl, AnalysisError, CancellationToken};
 mod context_closure;
 mod source_literal;
 mod source_type;
@@ -70,8 +72,8 @@ pub mod core {
     pub use super::types;
     pub use super::types::*;
     pub use super::{
-        SourceLiteral, SourceNamedType, SourceType, SourceTypeError, SourceTypeKind,
-        SourceTypeParameter,
+        AnalysisCancelled, AnalysisControl, AnalysisError, CancellationToken, SourceLiteral,
+        SourceNamedType, SourceType, SourceTypeError, SourceTypeKind, SourceTypeParameter,
     };
 }
 

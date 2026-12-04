@@ -14,6 +14,8 @@ pub use dotty_classfile::classfile;
 /// TASTy unpickler, and namer/typer.
 pub use dotty_core::core;
 
+pub use dotty_core::{AnalysisCancelled, AnalysisControl, AnalysisError, CancellationToken};
+
 /// Scala 3 source lexer and contextual scanner.
 pub use dotty_lexer as lexer;
 
