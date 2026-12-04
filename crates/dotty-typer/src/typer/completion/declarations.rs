@@ -1268,10 +1268,18 @@ impl SourceTyper<'_> {
             self.packages,
         )
         .with_resolver(Box::new(&mut *self.resolver));
-        probe.complete_symbol(ctor)?;
-        let context = probe.expression_context_for(ctor)?;
-        probe.uninitialized_parent_receiver = Some(class);
-        Ok(Some(inspect(&mut probe, context)))
+        probe.analysis_control = self.analysis_control.clone();
+        let result = (|| {
+            probe.complete_symbol(ctor)?;
+            let context = probe.expression_context_for(ctor)?;
+            probe.uninitialized_parent_receiver = Some(class);
+            Ok(Some(inspect(&mut probe, context)))
+        })();
+        let result = probe.poll_cancellation().and(result);
+        if probe.cancellation_observed.get() {
+            self.cancellation_observed.set(true);
+        }
+        result
     }
 
     fn type_parent_constructor_application(

@@ -2437,30 +2437,39 @@ impl SourceTyper<'_> {
             self.packages,
         )
         .with_resolver(Box::new(&mut *self.resolver));
-        let context = probe.run_expression_transaction(|typer, journal, mappings| {
-            let mut context = typer.expression_context_for(owner)?;
-            if let Some(scope) = typer.enclosing_method_type_scope(context)? {
-                typer.active_local_type_scopes.push(scope);
-            }
-            for step in path {
-                match step {
-                    ExpressionScopeStep::Block(prefix) => {
-                        context = typer.enter_expression_block(context)?.1;
-                        for &stat in prefix {
-                            typer.type_block_stat_expansion(stat, context, journal, mappings)?;
+        probe.analysis_control = self.analysis_control.clone();
+        let result = (|| {
+            let context = probe.run_expression_transaction(|typer, journal, mappings| {
+                let mut context = typer.expression_context_for(owner)?;
+                if let Some(scope) = typer.enclosing_method_type_scope(context)? {
+                    typer.active_local_type_scopes.push(scope);
+                }
+                for step in path {
+                    match step {
+                        ExpressionScopeStep::Block(prefix) => {
+                            context = typer.enter_expression_block(context)?.1;
+                            for &stat in prefix {
+                                typer
+                                    .type_block_stat_expansion(stat, context, journal, mappings)?;
+                            }
+                        }
+                        ExpressionScopeStep::Initializer(tree, value, position) => {
+                            typer.prepare_local_value_initializer(
+                                tree, value, position, context, journal,
+                            )?;
                         }
                     }
-                    ExpressionScopeStep::Initializer(tree, value, position) => {
-                        typer.prepare_local_value_initializer(
-                            tree, value, position, context, journal,
-                        )?;
-                    }
                 }
-            }
-            Ok(context)
-        })?;
-        probe.active_local_type_scopes.clear();
-        Ok(Some(inspect(&mut probe, context)))
+                Ok(context)
+            })?;
+            probe.active_local_type_scopes.clear();
+            Ok(Some(inspect(&mut probe, context)))
+        })();
+        let result = probe.poll_cancellation().and(result);
+        if probe.cancellation_observed.get() {
+            self.cancellation_observed.set(true);
+        }
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
