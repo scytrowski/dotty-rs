@@ -111,6 +111,7 @@ fn actual_and_expected_values_outlive_rollback_source_trees_and_error_objects() 
             };
             assert_eq!(report.source(), Some(USE));
             if let Some(types) = report.mismatched_types() {
+                assert!(std::ptr::eq(types, report.compared_types().unwrap()));
                 // The core and facade expose the identical Rust type.
                 let actual: &dotty::SourceType = types.actual.as_ref().unwrap();
                 let expected = types.expected.as_ref().unwrap();
@@ -142,6 +143,7 @@ fn actual_and_expected_values_outlive_rollback_source_trees_and_error_objects() 
                 assert_eq!(candidates.len(), 2);
                 for ((_, reason), expected) in candidates.iter().zip([1, 2]) {
                     let types = reason.mismatched_types().unwrap();
+                    assert!(std::ptr::eq(types, reason.compared_types().unwrap()));
                     assert_eq!(literal(types.actual.as_ref().unwrap()), &L::Int(3));
                     assert_eq!(literal(types.expected.as_ref().unwrap()), &L::Int(expected));
                     owned.push(types.clone());
@@ -186,8 +188,8 @@ fn unsupported_or_over_budget_evidence_remains_typed_and_does_not_erase_the_othe
         args: vec![literal; 255],
     });
     let before = store.checkpoint();
-    let partial = dotty::TypeMismatchTypes::capture(&store, array, literal);
-    let limited = dotty::TypeMismatchTypes::capture(&store, wide, literal);
+    let partial = dotty::TypeComparisonTypes::capture(&store, array, literal);
+    let limited = dotty::TypeComparisonTypes::capture(&store, wide, literal);
     assert_eq!(store.checkpoint(), before);
     drop(store);
     assert_eq!(
@@ -448,5 +450,244 @@ fn local_applied_comparison_keeps_canonical_provider_identity_and_survives_annot
             panic!()
         };
         assert_eq!(literal(&arguments[0]), &dotty::SourceLiteral::Int(2));
+    }
+}
+
+fn relation_cause(error: &dotty::typer::TyperError) -> &dotty::typer::TypeRelationError {
+    use dotty::typer::TyperError as E;
+    match error {
+        E::ApplicationArgumentConformanceUnsupported { error, .. }
+        | E::ExpectedExpressionConformanceUnsupported { error, .. }
+        | E::IfConditionConformanceUnsupported { error, .. }
+        | E::WhileConditionConformanceUnsupported { error, .. }
+        | E::ReturnExpressionConformanceUnsupported { error, .. }
+        | E::LocalValueConformanceUnsupported { error, .. } => error,
+        _ => panic!("{error:?}"),
+    }
+}
+
+#[test]
+fn indecisive_comparisons_keep_canonical_bindings_and_change_to_mismatch_or_success_after_edit() {
+    let model = "package model\nclass Ops { def only(value: Int): Int = value; def choose(left: Int, right: Boolean): Int = left; def later(flag: Boolean)(value: Int): Int = value; def value(): Int = 7 }";
+    for (body, result, code, wrong, repair) in [
+        (
+            "«value»",
+            "Int",
+            "typer.expected_expression_conformance_unsupported",
+            "Boolean",
+            "Int",
+        ),
+        (
+            "o.only(«value»)",
+            "Int",
+            "typer.application_argument_conformance_unsupported",
+            "Boolean",
+            "Int",
+        ),
+        (
+            "o.choose(right = true, left = «value»)",
+            "Int",
+            "typer.application_argument_conformance_unsupported",
+            "Boolean",
+            "Int",
+        ),
+        (
+            "o.later(true)(«value»)",
+            "Int",
+            "typer.application_argument_conformance_unsupported",
+            "Boolean",
+            "Int",
+        ),
+        (
+            "if «value» then 1 else 0",
+            "Int",
+            "typer.if_condition_conformance_unsupported",
+            "Int",
+            "Boolean",
+        ),
+        (
+            "while «value» do ()",
+            "Unit",
+            "typer.while_condition_conformance_unsupported",
+            "Int",
+            "Boolean",
+        ),
+        (
+            "return «value»",
+            "Int",
+            "typer.return_expression_conformance_unsupported",
+            "Boolean",
+            "Int",
+        ),
+        (
+            "«return»",
+            "T",
+            "typer.return_expression_conformance_unsupported",
+            "Int",
+            "Unit",
+        ),
+        (
+            "{ val n: Int = «value»; 7 }",
+            "Int",
+            "typer.local_value_conformance_unsupported",
+            "Boolean",
+            "Int",
+        ),
+        (
+            "{ var n: Int = «value»; 7 }",
+            "Int",
+            "typer.local_value_conformance_unsupported",
+            "Boolean",
+            "Int",
+        ),
+    ] {
+        let source = |body: &str, parameter: &str, result: &str| {
+            format!(
+                "package model\nclass Use {{ def bad[T](o: Ops, value: {parameter}): {result} = /* 😀 */ {body}; def good(o: Ops): Int = o.value() }}"
+            )
+        };
+        let marked = source(body, "T", result);
+        let (before, tail) = marked.split_once('«').unwrap();
+        let (selected, after) = tail.split_once('»').unwrap();
+        let text = format!("{before}{selected}{after}");
+        let body = body.replace(['«', '»'], "");
+        for reverse in [false, true] {
+            let (index, _, errors, preparation, _) = analyze(model, &text, reverse);
+            assert!(preparation.is_empty());
+            let [diagnostic] = errors.as_slice() else {
+                panic!("{errors:?}")
+            };
+            let dotty::SemanticIssue::Typing(report) = &diagnostic.issue else {
+                panic!()
+            };
+            assert_eq!(report.code(), Some(code));
+            assert_eq!(report.source(), Some(USE));
+            assert_eq!(diagnostic.phase, dotty::SemanticPhase::ClassBody);
+            assert_eq!(
+                report.class(),
+                Some(
+                    index
+                        .symbol_at(USE, text.find("Use").unwrap() as u32)
+                        .unwrap()
+                        .symbol
+                )
+            );
+            assert_eq!(
+                report.member(),
+                Some(
+                    index
+                        .symbol_at(USE, text.find("bad[").unwrap() as u32)
+                        .unwrap()
+                        .symbol
+                )
+            );
+            assert!(report.mismatched_types().is_none());
+            let cause = relation_cause(report.error());
+            let owned: dotty::TypeComparisonTypes = report.compared_types().unwrap().clone();
+            let legacy: &dotty::TypeMismatchTypes = &owned;
+            assert!(std::ptr::eq(legacy, &owned));
+            let subject = if result == "T" {
+                &owned.expected
+            } else {
+                &owned.actual
+            };
+            let (_, info) = index
+                .symbol_info_at(USE, text.find("bad[").unwrap() as u32)
+                .unwrap();
+            let dotty::SourceSymbolSignature::Method {
+                type_parameters, ..
+            } = &info.signature
+            else {
+                panic!()
+            };
+            assert_eq!(type_parameters.len(), 1);
+            match &subject.as_ref().unwrap().kind {
+                dotty::SourceTypeKind::TypeParameter { symbol, name } => {
+                    let dotty::typer::TypeRelationError::NonClassLikeSymbol {
+                        symbol: observed,
+                        kind: dotty::core::SymbolKind::TypeParameter,
+                    } = cause
+                    else {
+                        panic!("{cause:?}")
+                    };
+                    assert_eq!(symbol, observed);
+                    assert_eq!(name.as_ref(), "T");
+                }
+                dotty::SourceTypeKind::Parameter {
+                    binder,
+                    index,
+                    name,
+                } => {
+                    assert_eq!(*binder, type_parameters[0].binder);
+                    assert_eq!(*index, 0);
+                    assert_eq!(name.as_ref(), "T");
+                }
+                _ => panic!("{subject:?}"),
+            }
+            let span = report.location().unwrap().span().range();
+            assert_eq!(
+                (span.start() as usize, span.end() as usize),
+                (before.len(), before.len() + selected.len())
+            );
+            let unlocated = dotty::SourceDiagnostic::from_typer(report.error(), |_| None);
+            assert_eq!(unlocated.code, Some(code));
+            assert_eq!(unlocated.location, None);
+            assert!(
+                index
+                    .call_at(USE, text.find("o.value()").unwrap() as u32 + 2)
+                    .is_some()
+            );
+            if let Some(local) = text.find("n:") {
+                assert!(index.symbol_at(USE, local as u32).is_none());
+            }
+            if body.contains("choose(") {
+                assert!(matches!(
+                    report.error(),
+                    dotty::typer::TyperError::ApplicationArgumentConformanceUnsupported {
+                        argument_index: 1,
+                        argument_tree: Some(_),
+                        ..
+                    }
+                ));
+            }
+            drop(errors);
+            assert!(owned.actual.is_ok() && owned.expected.is_ok());
+            let changed = if result == "T" {
+                source(&body, "T", wrong)
+            } else {
+                source(&body, wrong, result)
+            };
+            let (_, _, mismatches, preparation, _) = analyze(model, &changed, reverse);
+            assert!(preparation.is_empty());
+            let [diagnostic] = mismatches.as_slice() else {
+                panic!("{mismatches:?}")
+            };
+            let dotty::SemanticIssue::Typing(mismatch) = &diagnostic.issue else {
+                panic!()
+            };
+            assert_eq!(
+                mismatch.code(),
+                Some(
+                    code.replace("_conformance_unsupported", "_type_mismatch")
+                        .as_str()
+                )
+            );
+            assert!(mismatch.mismatched_types().is_some());
+            assert!(std::ptr::eq(
+                mismatch.mismatched_types().unwrap(),
+                mismatch.compared_types().unwrap()
+            ));
+            let repaired = if result == "T" {
+                source(&body, "T", repair)
+            } else {
+                source(&body, repair, result)
+            };
+            let (_, _, fixed, preparation, _) = analyze(model, &repaired, reverse);
+            assert!(
+                preparation.is_empty() && fixed.is_empty(),
+                "{preparation:?}, {fixed:?}"
+            );
+            assert!(owned.actual.is_ok() && owned.expected.is_ok());
+        }
     }
 }
