@@ -6593,3 +6593,102 @@ fn rapid_provider_edits_publish_the_latest_signature_and_diagnostics_in_both_enc
         }
     }
 }
+
+#[test]
+fn rapid_unfinished_receiver_edits_publish_current_help_and_switch_to_checked_views() {
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Box.scala", "file:///second/Use.scala"),
+            ("file:///second/Box.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let model = "class Box[T] { def pick(a: T, b: Int, n: Int, tail: Boolean): T = a; def pick(a: T, b: Int, flag: Boolean, tail: Int): T = a }";
+            let initial = "class Use {\r\n def good(): Int = 7\r\n def run(b: Box[Int]): Any = /* 😀 */ b.pick(7,1,2,true)\r\n}";
+            let middle = initial.replace("b.pick(7,1,2,true)", "b.pick(7,1,");
+            let latest = initial
+                .replace("Box[Int]", "Box[Boolean]")
+                .replace("b.pick(7,1,2,true)", "b.pick(true,1,false,");
+            client.open(provider, model);
+            client.open(consumer, initial);
+            let first_line = initial.split("\r\n").nth(2).unwrap();
+            let first = token_column(enc, first_line, "b.pick") + 2;
+            assert_eq!(
+                client.hover(consumer, 2, first)["contents"]["value"],
+                "def pick(a: Int, b: Int, n: Int, tail: Boolean): Int"
+            );
+            for (version, text) in [(2, middle.as_str()), (3, latest.as_str())] {
+                client.notify("textDocument/didChange", json!({"textDocument":{"uri":consumer,"version":version},"contentChanges":[{"text":text}]}));
+            }
+            let line = latest.split("\r\n").nth(2).unwrap();
+            let cursor = if enc == "utf-8" {
+                line.len()
+            } else {
+                line.encode_utf16().count()
+            };
+            let id = lsp_server::RequestId::from(client.next_id);
+            client.next_id += 1;
+            client.send(Request::new(
+                id.clone(),
+                "textDocument/signatureHelp".into(),
+                json!({"textDocument":{"uri":consumer},"position":{"line":2,"character":cursor}}),
+            ));
+            let mut saw_latest = false;
+            let mut reply = None;
+            while reply.is_none() || !saw_latest {
+                match client
+                    .incoming
+                    .recv_timeout(TIMEOUT)
+                    .expect("latest incomplete signature")
+                {
+                    Message::Notification(n) if n.method == "textDocument/publishDiagnostics" => {
+                        if n.params["uri"] == consumer {
+                            let version = n.params["version"].as_i64().unwrap();
+                            assert!(
+                                !saw_latest || version == 3,
+                                "stale index published after the current revision"
+                            );
+                            if version == 3 {
+                                saw_latest = true;
+                                let findings = n.params["diagnostics"].as_array().unwrap();
+                                assert!(!findings.is_empty());
+                                assert!(
+                                    findings.iter().all(|d| d["code"]
+                                        .as_str()
+                                        .unwrap()
+                                        .starts_with("parser."))
+                                );
+                            }
+                        }
+                    }
+                    Message::Response(r) => {
+                        assert_eq!(r.id, id);
+                        assert!(r.error.is_none());
+                        reply = r.result;
+                    }
+                    other => panic!("unexpected message: {other:?}"),
+                }
+            }
+            let help = reply.unwrap();
+            assert_eq!(help["activeParameter"], 3);
+            assert_eq!(help["signatures"].as_array().unwrap().len(), 1);
+            let label = "def pick(a: Boolean, b: Int, flag: Boolean, tail: Int): Boolean";
+            assert_eq!(help["signatures"][0]["label"], label);
+            let at = token_column(enc, line, "b.pick") + 2;
+            assert!(client.hover(consumer, 2, at).is_null());
+            assert_eq!(
+                client.hover(consumer, 1, 5)["contents"]["value"],
+                "def good(): Int"
+            );
+            let repaired = latest.replace("b.pick(true,1,false,", "b.pick(true,1,false,5)");
+            client.notify("textDocument/didChange", json!({"textDocument":{"uri":consumer,"version":4},"contentChanges":[{"text":repaired}]}));
+            client.diagnostics(consumer, 4, json!([]));
+            assert_eq!(client.hover(consumer, 2, at)["contents"]["value"], label);
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":consumer},"position":{"line":2,"character":at}}),
+            );
+            assert_eq!(definition[0]["targetUri"], provider);
+            client.shutdown();
+        }
+    }
+}

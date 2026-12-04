@@ -1224,6 +1224,65 @@ mod cancellation_tests {
     }
 
     #[test]
+    fn worker_discards_analyses_cancelled_at_provisional_index_publication() {
+        let docs: Documents = [
+            ("file:///Box.scala", "class Box[T] { def pick(a: T, b: Int, flag: Boolean, tail: Int): T = a }"),
+            ("file:///Use.scala", "class Use { def good(): Int = 7; def run(b: Box[Boolean]): Any = b.pick(true,1,false,\n}"),
+        ].into_iter().map(|(uri, text)| (uri.into(), Document {
+            version: 3, text: Arc::new(DocumentText::new(text.into()).unwrap())
+        })).collect();
+        let probe = Arc::new(Budget {
+            calls: AtomicUsize::new(0),
+            allowed: usize::MAX,
+        });
+        let success = analyze_with_classpath_controlled(&docs, None, probe.clone()).unwrap();
+        let source = success.source("file:///Use.scala").unwrap();
+        let at = docs["file:///Use.scala"].text.as_str().find('\n').unwrap() as u32;
+        assert_eq!(
+            success.unfinished.at(source, at).unwrap().candidates[0].active_parameter,
+            Some(3)
+        );
+        let count = probe.calls.load(Ordering::Relaxed);
+        assert!(count > 10);
+        let (send, jobs) = unbounded();
+        let (done, completed) = unbounded();
+        let handle = thread::spawn(move || worker(jobs, done, None));
+        // The probe derives the budget from this input. The last index check
+        // precedes the final analysis publication check; no fixed poll count is
+        // part of the production API. Earlier typing has already committed.
+        for revision in [1, 2] {
+            send.send((
+                revision,
+                docs.clone(),
+                Arc::new(Budget {
+                    calls: AtomicUsize::new(0),
+                    allowed: count - 2,
+                }) as Arc<dyn AnalysisControl>,
+            ))
+            .unwrap();
+        }
+        send.send((
+            3,
+            docs,
+            Arc::new(dotty::CancellationToken::new()) as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        drop(send);
+        handle.join().unwrap();
+        let results: Vec<_> = completed.try_iter().collect();
+        let [(3, latest)] = results.as_slice() else {
+            panic!("interrupted indexes must not publish")
+        };
+        let help = latest.unfinished.at(source, at).unwrap();
+        assert_eq!(help.candidates[0].active_parameter, Some(3));
+        assert_eq!(
+            help.candidates[0].result.as_named().unwrap().name.as_ref(),
+            "Boolean"
+        );
+        assert!(latest.members.symbol_at(source, at - 5).is_none());
+    }
+
+    #[test]
     fn accepted_document_changes_cancel_active_analysis_but_ignored_versions_do_not() {
         let mut ws = Workspace::default();
         let enc = PositionEncoding::Utf16;
