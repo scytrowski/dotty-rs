@@ -18,6 +18,7 @@ pub struct RecoveredMethodBody {
     pub diagnostics: Box<[SyntaxDiagnostic]>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BodyRecovery {
     pub method: TreeId<Untyped>,
     pub applications: Vec<TreeId<Untyped>>,
@@ -60,7 +61,31 @@ impl ParsedSource<SyntaxDiagnostic> {
             return None;
         }
         let source = parser.call_names.source();
-        let mut methods = HashMap::new();
+        // Index provenance once. First-list precedence matches recovery_owner;
+        // an attributed diagnostic still requires an unfinished application.
+        let mut diagnostic_owners = vec![None; parser.diagnostics.len()];
+        let mut unfinished = HashSet::new();
+        for list in parser.call_arguments.iter() {
+            if list.unfinished == Some(list.application) {
+                unfinished.insert(list.application);
+            }
+            for &diagnostic in &list.recovery_diagnostics {
+                if let Some(owner) = diagnostic_owners.get_mut(diagnostic) {
+                    owner.get_or_insert(list.application);
+                }
+            }
+        }
+        let mut targets = HashSet::new();
+        for owner in &diagnostic_owners {
+            let application = (*owner)?;
+            if !unfinished.contains(&application) {
+                return None;
+            }
+            targets.insert(application);
+        }
+        if targets.is_empty() {
+            return Some(Vec::new());
+        }
         let members: HashSet<_> = parser
             .ast
             .iter()
@@ -70,34 +95,34 @@ impl ParsedSource<SyntaxDiagnostic> {
             })
             .flatten()
             .collect();
-        for (i, _) in parser.diagnostics.iter().enumerate() {
-            let application = parser.call_arguments.recovery_owner(i)?;
-            let list = parser.call_arguments.iter().find(|list| {
-                list.application == application && list.unfinished == Some(application)
-            })?;
-            let mut owners = parser.ast.iter().filter_map(|(id, node)| match &node.kind {
-                TreeKind::DefDef(def)
-                    if members.contains(&id)
-                        && node.position.is_some_and(|p| p.source() == source)
-                        && def
-                            .rhs
-                            .is_some_and(|rhs| contains(&parser.ast, source, rhs, application)) =>
-                {
-                    Some(id)
-                }
-                _ => None,
-            });
-            let method = owners.next()?;
-            if owners.next().is_some() {
-                return None;
+        let mut owners = HashMap::new();
+        for (method, node) in parser.ast.iter() {
+            let TreeKind::DefDef(def) = &node.kind else {
+                continue;
+            };
+            if !members.contains(&method) || node.position.is_none_or(|p| p.source() != source) {
+                continue;
             }
+            let Some(rhs) = def.rhs else { continue };
+            visit_targets(&parser.ast, source, rhs, &targets, |application| {
+                owners
+                    .entry(application)
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(Some(method));
+            });
+        }
+        let mut methods = HashMap::new();
+        let mut applications_seen = HashSet::new();
+        for (i, owner) in diagnostic_owners.into_iter().enumerate() {
+            let application = owner?;
+            let method = (*owners.get(&application)?)?;
             let entry = methods.entry(method).or_insert_with(|| BodyRecovery {
                 method,
                 applications: Vec::new(),
                 diagnostics: Vec::new(),
             });
-            if !entry.applications.contains(&list.application) {
-                entry.applications.push(list.application);
+            if applications_seen.insert((method, application)) {
+                entry.applications.push(application);
             }
             entry.diagnostics.push(i);
         }
@@ -120,29 +145,34 @@ impl ParsedSource<SyntaxDiagnostic> {
     }
 }
 
-fn contains(
+// Match the old per-target DFS's prefix exactly: targets visited before a
+// malformed node or exhausted budget retain their ownership evidence. Each
+// method is traversed once for all requested applications, rather than once
+// per diagnostic. Source positions, traversal order and bounds are unchanged.
+fn visit_targets(
     arena: &AstArena<Untyped>,
     source: SourceId,
     root: TreeId<Untyped>,
-    target: TreeId<Untyped>,
-) -> bool {
+    targets: &HashSet<TreeId<Untyped>>,
+    mut found: impl FnMut(TreeId<Untyped>),
+) {
     let mut work = vec![(root, 0)];
     let mut visited = HashSet::new();
     while let Some((tree, depth)) = work.pop() {
         if depth > 64 || visited.len() == 4096 {
-            return false;
+            return;
         }
         if !visited.insert(tree) {
             continue;
         }
         let Some(node) = arena.try_get(tree) else {
-            return false;
+            return;
         };
         if node.position.is_none_or(|p| p.source() != source) {
-            return false;
+            return;
         }
-        if tree == target {
-            return true;
+        if targets.contains(&tree) {
+            found(tree);
         }
         let mut exhausted = false;
         let mut add = |tree| {
@@ -182,8 +212,10 @@ fn contains(
             _ => {}
         }
         if exhausted {
-            return false;
+            return;
         }
     }
-    false
 }
+
+#[cfg(test)]
+mod tests;
