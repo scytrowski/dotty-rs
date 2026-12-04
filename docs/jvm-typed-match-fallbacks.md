@@ -83,3 +83,6 @@ All 38 strict targets passed across the four unchanged assignments: 546 tests,
 no ignored tests. The three focused follow-ups, the expanded 1,663-test JVM
 gate (20 targets, no ignored tests) and the aggregate all pass. All seventeen
 producer receipts and original artifact hashes match their recorded expectations.
+
+Guarded same-family typed prefixes and ordered Boolean case composition were
+subsequently added by the [guarded typed match contract](jvm-guarded-typed-match-arguments.md).

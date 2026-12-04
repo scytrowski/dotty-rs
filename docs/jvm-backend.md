@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Guarded typed primitive cases in call arguments follow
+[the guarded typed match contract](jvm-guarded-typed-match-arguments.md).
+
 Typed primitive fallbacks in call-argument matches follow
 [the typed fallback contract](jvm-typed-match-fallbacks.md).
 

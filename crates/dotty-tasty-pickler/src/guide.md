@@ -337,7 +337,7 @@ The relative stack peak is max(left peak, 1 + right peak), with receiver/earlier
 arguments accounted for by the enclosing call. Other Int bitwise/shift operators,
 Long operators, conversions and new call/receiver shapes remain excluded.
 
-Boolean match arguments retain exactly two cases: opposite unguarded literals,
+Boolean match arguments retain opposite unguarded literals,
 or a Boolean literal with an optional guard followed by an unguarded plain wildcard.
 Int/Long/Float/Double selectors admit ordered cases of exact same-family numeric literals or nested literal
 alternatives, each with an optional Boolean guard, followed by one unguarded plain
@@ -375,9 +375,16 @@ canonical family. A single such case is also exhaustive. Its selector is still
 evaluated and stored once before the body, even if unused; no runtime type test,
 cast, boxing or conversion is added. TASTy preserves the original pattern TYPED,
 type tree and wildcard with their genuine source bindings. Existing literal/
-alternative prefixes and guards retain their limits. Binders, guarded typed cases,
-typed alternatives, qualified/aliased types and a lone plain wildcard remain
-excluded. See the typed match fallback contract in the repository docs.
+alternative prefixes and guards retain their limits. Guarded same-family typed
+wildcards may also precede the final case. False guards continue at the next case;
+selected bodies skip every remaining guard/case. Guard-only prefixes emit no
+literal comparison or selector reload. Their stack peaks reflect actual selector,
+guard and body evaluation. Ordered Boolean prefixes share this bounded path;
+only unguarded literals contribute to exhaustive coverage. Original pattern TYPED
+children, guards and bindings remain authenticated. Binders, plain guarded wildcard
+prefixes, Boolean/typed/wildcard alternatives, guarded final cases, qualified/aliased
+types and a lone plain wildcard remain excluded. See the guarded typed match
+argument contract in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators
