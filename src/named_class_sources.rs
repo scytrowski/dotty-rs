@@ -59,25 +59,90 @@ impl<'a> NamedClassSources<'a> {
         files: impl IntoIterator<Item = &'a NamedClassSource>,
         store: &SemanticStore,
     ) -> Result<Self, NamedClassSourcesError> {
+        Self::collect(
+            files,
+            || Ok(()),
+            std::convert::identity,
+            |ordered| {
+                SourceDeclarationIndex::from_classes(
+                    store,
+                    ordered.iter().flat_map(|f| f.classes()),
+                )
+                .map_err(NamedClassSourcesError::Declaration)
+            },
+        )
+    }
+
+    /// Collects the same files and validated declarations as [`Self::new`] with
+    /// cooperative checks before entering the caller's iterator, between files,
+    /// declarations and class lookups, and before returning success or failure.
+    /// [`crate::AnalysisError::Failed`] retains the original typed validation
+    /// error, including duplicate empty sources. File order and error precedence
+    /// match [`Self::new`] when control permits completion; navigation stays lazy.
+    /// Interruption returns [`crate::AnalysisError::Cancelled`] without a partial
+    /// collection. The borrowed files, naming store and previous indexes are
+    /// unchanged; retry with the same inputs, a new iterator and fresh control.
+    /// All inputs must belong to one naming session. Iterator callbacks and
+    /// individual allocation/lookup helpers finish between checks; caller side
+    /// effects cannot be undone. No stable poll count or latency bound is promised.
+    pub fn new_controlled(
+        files: impl IntoIterator<Item = &'a NamedClassSource>,
+        store: &SemanticStore,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisError<NamedClassSourcesError>> {
+        let result = Self::collect(
+            files,
+            || control.check().map_err(crate::AnalysisError::Cancelled),
+            crate::AnalysisError::Failed,
+            |ordered| {
+                SourceDeclarationIndex::from_classes_controlled(
+                    store,
+                    ordered.iter().flat_map(|f| f.classes()),
+                    control,
+                )
+                .map_err(|error| match error {
+                    crate::AnalysisError::Cancelled(error) => {
+                        crate::AnalysisError::Cancelled(error)
+                    }
+                    crate::AnalysisError::Failed(error) => {
+                        crate::AnalysisError::Failed(NamedClassSourcesError::Declaration(error))
+                    }
+                })
+            },
+        );
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        result
+    }
+
+    fn collect<E>(
+        files: impl IntoIterator<Item = &'a NamedClassSource>,
+        mut check: impl FnMut() -> Result<(), E>,
+        error: impl Fn(NamedClassSourcesError) -> E,
+        index: impl FnOnce(&[&'a NamedClassSource]) -> Result<SourceDeclarationIndex, E>,
+    ) -> Result<Self, E> {
+        check()?;
+        let mut files = files.into_iter();
         let mut by_source = HashMap::new();
         let mut ordered = Vec::new();
-        for file in files {
+        loop {
+            check()?;
+            let Some(file) = files.next() else { break };
             if by_source.insert(file.source(), file).is_some() {
-                return Err(NamedClassSourcesError::DuplicateSource(file.source()));
+                return Err(error(NamedClassSourcesError::DuplicateSource(
+                    file.source(),
+                )));
             }
             ordered.push(file);
         }
-        let declarations =
-            SourceDeclarationIndex::from_classes(store, ordered.iter().flat_map(|f| f.classes()))
-                .map_err(NamedClassSourcesError::Declaration)?;
-        let by_class = ordered
-            .iter()
-            .flat_map(|&file| {
-                file.classes()
-                    .iter()
-                    .map(move |class| (class.symbol, (file, class)))
-            })
-            .collect();
+        let declarations = index(&ordered)?;
+        let mut by_class = HashMap::new();
+        for &file in &ordered {
+            check()?;
+            for class in file.classes() {
+                check()?;
+                by_class.insert(class.symbol, (file, class));
+            }
+        }
         Ok(Self {
             by_class,
             declarations,
@@ -470,6 +535,8 @@ impl NamedClassSources<'_> {
 mod tests {
     use super::*;
     use crate::core::{Packages, SemanticStore};
+
+    mod cancellation;
 
     fn named(
         id: u32,
