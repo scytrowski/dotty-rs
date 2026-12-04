@@ -49,6 +49,18 @@ PREDEF_CHAR_AT_HISTORICAL_BLOCKER = (
 PREDEF_CHAR_AT_LIVE_RESULT = "Char"
 ARRAY_BUFFER_VIEW_APPLY_IDENTITY = "library/src/scala/collection/mutable/ArrayBuffer.scala#tree=1537"
 SORTED_MAP_UNSORTED_IDENTITY = "library/src/scala/collection/immutable/SortedMap.scala#tree=51"
+# Measured in PR #2537: the same indecisive relation now retains owned evidence.
+# Preserve the historical receipt and require this exact evidence, including its
+# unsupported actual side and canonical Map[K, V] constructor/parameter identities.
+SORTED_MAP_UNSORTED_COMPARISON_TYPES = (
+    'TypeMismatchTypes { actual: Err(Unsupported(TypeId(1735))), '
+    'expected: Ok(SourceType { ty: TypeId(1734), kind: Applied { '
+    'constructor: SourceType { ty: TypeId(1729), kind: Named(SourceNamedType { '
+    'ty: TypeId(1729), symbol: SymbolId(157), name: "Map" }) }, arguments: ['
+    'SourceType { ty: TypeId(1731), kind: TypeParameter { symbol: SymbolId(48), name: "K" } }, '
+    'SourceType { ty: TypeId(1733), kind: TypeParameter { symbol: SymbolId(49), name: "V" } }'
+    '] } }) }'
+)
 CLASSLOADER_COHORT = Path("docs/classloader-ordinary-cohort-3.9.0.tsv")
 PRODUCT2_FIXTURE = Path("crates/dotty-typer/tests/fixtures/source-case-class-product2-3.9.0")
 PRODUCT2_SOURCE_SHA256 = "4b144913df1d2021359c44633dc2a23f21bf6288bf2528c86cc6f53d79b8ee31"
@@ -1395,10 +1407,17 @@ def validate_cohorts(root: Path, reports: list[Path], output: Path, baseline_rec
     for wanted, found in zip(expected, recorded_rows, strict=True):
         change = classloader_rows.get(wanted["identity"])
         if change is not None:
+            compared = wanted
+            if wanted["identity"] == SORTED_MAP_UNSORTED_IDENTITY:
+                enriched = (change["current_status"][:-2] + ", types: "
+                            + SORTED_MAP_UNSORTED_COMPARISON_TYPES + " }")
+                if wanted["first_status"] == wanted["second_status"] == enriched:
+                    compared = {**wanted, "first_status": change["current_status"],
+                                "second_status": change["current_status"]}
             if (found["first_status"] != change["historical_status"]
                     or found["second_status"] != change["historical_status"]
                     or found["actual_result"] != "not_available"
-                    or wanted != {**found, "first_status": change["current_status"],
+                    or compared != {**found, "first_status": change["current_status"],
                                   "second_status": change["current_status"],
                                   "actual_result": change["current_result"]}):
                 differences.append((wanted, found))

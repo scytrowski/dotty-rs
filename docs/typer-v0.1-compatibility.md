@@ -3301,3 +3301,11 @@ orders: sixty checks. Scala's acceptance classification is independent of
 Rust's explicitly incomplete conformance engine, typed-error payloads,
 rollback, source-range and revision tests. This API increment adds no
 source-language acceptance or JVM lowering rule.
+
+The focused ordinary-cohort gate keeps its historical receipts unchanged.
+For `SortedMap.unsorted`, the original `ClassInfoUnavailable` blocker now also
+retains a typed unsupported actual projection and canonical `Map[K, V]` expected
+view. Its verifier accepts only this exact measured diagnostic extension in
+both passes, preserving the original cause, source site, result and all other
+root fields. Negative tests reject changed symbols, names, types, causes,
+results and divergent passes; this does not count as additional typed acceptance.
