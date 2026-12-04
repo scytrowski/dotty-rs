@@ -6692,3 +6692,82 @@ fn rapid_unfinished_receiver_edits_publish_current_help_and_switch_to_checked_vi
         }
     }
 }
+
+#[test]
+fn rapid_edits_through_a_long_lexical_error_keep_only_current_reports_and_navigation() {
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let model = "package demo\r\nclass Ops { /* 😀 */ def take(n: Int): Int = n }";
+            let caller = "package demo\r\nclass Use { /* 😀 */ def run(o: Ops): Int = o.take(40) }";
+            client.open(provider, model);
+            client.open(consumer, caller);
+            let at = token_column(enc, caller.split("\r\n").nth(1).unwrap(), "o.take(40)") + 2;
+            assert_eq!(
+                client.hover(consumer, 1, at)["contents"]["value"],
+                "def take(n: Int): Int"
+            );
+            let broken = format!("/* 😀 {}", "x".repeat(32_768));
+            let latest = model
+                .replace("n: Int", "latest: Int")
+                .replace("= n }", "= latest }");
+            for (version, text) in [(2, broken.as_str()), (3, latest.as_str())] {
+                client.notify("textDocument/didChange", json!({"textDocument":{"uri":provider,"version":version},"contentChanges":[{"text":text}]}));
+            }
+            let id = lsp_server::RequestId::from(client.next_id);
+            client.next_id += 1;
+            client.send(Request::new(
+                id.clone(),
+                "textDocument/hover".into(),
+                json!({"textDocument":{"uri":consumer},"position":{"line":1,"character":at}}),
+            ));
+            let mut saw_latest = false;
+            let mut reply = None;
+            while reply.is_none() || !saw_latest {
+                match client
+                    .incoming
+                    .recv_timeout(TIMEOUT)
+                    .expect("current scan and parse result")
+                {
+                    Message::Notification(n) if n.method == "textDocument/publishDiagnostics" => {
+                        if n.params["uri"] == provider {
+                            let version = n.params["version"].as_i64().unwrap();
+                            assert!(
+                                !saw_latest || version == 3,
+                                "stale syntax followed the repaired revision"
+                            );
+                            saw_latest |= version == 3;
+                        }
+                        if saw_latest {
+                            assert_eq!(n.params["diagnostics"], json!([]));
+                        }
+                    }
+                    Message::Response(r) => {
+                        assert_eq!(r.id, id);
+                        assert!(r.error.is_none());
+                        reply = r.result;
+                    }
+                    other => panic!("unexpected message: {other:?}"),
+                }
+            }
+            assert_eq!(
+                reply.unwrap()["contents"]["value"],
+                "def take(latest: Int): Int"
+            );
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":consumer},"position":{"line":1,"character":at}}),
+            );
+            assert_eq!(definition[0]["targetUri"], provider);
+            let column = token_column(enc, latest.split("\r\n").nth(1).unwrap(), "take(");
+            assert_eq!(
+                definition[0]["targetSelectionRange"],
+                range(1, column, column + 4)
+            );
+            client.shutdown();
+        }
+    }
+}

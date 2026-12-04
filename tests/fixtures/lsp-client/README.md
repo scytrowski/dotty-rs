@@ -504,9 +504,9 @@ the request only. The client keeps its existing bound of one queued rebuild.
 Deterministic worker tests interrupt two analyses and inspect the third revision's
 selected signature. A stdio regression sends rapid provider edits and checks the
 latest parameter name, diagnostic cleanup and definition target in both URI
-orders and UTF-8/UTF-16 with CRLF and emoji. Parser and recovered-call indexing
-have checks around their work; blocking resolver IO and callbacks must return
-before the next cooperative checkpoint. Project scheduling and publication
+orders and UTF-8/UTF-16 with CRLF and emoji. Controlled scanning, parsing and
+recovered-call indexing now cooperate internally; individual helpers, blocking
+resolver IO and callbacks must return before the next checkpoint. Project scheduling and publication
 remain in this fixture, outside the compiler library. See
 [the cancellation contract and measurements](../../../docs/cooperative-analysis-cancellation.md).
 
@@ -524,5 +524,18 @@ index check, then reads fourth-parameter Boolean help from the completed third
 revision. The stdio regression sends rapid unfinished receiver/overload edits,
 checks current syntax diagnostics and signature help, and repairs the call to
 restore checked hover/definition. Both URI orders and encodings include CRLF
-and emoji. Parser internals and individual naming/projection helpers still run
-to completion between checks; no cancellation deadline is implied.
+and emoji. Individual naming/projection helpers still run to completion between checks;
+source parsing has the separate controlled entries described below. No
+cancellation deadline is implied.
+
+
+The revision token now enters `dotty::parse_source_controlled` before binding
+worker-local names. Interruption during raw scanning, contextual construction or
+parsing returns no file and never becomes a lexer/parser problem. Completed
+malformed files still publish their original typed syntax findings normally.
+Worker tests interrupt long comment scans and publish only a fresh revision.
+A stdio regression edits a provider through a long unclosed comment and repair,
+then checks cleared diagnostics, the current signature and exact definition
+range in both URI orders and UTF-8/UTF-16 with CRLF and emoji. Individual
+line-index/allocation, parser lookahead/feedback, sorting and name-binding
+helpers still run to completion between checkpoints.

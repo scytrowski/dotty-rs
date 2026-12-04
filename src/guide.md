@@ -2656,20 +2656,20 @@ control revisits unready roots and released waiters in input order.
 
 ```rust
 use std::sync::Arc;
-use dotty::{parse_source, AnalysisCancelled, CancellationToken, CheckedClassBodies,
+use dotty::{parse_source_controlled, AnalysisCancelled, CancellationToken, CheckedClassBodies,
     ClassHeaderBindings, ClassHeaderPhase, MemberSignaturePhase, NamedClassSources};
 use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
 let mut store = SemanticStore::new();
 let defs = Definitions::bootstrap(&mut store);
 let mut packages = Packages::new();
-let file = parse_source(SourceId::from_index(1),
-    "class C { def value(): Int = 40 }", Default::default())?
+let token = Arc::new(CancellationToken::new());
+let file = parse_source_controlled(SourceId::from_index(1),
+    "class C { def value(): Int = 40 }", Default::default(), token.clone())?
     .bind(&mut store.names).name("C.scala", &mut store, &mut packages)?
     .into_classes(&store)?;
 let sources = NamedClassSources::new([&file], &store)?;
 let mut arena = AstArena::new();
 let mut bindings = ClassHeaderBindings::default();
-let token = Arc::new(CancellationToken::new());
 let mut headers = ClassHeaderPhase::begin(&sources, &mut store, defs,
     &packages, &mut arena, &mut bindings);
 headers.prepare_constructors_controlled(NoResolver, token.clone())?;
@@ -2746,6 +2746,12 @@ leave allocations in the disposable session. Whole inspection is not atomic.
 Only copy owned data out of its temporary contexts/trees, and discard that
 revision after interruption. The LSP fixture uses controlled checked/provisional
 index construction and publishes only completed current revisions.
-Parser internals, per-file naming, projection helpers and backend emission run
-to completion between their surrounding checks. No incremental invalidation or cross-session identity is
+[`parse_source_controlled`] now carries the same control through raw lexical
+runs, contextual scanner construction and detached parsing. Recoverable lexer/
+parser issues retain their ADTs on successful completion. Interrupted parses
+return `AnalysisError::Cancelled` and no partial tree, issues or local names.
+Session names change only when the caller binds a completed detached result.
+Individual line-index/allocation, lookahead/feedback, sorting and name-binding
+helpers, per-file naming and backend emission still run to completion between
+checks. No incremental invalidation or cross-session identity is
 implied by cancellation support.

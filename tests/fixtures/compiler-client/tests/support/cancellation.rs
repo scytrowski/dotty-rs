@@ -55,7 +55,21 @@ fn compile(
         .iter()
         .enumerate()
         .map(|(i, (filename, text))| {
-            parse_source(SourceId::from_index(i as u32), text, Default::default())
+            let source = SourceId::from_index(i as u32);
+            if cancel_signature && *filename == "A.scala" {
+                let names: Vec<_> = store.names.spellings().map(str::to_owned).collect();
+                assert!(matches!(
+                    parse_source_controlled(
+                        source,
+                        text,
+                        Default::default(),
+                        Arc::new(Checkpoints::new(5))
+                    ),
+                    Err(AnalysisError::Cancelled(AnalysisCancelled))
+                ));
+                assert_eq!(store.names.spellings().collect::<Vec<_>>(), names);
+            }
+            parse_source_controlled(source, text, Default::default(), fresh())
                 .unwrap()
                 .bind(&mut store.names)
                 .name(filename, &mut store, &mut packages)

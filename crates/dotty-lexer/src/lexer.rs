@@ -39,12 +39,17 @@ pub struct RawLexer<'source> {
     modes: Vec<LexMode>,
     pending: Option<RawItem>,
     xml: XmlState,
+    analysis_control: Option<crate::controlled::LexerControl>,
 }
 
 /// Failure of a raw-lexer operation that is not recoverable as a source
 /// diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RawLexerError {
+    /// Internal operational carrier for controlled scanning. Controlled public
+    /// entry points expose `AnalysisError::Cancelled` instead of this variant;
+    /// an uncontrolled raw lexer never generates it.
+    AnalysisCancelled,
     /// Cursor construction or movement rejected the source offset.
     Cursor(CursorError),
     /// Source text validation or slicing failed.
@@ -56,6 +61,7 @@ pub enum RawLexerError {
 impl fmt::Display for RawLexerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AnalysisCancelled => formatter.write_str("analysis cancelled"),
             Self::Cursor(error) => write!(formatter, "cursor error: {error}"),
             Self::Source(error) => write!(formatter, "source error: {error}"),
             Self::Range(error) => write!(formatter, "range error: {error}"),
@@ -97,6 +103,22 @@ impl<'source> RawLexer<'source> {
             modes: vec![LexMode::Normal],
             pending: None,
             xml: XmlState::default(),
+            analysis_control: None,
+        })
+    }
+
+    pub(crate) fn with_analysis_control(
+        mut self,
+        control: std::sync::Arc<dyn dotty_core::AnalysisControl>,
+    ) -> Self {
+        self.analysis_control = Some(crate::controlled::LexerControl::new(control));
+        self
+    }
+
+    #[inline]
+    fn poll_cancellation(&self, force: bool) -> Result<(), RawLexerError> {
+        self.analysis_control.as_ref().map_or(Ok(()), |control| {
+            control.check(self.cursor.position(), force)
         })
     }
 
@@ -108,10 +130,18 @@ impl<'source> RawLexer<'source> {
     /// Emits the next raw token or trivia item.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<RawItem>, RawLexerError> {
+        if self.analysis_control.is_none() {
+            return self.next_item();
+        }
+        self.poll_cancellation(true)?;
+        let result = self.next_item();
+        self.poll_cancellation(true).and(result)
+    }
+
+    fn next_item(&mut self) -> Result<Option<RawItem>, RawLexerError> {
         if let Some(item) = self.pending.take() {
             return Ok(Some(item));
         }
-
         match self.modes.last().cloned() {
             Some(LexMode::Normal) => self.next_normal(),
             Some(LexMode::InterpolatedString(_)) => self.next_string_part(),
@@ -340,6 +370,7 @@ impl<'source> RawLexer<'source> {
 
         let mut final_kind = RawTokenKind::StringPart;
         loop {
+            self.poll_cancellation(false)?;
             if self.cursor.is_eof() {
                 let start = state.part_start;
                 let _ = self.modes.pop();
@@ -380,7 +411,7 @@ impl<'source> RawLexer<'source> {
                 || (!state.multiline && self.cursor.peek() == Some('"'))
             {
                 if state.multiline {
-                    self.consume_multiline_terminator();
+                    self.consume_multiline_terminator()?;
                 } else {
                     let _ = self.cursor.bump();
                 }
@@ -473,6 +504,7 @@ impl<'source> RawLexer<'source> {
             .peek()
             .is_some_and(|ch| ch != '$' && is_identifier_part(ch))
         {
+            self.poll_cancellation(false)?;
             let _ = self.cursor.bump();
         }
         let span = self.span(start)?;
@@ -498,6 +530,7 @@ impl<'source> RawLexer<'source> {
         accepts: impl Fn(char) -> bool,
     ) -> Result<Trivia, RawLexerError> {
         while self.cursor.peek().is_some_and(&accepts) {
+            self.poll_cancellation(false)?;
             let _ = self.cursor.bump();
         }
 
@@ -533,6 +566,7 @@ impl<'source> RawLexer<'source> {
         while self.cursor.peek().is_some_and(|character| {
             character != '\n' && character != '\r' && !is_substitute(character)
         }) {
+            self.poll_cancellation(false)?;
             let _ = self.cursor.bump();
         }
 
@@ -543,11 +577,25 @@ impl<'source> RawLexer<'source> {
     }
 
     fn scan_block_comment(&mut self, start: u32) -> Result<Trivia, RawLexerError> {
+        if self.analysis_control.is_some() {
+            self.scan_block_comment_inner::<true>(start)
+        } else {
+            self.scan_block_comment_inner::<false>(start)
+        }
+    }
+
+    fn scan_block_comment_inner<const CONTROLLED: bool>(
+        &mut self,
+        start: u32,
+    ) -> Result<Trivia, RawLexerError> {
         let _ = self.cursor.bump();
         let _ = self.cursor.bump();
         let mut depth = 1u32;
 
         while depth > 0 {
+            if CONTROLLED {
+                self.poll_cancellation(false)?;
+            }
             match self.cursor.peek() {
                 None => {
                     let span = self.span(start)?;
@@ -582,7 +630,7 @@ impl<'source> RawLexer<'source> {
 
     fn scan_identifier(&mut self, start: u32) -> Result<RawToken, RawLexerError> {
         let _ = self.cursor.bump();
-        self.consume_identifier_rest();
+        self.consume_identifier_rest()?;
         let span = self.span(start)?;
         let text = self.source.slice(span)?;
         let kind = classify_keyword(text)
@@ -604,8 +652,9 @@ impl<'source> RawLexer<'source> {
         Ok(RawToken { kind, span })
     }
 
-    fn consume_identifier_rest(&mut self) {
+    fn consume_identifier_rest(&mut self) -> Result<(), RawLexerError> {
         while let Some(character) = self.cursor.peek() {
+            self.poll_cancellation(false)?;
             if character == '_'
                 && self
                     .cursor
@@ -613,7 +662,7 @@ impl<'source> RawLexer<'source> {
                     .is_some_and(|next| !is_identifier_part(next) && is_operator_character(next))
             {
                 let _ = self.cursor.bump();
-                self.consume_operator_chars();
+                self.consume_operator_chars()?;
                 break;
             }
             if is_identifier_part(character) {
@@ -622,12 +671,14 @@ impl<'source> RawLexer<'source> {
                 break;
             }
         }
+        Ok(())
     }
 
     fn scan_backquoted_identifier(&mut self, start: u32) -> Result<RawToken, RawLexerError> {
         let _ = self.cursor.bump();
         let content_start = self.cursor.position();
         while let Some(character) = self.cursor.peek() {
+            self.poll_cancellation(false)?;
             if character == '`' || is_literal_line_terminator(character) {
                 break;
             }
@@ -678,7 +729,7 @@ impl<'source> RawLexer<'source> {
         if matches!(self.cursor.peek(), Some('⇒' | '←')) {
             let _ = self.cursor.bump();
         } else {
-            self.consume_operator_chars();
+            self.consume_operator_chars()?;
         }
         let span = self.span(start)?;
         let kind = if self.source.slice(span)? == ":" && !self.xml.is_xml_name_separator() {
@@ -690,8 +741,9 @@ impl<'source> RawLexer<'source> {
         Ok(RawToken { kind, span })
     }
 
-    fn consume_operator_chars(&mut self) {
+    fn consume_operator_chars(&mut self) -> Result<(), RawLexerError> {
         while let Some(character) = self.cursor.peek() {
+            self.poll_cancellation(false)?;
             if character == '/' && matches!(self.cursor.peek_nth(1), Some('/') | Some('*')) {
                 break;
             }
@@ -700,6 +752,7 @@ impl<'source> RawLexer<'source> {
             }
             let _ = self.cursor.bump();
         }
+        Ok(())
     }
 
     fn update_xml_token(
@@ -747,9 +800,9 @@ impl<'source> RawLexer<'source> {
         let _ = self.cursor.bump(); // apostrophe
         let first = self.cursor.bump().expect("quote-id start was checked");
         if is_identifier_start(first) {
-            self.consume_identifier_rest();
+            self.consume_identifier_rest()?;
         } else {
-            self.consume_operator_chars();
+            self.consume_operator_chars()?;
         }
         Ok(RawToken {
             kind: RawTokenKind::QuoteId,
@@ -898,6 +951,7 @@ impl<'source> RawLexer<'source> {
         let mut trailing_separator = false;
 
         while let Some(character) = self.cursor.peek() {
+            self.poll_cancellation(false)?;
             if digit_value(character).is_some_and(|digit| digit < base) {
                 saw_digit = true;
                 trailing_separator = false;
@@ -964,6 +1018,7 @@ impl<'source> RawLexer<'source> {
             valid = false;
             self.report_issue(start, LexerIssue::Literal(LiteralIssue::MultipleCharacters))?;
             while let Some(character) = self.cursor.peek() {
+                self.poll_cancellation(false)?;
                 let _ = self.cursor.bump();
                 if character == '\'' || is_literal_line_terminator(character) {
                     break;
@@ -999,6 +1054,7 @@ impl<'source> RawLexer<'source> {
 
         let _ = self.cursor.bump();
         loop {
+            self.poll_cancellation(false)?;
             match self.cursor.peek() {
                 Some('"') => {
                     let _ = self.cursor.bump();
@@ -1039,11 +1095,12 @@ impl<'source> RawLexer<'source> {
 
     fn scan_multiline_string(&mut self, start: u32) -> Result<RawToken, RawLexerError> {
         loop {
+            self.poll_cancellation(false)?;
             if self.cursor.peek() == Some('"')
                 && self.cursor.peek_nth(1) == Some('"')
                 && self.cursor.peek_nth(2) == Some('"')
             {
-                self.consume_multiline_terminator();
+                self.consume_multiline_terminator()?;
                 return Ok(RawToken {
                     kind: RawTokenKind::StringLiteral,
                     span: self.span(start)?,
@@ -1072,10 +1129,12 @@ impl<'source> RawLexer<'source> {
         }
     }
 
-    fn consume_multiline_terminator(&mut self) {
+    fn consume_multiline_terminator(&mut self) -> Result<(), RawLexerError> {
         while self.cursor.peek() == Some('"') {
+            self.poll_cancellation(false)?;
             let _ = self.cursor.bump();
         }
+        Ok(())
     }
 
     fn scan_escape(&mut self, start: u32) -> Result<bool, RawLexerError> {
@@ -1106,10 +1165,12 @@ impl<'source> RawLexer<'source> {
 
     fn scan_unicode_escape(&mut self, start: u32) -> Result<bool, RawLexerError> {
         while matches!(self.cursor.peek(), Some('u' | 'U')) {
+            self.poll_cancellation(false)?;
             let _ = self.cursor.bump();
         }
 
         for _ in 0..4 {
+            self.poll_cancellation(false)?;
             match self.cursor.peek() {
                 Some(character) if character.is_ascii_hexdigit() => {
                     let _ = self.cursor.bump();
@@ -1144,6 +1205,7 @@ impl<'source> RawLexer<'source> {
             2
         };
         while digits.len() < max_digits {
+            self.poll_cancellation(false)?;
             let Some(character @ '0'..='7') = self.cursor.peek() else {
                 break;
             };
@@ -5591,3 +5653,6 @@ mod tests {
         assert!(diagnostics.is_empty());
     }
 }
+
+#[cfg(test)]
+mod cancellation_tests;

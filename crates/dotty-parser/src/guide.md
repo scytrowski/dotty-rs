@@ -119,3 +119,32 @@ let token = parsed.member_names.type_name(tree).ok_or("expected a written name")
 assert_eq!(&text[token.start() as usize..token.end() as usize], "`Item`");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+
+## Discard an interrupted worker parse
+
+[`DetachedParse::parse_controlled`] uses local names and the shared control and
+`TokenSource` contracts. It checks at entry, around token advancement and before
+returning. Interruption discards the entire temporary tree, diagnostics and
+interner; a session receives names only after a completed result is bound.
+The private EOF used to unwind grammar preserves the consumed-token boundary
+and never becomes a published parse result. Ordinary entry points are unchanged.
+
+```rust
+use dotty_core::{AnalysisCancelled, CancellationToken, SourceId, SourceText};
+use dotty_lexer::ContextualScanner;
+use dotty_parser::DetachedParse;
+let text = "class C { def value(): Int = 40 }";
+let token = CancellationToken::new();
+token.cancel();
+let result = DetachedParse::parse_controlled(SourceText::new(text)?,
+    SourceId::from_index(7), ContextualScanner::new(text)?, Default::default(), &token);
+assert!(matches!(result, Err(AnalysisCancelled)));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Construct a token stream with its own controlled API to interrupt scanning too.
+A token-source lookahead/feedback operation, final syntax sorting or later name
+binding runs to completion before another checkpoint. This is cooperative
+control, with no stable poll count or wall-clock deadline. Retry with original
+text/tokens and a fresh control; bind completed files in stable input order.

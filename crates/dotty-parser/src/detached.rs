@@ -30,6 +30,33 @@ impl DetachedParse {
         Self { result, names }
     }
 
+    /// Parses with cooperative control and worker-local names. Checks occur at
+    /// entry, before/after token advancement and before returning.
+    /// A private EOF lets infallible grammar/recovery unwind after interruption;
+    /// that tree and any resulting diagnostics/names are always discarded.
+    /// No session interner is borrowed or changed. Retry from the original
+    /// source/tokens with a fresh control. All token-source operations and final
+    /// lookahead/feedback and syntax sorting helpers must return before checks observe
+    /// cancellation; no stable checkpoint count or latency is promised.
+    /// The parser still depends only on the shared `TokenSource` contract.
+    pub fn parse_controlled<S: TokenSource>(
+        source: SourceText<'_>,
+        id: SourceId,
+        tokens: S,
+        features: ParserFeatures,
+        control: &dyn dotty_core::AnalysisControl,
+    ) -> Result<Self, dotty_core::AnalysisCancelled> {
+        control.check()?;
+        let cancelled = std::cell::Cell::new(false);
+        let tokens = crate::controlled::ControlledTokens::new(tokens, control, &cancelled);
+        let result = Self::parse(source, id, tokens, features);
+        if cancelled.get() {
+            return Err(dotty_core::AnalysisCancelled);
+        }
+        control.check()?;
+        Ok(result)
+    }
+
     /// Interns this unit's spellings in their original insertion order and
     /// translates every local name in place. Tree IDs, source spans and
     /// diagnostics survive the transfer. Bind files in stable input order

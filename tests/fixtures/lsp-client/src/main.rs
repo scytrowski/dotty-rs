@@ -1283,6 +1283,66 @@ mod cancellation_tests {
     }
 
     #[test]
+    fn worker_discards_interrupted_scans_and_publishes_only_the_fresh_revision() {
+        let text = format!(
+            "/* {} */ class C {{ def value(): Int = 40 }}",
+            "a".repeat(16_384)
+        );
+        let value_offset = text.find("value").unwrap() as u32;
+        let raw_probe = Arc::new(Budget {
+            allowed: usize::MAX,
+            calls: AtomicUsize::new(0),
+        });
+        let mut raw = dotty::lexer::RawLexer::new(&text)
+            .unwrap()
+            .controlled(raw_probe.clone());
+        assert!(raw.next().unwrap().is_some());
+        let allowed = raw_probe.calls.load(Ordering::Relaxed) / 2;
+        assert!(allowed > 10);
+        let docs: Documents = [(
+            "file:///C.scala".into(),
+            Document {
+                version: 3,
+                text: Arc::new(DocumentText::new(text).unwrap()),
+            },
+        )]
+        .into();
+        let (send, jobs) = unbounded();
+        let (done, completed) = unbounded();
+        let handle = thread::spawn(move || worker(jobs, done, None));
+        for revision in [1, 2] {
+            send.send((
+                revision,
+                docs.clone(),
+                Arc::new(Budget {
+                    allowed,
+                    calls: AtomicUsize::new(0),
+                }) as Arc<dyn AnalysisControl>,
+            ))
+            .unwrap();
+        }
+        send.send((
+            3,
+            docs,
+            Arc::new(dotty::CancellationToken::new()) as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        drop(send);
+        handle.join().unwrap();
+        let results: Vec<_> = completed.try_iter().collect();
+        let [(3, current)] = results.as_slice() else {
+            panic!("interrupted scans cannot publish")
+        };
+        assert!(current.files.values().all(|f| f.problems.is_empty()));
+        let source = current.source("file:///C.scala").unwrap();
+        let at = current
+            .members
+            .symbol_info_at(source, value_offset)
+            .unwrap();
+        assert_eq!(&*at.1.name, "value");
+    }
+
+    #[test]
     fn accepted_document_changes_cancel_active_analysis_but_ignored_versions_do_not() {
         let mut ws = Workspace::default();
         let enc = PositionEncoding::Utf16;
