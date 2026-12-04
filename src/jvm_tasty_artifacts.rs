@@ -272,7 +272,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// NaN matches only the final wildcard. Floating operators, conversions and
 /// non-finite patterns remain excluded.
 /// Numeric matches without a wildcard, guarded final
-/// wildcards, binders, other typed patterns and parenthesized standalone literal patterns remain excluded.
+/// wildcards, binders, other typed patterns remain excluded.
 /// A final unguarded same-family `_: Int`, `_: Boolean`, `_: Long`, `_: Float` or
 /// `_: Double` may replace the plain wildcard, including as the only case. Its
 /// selector still evaluates and stores once even when unused. Pattern TYPED and
@@ -297,8 +297,13 @@ pub fn emit_paired_jvm_tasty_class(
 /// authenticated; no TYPED wrapper or binder is manufactured. The selector still
 /// evaluates/stores once, preserving exceptions and argument order even when
 /// unused. The match adds no test, conversion or branch frame; its children keep
-/// their own control flow/frames. Parenthesized plain patterns and guarded sole
-/// cases remain excluded.
+/// their own control flow/frames. Guarded sole cases remain excluded.
+/// Parentheses around supported primitive patterns are transparent, including
+/// nested literal and plain wildcard wrappers. Every source wrapper retains its
+/// genuine binding to the canonical typed pattern and consumes depth/item budget.
+/// TASTy keeps the underlying pattern; no JVM instruction, temporary or frame is
+/// introduced. Existing typed/alternative wrappers retain their rules, including
+/// guards, source order and exhaustiveness.
 /// Unguarded wildcard prefixes, typed/wildcard alternatives, guarded final cases, qualified/aliased
 /// pattern types remain excluded.
 ///
@@ -308,7 +313,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example; class Sink {def accept(value: Int): Int = value};
 ///     class Client {
 ///       def send(divisor: Int,target: Sink): Int =
-///         target.accept((1 / divisor) match {case _ => 7})}";
+///         target.accept((1 / divisor) match {case ((_)) => 7})}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

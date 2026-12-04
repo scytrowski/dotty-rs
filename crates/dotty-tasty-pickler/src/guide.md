@@ -358,8 +358,7 @@ Top continuation. Nested guards/bodies reserve
 distinct slots; sequential arguments and case arms reuse them. Case counts remain
 bounded by the existing expression/node and output limits; allocation is checked
 before following case IDs. Numeric matches without a wildcard, guarded final wildcards,
-wildcard prefixes, binders, other typed patterns, parenthesized standalone literal
-patterns, other selector
+wildcard prefixes, binders, other typed patterns, other selector
 families and general blocks/locals/returns/nested calls in arguments remain excluded.
 The empty-statements case-body wrapper retains its bounded handling. Float/Double
 selectors use fstore/fload or dstore/dload and fcmpl/dcmpl with ifeq/ifne, reserving
@@ -406,8 +405,16 @@ It adds no pattern test, conversion or match-branch frame; composed selectors an
 bodies keep their own control flow/frames. The actual stack peak, one/two-slot
 temporary and sibling-slot reuse match the existing same-family typed case. TASTy
 keeps the original IDENT wildcard, with no manufactured TYPED wrapper or binder.
-Parenthesized plain patterns and guarded sole/final cases remain excluded. See
+Guarded sole/final cases remain excluded. See
 the single wildcard argument contract in the repository docs.
+
+Parentheses around supported primitive patterns are transparent, including nested
+literal and plain wildcard wrappers. Every source wrapper retains its genuine
+binding to the canonical typed pattern and is charged against depth/item limits.
+No wrapper node is manufactured in TASTy and no extra JVM instruction, temporary
+or frame is introduced. Existing typed wildcard/alternative wrappers keep their
+rules; guards and exhaustiveness are unchanged. See the parenthesized match
+pattern contract in the repository docs.
 
 Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded
 final cases and qualified/aliased types remain excluded.

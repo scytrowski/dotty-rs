@@ -427,7 +427,6 @@ fn long_match_arguments_reject_malformed_families_children_and_bindings_read_onl
         "x match {case n @ (0L | 1L) => this.seed;case _ => value}",
         "x match {case 0L | 1 => this.seed;case _ => value}",
         "x match {case 0L | (_:Long) => this.seed;case _ => value}",
-        "x match {case (1L) => this.seed;case _ => value}",
         "(x + 1L) match {case 0L => this.seed;case _ => value}",
     ] {
         assert!(

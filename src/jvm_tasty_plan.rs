@@ -996,8 +996,13 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// authenticated; no TYPED wrapper or binder is manufactured. The selector still
 /// evaluates/stores once, preserving exceptions and argument order even when
 /// unused. The match adds no test, conversion or branch frame; its children keep
-/// their own control flow/frames. Parenthesized plain patterns and guarded sole
-/// cases remain excluded.
+/// their own control flow/frames. Guarded sole cases remain excluded.
+/// Parentheses around supported primitive patterns are transparent, including
+/// nested literal and plain wildcard wrappers. Every source wrapper retains its
+/// genuine binding to the canonical typed pattern and consumes depth/item budget.
+/// TASTy keeps the underlying pattern; no JVM instruction, temporary or frame is
+/// introduced. Existing typed/alternative wrappers retain their rules, including
+/// guards, source order and exhaustiveness.
 /// Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded final
 /// cases and qualified/aliased types remain excluded;
 /// other patterns and selector families retain their restrictions.

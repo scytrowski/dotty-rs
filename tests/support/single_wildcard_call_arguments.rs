@@ -218,7 +218,6 @@ fn single_wildcard_arguments_authenticate_bindings_types_limits_and_exclusions()
             "x match {case _ if true => value}",
             "x match {case _ => value;case _ => this.seed}",
             "x match {case n => value}",
-            "x match {case (_) => value}",
             "x match {case _ | _ => value}",
         ] {
             assert!(
@@ -235,7 +234,7 @@ fn single_wildcard_arguments_authenticate_bindings_types_limits_and_exclusions()
 }
 
 // Derive thirteen methods from the frozen source, with unchanged client expectations.
-fn fixture_source() -> String {
+pub(super) fn fixture_source() -> String {
     let mut holder = false;
     let mut changed = 0;
     let lines =
