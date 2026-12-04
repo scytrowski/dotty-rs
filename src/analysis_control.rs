@@ -19,5 +19,9 @@ pub(crate) fn classify<E>(error: E, cancelled: bool) -> AnalysisError<E> {
     }
 }
 
+pub(crate) fn check(control: Option<&dyn AnalysisControl>) -> Result<(), AnalysisCancelled> {
+    control.map_or(Ok(()), AnalysisControl::check)
+}
+
 #[cfg(test)]
 mod tests;

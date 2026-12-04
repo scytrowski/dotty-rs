@@ -299,3 +299,5 @@ fn constructor_preparation_can_resume_without_turning_cancellation_into_a_failur
         "cancellation after one committed constructor was exercised"
     );
 }
+
+mod source_indexes;
