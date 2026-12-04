@@ -3,7 +3,7 @@
 This contract covers signature completion and source body typing through the
 public `dotty` library. Project revisions, scheduling and artifact/diagnostic
 publication remain compiler/LSP responsibilities. Production behavior was
-measured at `6fe20643f6` with the harness added alongside this document.
+measured at `758ad3e670` with the distinct-method-name harness in the measurement correction commit.
 
 ## Public control and state guarantees
 
@@ -91,7 +91,8 @@ CARGO_INCREMENTAL=0 cargo test --release --locked \
 
 The synthetic supported subset has 64 or 256 classes/files, each with sixteen
 ordinary methods containing an Int local and conditional. All children extend
-one shared base using a constructor argument. The provider file is last, so
+one shared base using a constructor argument. Method names include the class
+ordinal so the inputs introduce no overrides. The provider file is last, so
 headers exercise blocking/released retries and retained parent bindings.
 The comparison uses the ordinary public path and a shared, uncancelled token
 through the new controlled path on the same production revision.
@@ -111,14 +112,22 @@ raw microsecond observations are in
 
 | Files / methods | Mode | Headers | Signatures | Bodies | Total |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 64 / 1024 | Ordinary | 0.514 | 1.848 | 11.791 | 19.904 |
-| 64 / 1024 | Controlled | 0.550 | 1.945 | 11.989 | 20.225 |
-| 256 / 4096 | Ordinary | 2.312 | 8.150 | 49.978 | 83.657 |
-| 256 / 4096 | Controlled | 2.562 | 8.521 | 51.632 | 85.865 |
+| 64 / 1024 | Ordinary | 0.507 | 1.825 | 11.560 | 19.695 |
+| 64 / 1024 | Controlled | 0.539 | 1.926 | 11.778 | 20.064 |
+| 256 / 4096 | Ordinary | 2.352 | 8.192 | 50.030 | 83.992 |
+| 256 / 4096 | Controlled | 2.532 | 8.675 | 50.534 | 85.378 |
 
-Observed total median overhead is 0.321 ms (1.6%) and 2.208 ms (2.6%). Total
-ranges were 19.857–20.158 versus 20.149–21.794 ms, and 83.291–84.981 versus
-84.501–86.546 ms. This measures enabled control relative to the ordinary path
+Observed total median overhead is 0.369 ms (1.9%) and 1.386 ms (1.7%). Total
+ranges were 19.613–20.500 versus 19.918–20.376 ms, and 82.946–84.758 versus
+84.003–87.281 ms. This measures enabled control relative to the ordinary path
 of the same revision, not the cost of adding disabled checkpoints compared to
 an older commit. It establishes neither a cancellation deadline nor large-project
 scaling. Timing thresholds are deliberately absent from ordinary tests.
+
+The full 64-file/1024-method and 256-file/4096-method inputs were also compiled
+with manifest-verified Scala 3.9.0 artifacts at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using its real standard library.
+Both provider-first and provider-last orders were accepted: four checks. This
+validates the measurement source shapes independently of Rust API equivalence
+and cancellation rollback. The authoritative timing run ran after these Scala
+controls and all other local build/test commands had finished.

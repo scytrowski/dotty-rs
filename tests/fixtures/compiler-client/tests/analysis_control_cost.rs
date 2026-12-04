@@ -158,7 +158,7 @@ fn measure_controlled_frontend() {
     for count in [64, 256] {
         let mut inputs: Vec<_> = (0..count).map(|i| {
             let parent = if i==0 { String::new() } else { " extends C0(seed)".to_owned() };
-            let methods: String = (0..16).map(|m| format!("def m{m}(x: Int): Int = {{ val n = x + {m}; if n > 0 then n else 0 }}; ")).collect();
+            let methods: String = (0..16).map(|m| format!("def m{i}_{m}(x: Int): Int = {{ val n = x + {m}; if n > 0 then n else 0 }}; ")).collect();
             format!("class C{i}(seed: Int){parent} {{ {methods} }}")
         }).collect();
         // Put the shared provider last to exercise blocked roots and released retries.
