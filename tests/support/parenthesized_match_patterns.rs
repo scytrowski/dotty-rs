@@ -26,4 +26,15 @@ fn parenthesized_patterns_work_in_standalone_and_call_argument_matches() {
             .replace(",target: Target", ""),
     );
     emit(&text);
+    // Move the two historical negative cases verbatim into positive coverage.
+    emit(&source(
+        "Int",
+        "Int",
+        "x match {case (0) => this.seed;case _ => value}",
+        false,
+        0,
+    ));
+    for (selector, _, _) in super::if_call_arguments::TYPES {
+        emit(&source(selector, "Int", "x match {case (_) => value}", false, 0));
+    }
 }
