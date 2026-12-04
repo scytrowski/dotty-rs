@@ -116,6 +116,33 @@ pub fn try_complete_class_header(
     bindings: &mut ClassHeaderBindings,
     in_batch: impl FnOnce(SymbolId) -> bool,
 ) -> Result<SignatureCompletion, TyperError> {
+    try_complete_class_header_with_control(
+        class,
+        ast,
+        index,
+        store,
+        definitions,
+        packages,
+        arena,
+        bindings,
+        in_batch,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_complete_class_header_with_control(
+    class: SymbolId,
+    ast: &AstArena<Untyped>,
+    index: &SourceSemanticIndex,
+    store: &mut SemanticStore,
+    definitions: Definitions,
+    packages: &Packages,
+    arena: &mut AstArena<Typed>,
+    bindings: &mut ClassHeaderBindings,
+    in_batch: impl FnOnce(SymbolId) -> bool,
+    control: crate::analysis_control::Control,
+) -> Result<SignatureCompletion, TyperError> {
     if !store.symbols.contains(class) {
         return Err(TyperError::UnknownSymbol { symbol: class });
     }
@@ -148,8 +175,17 @@ pub fn try_complete_class_header(
         packages,
         std::mem::take(arena),
     );
-    let (extended, result) =
-        typer.try_complete_signature_into(class, in_batch, &mut bindings.index);
+    let (extended, result) = match control {
+        Some(control) => {
+            let (arena, result) = typer.controlled(control).try_complete_signature_into(
+                class,
+                in_batch,
+                &mut bindings.index,
+            );
+            (arena, result.map_err(crate::analysis_control::typer_error))
+        }
+        None => typer.try_complete_signature_into(class, in_batch, &mut bindings.index),
+    };
     *arena = extended;
     result
 }

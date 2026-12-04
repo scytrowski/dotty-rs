@@ -273,3 +273,64 @@ impl<'s, 'file> MemberSignaturePhase<'s, 'file> {
         }
     }
 }
+
+impl MemberSignaturePhase<'_, '_> {
+    /// Attempts a selected signature with cooperative control and the session resolver.
+    /// Cancellation restores the attempted signature and does not change dependency
+    /// edges, failure caches or previously committed work. Reuse this phase and a
+    /// fresh control for retry. Original typing errors remain the `Failed` branch.
+    pub fn attempt_controlled(
+        &mut self,
+        member: SymbolId,
+        resolver: impl crate::core::SymbolResolver,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<SignatureAttempt, crate::AnalysisError<&MemberSignatureError>> {
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        if let Some(&index) = self.failure_indices.get(&member) {
+            return Err(crate::AnalysisError::Failed(&self.failures[index]));
+        }
+        match self.selection.try_complete_controlled(
+            member,
+            self.store,
+            self.definitions,
+            self.packages,
+            resolver,
+            control,
+        ) {
+            Ok(completion) => Ok(self.observed.record(member, completion, self.store)),
+            Err(crate::AnalysisError::Cancelled(error)) => {
+                Err(crate::AnalysisError::Cancelled(error))
+            }
+            Err(crate::AnalysisError::Failed(error)) => {
+                self.observed.graph.record_failure(member);
+                let index = self.failures.len();
+                self.failure_indices.insert(member, index);
+                self.failures.push(error);
+                Err(crate::AnalysisError::Failed(&self.failures[index]))
+            }
+        }
+    }
+
+    /// Visits selected signatures and released retries, retaining ordinary failures.
+    /// Cancellation preserves this phase. Repeating with a fresh control revisits
+    /// all unready roots, including waiters released before the interruption.
+    pub fn complete_all_controlled(
+        &mut self,
+        mut resolver: impl crate::core::SymbolResolver,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<(), crate::AnalysisCancelled> {
+        control.check()?;
+        let roots = self.selection.members().to_vec();
+        crate::signature_schedule::complete_all_controlled(roots, |id| {
+            control.check()?;
+            if self.is_ready(id) {
+                return Ok(None);
+            }
+            match self.attempt_controlled(id, &mut resolver, control.clone()) {
+                Ok(attempt) => Ok(Some(attempt)),
+                Err(crate::AnalysisError::Cancelled(error)) => Err(error),
+                Err(crate::AnalysisError::Failed(_)) => Ok(None),
+            }
+        })
+    }
+}

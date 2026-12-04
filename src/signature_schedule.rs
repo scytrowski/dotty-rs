@@ -81,3 +81,16 @@ pub(crate) fn complete_all(
         }
     }
 }
+
+pub(crate) fn complete_all_controlled(
+    roots: impl IntoIterator<Item = SymbolId>,
+    mut attempt: impl FnMut(SymbolId) -> Result<Option<SignatureAttempt>, crate::AnalysisCancelled>,
+) -> Result<(), crate::AnalysisCancelled> {
+    let mut queue: std::collections::VecDeque<_> = roots.into_iter().collect();
+    while let Some(symbol) = queue.pop_front() {
+        if let Some(attempt) = attempt(symbol)? {
+            queue.extend(attempt.retry);
+        }
+    }
+    Ok(())
+}

@@ -4,7 +4,7 @@ use std::{collections::HashMap, fmt};
 use crate::core::{AstArena, Definitions, Packages, SymbolKind, TypeId, Typed};
 use crate::core::{NoResolver, SemanticStore, SourceId, SymbolId, SymbolResolver};
 use crate::source_declarations::SourceClass;
-use crate::typer::{SignatureCompletion, TyperError};
+use crate::typer::{SignatureCompletion, SourceTyper, TyperError};
 use crate::{ClassHeaderBindings, ClassHeaderError, ReportedTyperError};
 use crate::{
     MemberSignatureError, NamedClassSource, SourceDeclaration, SourceDeclarationIndex,
@@ -382,6 +382,87 @@ impl<'a> NamedClassSources<'a> {
     /// Finds the original named file by its session source ID, including empty files.
     pub fn file(&self, source: SourceId) -> Option<&'a NamedClassSource> {
         self.by_source.get(&source).copied()
+    }
+}
+
+impl NamedClassSources<'_> {
+    /// Completes a constructor with cooperative cancellation and the session resolver.
+    /// An interrupted attempt restores store/resolver state and yields no diagnostic.
+    pub fn complete_constructor_signature_controlled(
+        &self,
+        class: SymbolId,
+        store: &mut SemanticStore,
+        definitions: Definitions,
+        packages: &Packages,
+        resolver: impl SymbolResolver,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<TypeId, crate::AnalysisError<ClassHeaderError>> {
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        let (file, view) = self.class(class).ok_or(crate::AnalysisError::Failed(
+            ClassHeaderError::InvalidClass(class),
+        ))?;
+        SourceTyper::new(
+            file.ast(),
+            file.source(),
+            file.index(),
+            store,
+            definitions,
+            packages,
+        )
+        .with_resolver(Box::new(resolver))
+        .controlled(control)
+        .complete_symbol(view.constructor)
+        .map_err(|error| match error {
+            crate::AnalysisError::Cancelled(error) => crate::AnalysisError::Cancelled(error),
+            crate::AnalysisError::Failed(error) => crate::AnalysisError::Failed(self.header_error(
+                class,
+                Some(view.constructor),
+                error,
+            )),
+        })
+    }
+
+    /// Attempts a header with the original identity validation and atomic publication.
+    /// Cancellation preserves previous arena roots and bindings and produces no
+    /// header diagnostic. Supply a fresh control when retrying the same sources.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_complete_class_header_controlled(
+        &self,
+        class: SymbolId,
+        store: &mut SemanticStore,
+        definitions: Definitions,
+        packages: &Packages,
+        arena: &mut AstArena<Typed>,
+        bindings: &mut ClassHeaderBindings,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<SignatureCompletion, crate::AnalysisError<ClassHeaderError>> {
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        let (file, _) = self.class(class).ok_or(crate::AnalysisError::Failed(
+            ClassHeaderError::InvalidClass(class),
+        ))?;
+        crate::class_header::try_complete_class_header_with_control(
+            class,
+            file.ast(),
+            file.index(),
+            store,
+            definitions,
+            packages,
+            arena,
+            bindings,
+            |dep| {
+                self.declarations
+                    .get(dep)
+                    .is_some_and(|d| d.kind == SymbolKind::Class)
+            },
+            Some(control),
+        )
+        .map_err(|error| {
+            if matches!(error, TyperError::AnalysisCancelled) {
+                crate::AnalysisError::Cancelled(crate::AnalysisCancelled)
+            } else {
+                crate::AnalysisError::Failed(self.header_error(class, None, error))
+            }
+        })
     }
 }
 
