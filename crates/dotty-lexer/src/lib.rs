@@ -10,6 +10,8 @@
 #![deny(missing_docs)]
 #![doc = include_str!("guide.md")]
 
+mod controlled;
+pub use controlled::ControlledRawLexer;
 mod cursor;
 mod diagnostics;
 mod lexer;
