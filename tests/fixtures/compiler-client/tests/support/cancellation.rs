@@ -69,10 +69,44 @@ fn compile(
                 ));
                 assert_eq!(store.names.spellings().collect::<Vec<_>>(), names);
             }
-            parse_source_controlled(source, text, Default::default(), fresh())
+            let parsed = parse_source_controlled(source, text, Default::default(), fresh())
                 .unwrap()
-                .bind(&mut store.names)
-                .name(filename, &mut store, &mut packages)
+                .bind_controlled(&mut store.names, fresh().as_ref())
+                .unwrap();
+            let parsed = if cancel_signature && *filename == "A.scala" {
+                let mut scratch = SemanticStore::new();
+                Definitions::bootstrap(&mut scratch);
+                let probe = Checkpoints::new(usize::MAX);
+                parse_source(source, text, Default::default())
+                    .unwrap()
+                    .bind(&mut scratch.names)
+                    .name_controlled(filename, &mut scratch, &mut Packages::new(), &probe)
+                    .unwrap();
+                let count = probe.calls.load(Ordering::Relaxed);
+                let before = store.checkpoint();
+                let old = format!("{:?};{:?}", store.symbols, store.scopes);
+                let mark = packages.mark();
+                assert!(matches!(
+                    parsed.name_controlled(
+                        filename,
+                        &mut store,
+                        &mut packages,
+                        &Checkpoints::new(count - 1)
+                    ),
+                    Err(AnalysisError::Cancelled(AnalysisCancelled))
+                ));
+                assert_eq!(store.checkpoint(), before);
+                assert_eq!(format!("{:?};{:?}", store.symbols, store.scopes), old);
+                assert_eq!(packages.mark(), mark);
+                parse_source_controlled(source, text, Default::default(), fresh())
+                    .unwrap()
+                    .bind_controlled(&mut store.names, fresh().as_ref())
+                    .unwrap()
+            } else {
+                parsed
+            };
+            parsed
+                .name_controlled(filename, &mut store, &mut packages, fresh().as_ref())
                 .unwrap()
                 .into_classes(&store)
                 .unwrap()

@@ -159,7 +159,7 @@ pub fn analyze_with_classpath_controlled(
             Default::default(),
             control.clone(),
         ) {
-            Ok(parsed) => parsed.bind(&mut store.names),
+            Ok(parsed) => parsed.bind_controlled(&mut store.names, control.as_ref())?,
             Err(dotty::AnalysisError::Cancelled(error)) => return Err(error),
             Err(dotty::AnalysisError::Failed(error)) => {
                 result.problems.push(Problem::Scan(error));
@@ -186,7 +186,12 @@ pub fn analyze_with_classpath_controlled(
             unfinished.push((filename, parsed));
         } else {
             let (file, diagnostics) = parsed
-                .prepare_classes_recovering_calls(filename, &mut store, &mut packages)
+                .prepare_classes_recovering_calls_controlled(
+                    filename,
+                    &mut store,
+                    &mut packages,
+                    control.as_ref(),
+                )?
                 .into_parts();
             units.extend(file);
             result
