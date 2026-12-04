@@ -90,3 +90,7 @@ All 38 strict targets passed across the four unchanged assignments: 526 tests,
 no ignored tests. The three focused follow-ups, the expanded 1,613-test JVM
 gate (20 targets, no ignored tests) and the aggregate all pass. All fourteen
 producer receipts and original artifact hashes match their recorded expectations.
+
+The later [Boolean literal alternative increment](jvm-boolean-match-alternative-arguments.md)
+adds Boolean alternatives in argument positions; earlier Boolean-alternative
+exclusions above record this document's original sprint scope.
