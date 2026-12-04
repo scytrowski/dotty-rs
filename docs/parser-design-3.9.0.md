@@ -1246,3 +1246,16 @@ interners and sorted input paths. The pinned Scala checkout
 (`777528f19a58e794c9954a42f433373472ec57f8`, `compiler/src` and `library/src`)
 matched on 1,236 files and 1,248,124 nodes. The 1,441 Scala files tracked by
 this repository matched on 49,819 nodes and 1,129 parser diagnostics.
+
+
+## Cooperative worker cancellation
+
+`DetachedParse::parse_controlled` adds an operational result separate from syntax
+diagnostics. It owns a private interner and drops the tree/reports/names on
+interruption. A private token adapter polls around advancement, winds grammar
+through EOF at the last consumed real-token boundary, and withholds that result.
+It preserves scanner feedback and source progress contracts without depending
+on a concrete lexer. Lookahead/feedback and finish helpers are not preempted.
+Successful ASTs, typed issues and syntax-site metadata match the ordinary path.
+See [source parsing cancellation](source-parsing-cancellation.md) for phase
+boundaries, retry obligations, corpus evidence and timing scope.

@@ -104,10 +104,11 @@ rapid provider edits, current diagnostics/hover/definition, both URI orders and
 UTF-8/UTF-16 with CRLF and non-BMP text.
 
 Control is cooperative. Blocking resolver IO and caller callbacks must return
-before cancellation can be observed. Parser internals, backend emission and
-individual naming/projection/sorting helpers have no internal checkpoints;
-the fixture checks around their work. Index builders themselves now cooperate.
-Caller-provided iterators/callbacks must also return before the next check. Cancellation
+before cancellation can be observed. Source scanning/parsing now have controlled
+entries as well; see [their contract and measurements](source-parsing-cancellation.md).
+Backend emission and individual naming/projection/sorting helpers still run to
+completion between checks. Caller-provided iterators/callbacks must also return
+before the next check. Cancellation
 does not implement incremental invalidation, stable identities across sessions,
 a compiler driver or production LSP server. Existing fuel/recursion limits stay
 in effect. No Scala acceptance, JVM lowering or historical corpus baseline changes.
