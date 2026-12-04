@@ -1368,14 +1368,18 @@ mod cancellation_tests {
             .bind_controlled(&mut store.names, probe.as_ref())
             .unwrap();
         let bound_count = probe.calls.load(Ordering::Relaxed);
-        parsed
+        let dotty::ClassPreparation::Prepared { diagnostics, .. } = parsed
             .prepare_classes_recovering_calls_controlled(
                 "C.scala",
                 &mut store,
                 &mut dotty::core::Packages::new(),
                 probe.as_ref(),
             )
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("the checkpoint probe must prepare a complete class")
+        };
+        assert!(diagnostics.is_empty());
         let named_count = probe.calls.load(Ordering::Relaxed);
         assert!(parse_count < bound_count && bound_count < named_count);
         let old: Documents = [(

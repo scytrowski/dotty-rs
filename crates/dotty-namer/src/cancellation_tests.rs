@@ -164,16 +164,24 @@ fn controlled_naming_retains_source_rejections_and_structural_failures() {
         &mut packages,
     )
     .unwrap();
-    let controlled = name(
+    let probe = Budget::new(usize::MAX);
+    let controlled = name(&parsed, id, &mut store, &mut packages, &probe).unwrap();
+    assert!(matches!(controlled, NamingOutcome::Rejected { .. }));
+    assert_eq!(format!("{controlled:?}"), format!("{ordinary:?}"));
+    assert_eq!(store.checkpoint(), before);
+    // At this last checkpoint a confirmed source diagnostic already exists.
+    // The operational interruption must still win, with no rejection escaped.
+    let cancelled = name(
         &parsed,
         id,
         &mut store,
         &mut packages,
-        &CancellationToken::new(),
-    )
-    .unwrap();
-    assert!(matches!(controlled, NamingOutcome::Rejected { .. }));
-    assert_eq!(format!("{controlled:?}"), format!("{ordinary:?}"));
+        &Budget::new(probe.calls.load(Ordering::Relaxed) - 1),
+    );
+    assert!(matches!(
+        cancelled,
+        Err(AnalysisError::Cancelled(AnalysisCancelled))
+    ));
     assert_eq!(store.checkpoint(), before);
     let non_root = parsed
         .ast
