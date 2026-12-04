@@ -186,7 +186,6 @@ fn guarded_wildcard_match_arguments_authenticate_bindings_types_guards_limits_an
             "x match {case _ if flag => this.seed}",
             "x match {case _ => this.seed;case _ => value}",
             "x match {case _ if flag => this.seed;case _ if other => value}",
-            "x match {case _ => value}",
             "x match {case n if flag => this.seed;case _ => value}",
             "x match {case _ | _ if flag => this.seed;case _ => value}",
         ] {

@@ -226,8 +226,7 @@ impl ArgumentAudit<'_> {
                         Vec::new()
                     }
                     TreeKind::Ident(ident)
-                        if count > 1
-                            && (cases.len() + 1 == count || case.guard.is_some())
+                        if (cases.len() + 1 == count || case.guard.is_some())
                             && !ident.backquoted
                             && ident.name.is_term()
                             && self.store.names.try_resolve(ident.name.text()) == Some("_") =>

@@ -247,7 +247,6 @@ fn ascribed_arguments_keep_categories_results_determinism_and_scope() {
     assert_eq!(cases, 600);
     for expr in [
         "({val saved:Int=x;saved}:Int)",
-        "((x match {case _=>x}):Int)",
         "(target.accept(x):Int)",
         "(return x:Int)",
         "(x:Long)",

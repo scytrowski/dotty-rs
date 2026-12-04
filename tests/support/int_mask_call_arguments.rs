@@ -42,7 +42,7 @@ const FORMS: [(&str, &str); 25] = [
         "if (((x:Int) & (255:Int)) == 0) value else 4.9e-324",
     ),
 ];
-fn source(ty: &str, expr: &str, injected: bool, style: usize) -> String {
+pub(super) fn source(ty: &str, expr: &str, injected: bool, style: usize) -> String {
     let low = match ty {
         "Int" => "-2147483648",
         "Boolean" => "false",
@@ -364,7 +364,6 @@ fn int_masks_keep_mixed_results_neighbors_determinism_and_scope() {
         "x & flag",
         "flag & flag",
         "({val saved:Int=x;saved}) & 255",
-        "(x match {case _=>x}) & 255",
         "target.accept(x) & 255",
         "x.&(255)",
         "return (x & 255)",

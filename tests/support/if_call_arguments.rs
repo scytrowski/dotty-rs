@@ -414,7 +414,6 @@ fn if_arguments_keep_canonical_callee_types_singletons_determinism_and_scope() {
         "if (flag) x",
         "if (flag) x else 1L",
         "if (1) x else this.seed",
-        "if (flag) (x match {case _=>x}) else this.seed",
     ] {
         assert!(
             dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
