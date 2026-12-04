@@ -39,9 +39,10 @@ wrong result types and exhausted limits reject read-only, without partial output
 Statements (including discarded pure expressions), declarations, assignments,
 local returns, reference/Unit operands, conversions and new nested calls remain
 excluded. Bounded argument and match restrictions remain unchanged. Source-only
-blocks elided by Boolean-condition completion retain their unsupported shape:
-this increment authenticates genuine source/typed BLOCK pairs and does not
-manufacture a typed node for a source wrapper. Direct parenthesized leaf operands
+blocks elided by Boolean-condition completion were excluded by this increment;
+[the subsequent Boolean wrapper increment](jvm-boolean-block-wrappers.md) handles
+them without manufacturing typed nodes. This increment authenticates genuine
+source/typed BLOCK pairs. Direct parenthesized leaf operands
 retain their existing restriction outside these block values.
 
 ## Focused and compatibility evidence

@@ -422,9 +422,17 @@ result edge, source/typed bindings and canonical result type. A block adds no JV
 instruction, temporary or frame; its child retains its evaluation, exceptions,
 stack peak, local high-water mark and control flow. Every wrapper consumes node
 and depth budgets, including during TASTy projection. Statements, declarations,
-assignments, local returns and new nested calls remain excluded. Source-only
-blocks elided by Boolean-condition completion retain their unsupported shape;
-no typed block is manufactured. See the empty block argument contract.
+assignments, local returns and new nested calls remain excluded. See the empty
+block argument contract.
+
+Empty source blocks elided by expected-Boolean completion also work in supported
+conditions, guards and Boolean operands. Each wrapper keeps its exact source
+binding/span and consumes source depth/items before following its result to the
+same canonical typed root. Preserve genuine typed BLOCKs, including retained
+guard roots around elided inner wrappers; manufacture no additional typed/TASTy
+block. Code, bounds and frames equal the corresponding unwrapped condition.
+Nonempty source wrappers and new operand/call families retain their restrictions.
+See the Boolean block wrapper contract in the repository docs.
 
 Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded
 final cases and qualified/aliased types remain excluded.
