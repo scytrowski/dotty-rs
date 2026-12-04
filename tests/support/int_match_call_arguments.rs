@@ -384,7 +384,6 @@ fn int_match_arguments_preserve_call_results_determinism_and_explicit_exclusions
         "x match {case 0 if flag => this.seed;case _ if true => value}",
         "x match {case _ => this.seed;case 0 => value}",
         "x match {case n @ 0 if flag => this.seed;case _ => value}",
-        "x match {case (0) => this.seed;case _ => value}",
         "x match {case 0L => this.seed;case _ => value}",
         "x match {case true => this.seed;case _ => value}",
         "x match {case 0 if ({val saved:Boolean=flag;saved}) => this.seed;case _ => value}",

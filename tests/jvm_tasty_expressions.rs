@@ -497,3 +497,6 @@ mod boolean_match_alternative_arguments;
 
 #[path = "support/single_wildcard_call_arguments.rs"]
 mod single_wildcard_call_arguments;
+
+#[path = "support/parenthesized_match_patterns.rs"]
+mod parenthesized_match_patterns;

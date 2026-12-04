@@ -511,7 +511,6 @@ fn floating_match_arguments_reject_malformed_families_children_and_bindings_read
             ),
             format!("x match {{case 0.0{suffix} | 1L => this.seed;case _ => value}}"),
             format!("x match {{case 0.0{suffix} | (_:{selector}) => this.seed;case _ => value}}"),
-            format!("x match {{case (1.0{suffix}) => this.seed;case _ => value}}"),
             format!("(x + 1.0{suffix}) match {{case 0.0{suffix} => this.seed;case _ => value}}"),
             format!("x match {{case n: {selector} => this.seed;case _ => value}}"),
         ] {

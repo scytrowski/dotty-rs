@@ -715,7 +715,29 @@ impl Validator<'_, '_> {
                         return Err(self
                             .unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol)));
                     };
-                    let source_pattern = self.source_tree(source_case.pattern)?;
+                    let mut source_pattern_id = source_case.pattern;
+                    let mut source_pattern = self.source_tree(source_pattern_id)?;
+                    let mut pattern_depth = depth + 2;
+                    // Source parentheses share the genuine typed pattern. Keep
+                    // every wrapper binding and bound traversal before admitting
+                    // the underlying literal/wildcard shape below. Ordinary
+                    // pattern validation still authenticates the complete edge.
+                    while let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) =
+                        &source_pattern.kind
+                    {
+                        if pattern_depth >= limit {
+                            return Err(PickleError::LimitExceeded {
+                                kind: LimitKind::ExpressionDepth,
+                                limit,
+                            });
+                        }
+                        self.charge(1)?;
+                        self.source_typed_binding(source_pattern_id, typed_case.pattern)?;
+                        self.span(source_pattern.position)?;
+                        source_pattern_id = parens.inner;
+                        source_pattern = self.source_tree(source_pattern_id)?;
+                        pattern_depth += 1;
+                    }
                     let typed_pattern = self.plan.typed_ast.try_get(typed_case.pattern).ok_or(
                         PickleError::InvalidTypedTree {
                             tree: typed_case.pattern,
