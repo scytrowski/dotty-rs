@@ -1,7 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
-Empty-statements primitive block arguments follow
-[the empty block argument contract](jvm-empty-block-call-arguments.md).
+Primitive block arguments and empty Boolean condition wrappers follow
+[the empty block argument contract](jvm-empty-block-call-arguments.md) and
+[Boolean condition wrappers](jvm-boolean-block-wrappers.md).
 
 Parenthesized primitive patterns in call arguments follow
 [the parenthesized pattern contract](jvm-parenthesized-match-patterns.md).

@@ -310,8 +310,12 @@ pub fn emit_paired_jvm_tasty_class(
 /// frame. Its child retains evaluation order, exceptions, stack/local bounds and
 /// control flow. Every wrapper consumes node/depth budget, including in TASTy
 /// projection. Statements, declarations, assignments, returns and new nested calls
-/// remain excluded. Source-only blocks elided in Boolean conditions retain their
-/// unsupported shape; no typed block is manufactured.
+/// remain excluded. Empty source blocks elided by expected-Boolean completion
+/// also work in supported conditions, guards and Boolean operands. Authenticate
+/// each wrapper's binding/span and charge source depth/items before following its
+/// result to the same canonical typed root. Preserve any genuine typed BLOCK;
+/// no additional typed or TASTy block is manufactured. JVM code/frames stay equal
+/// to the corresponding unwrapped condition.
 /// Unguarded wildcard prefixes, typed/wildcard alternatives, guarded final cases, qualified/aliased
 /// pattern types remain excluded.
 ///
@@ -321,7 +325,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example; class Sink {def accept(value: Int): Int = value};
 ///     class Client {
 ///       def send(divisor: Int,target: Sink): Int =
-///         target.accept({(1 / divisor) match {case ((_)) => 7}})}";
+///         target.accept(if ({{divisor != 0}}) 7 else 9)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

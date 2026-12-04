@@ -1009,8 +1009,12 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// frame. Its child retains evaluation order, exceptions, stack/local bounds and
 /// control flow. Every wrapper consumes node/depth budget, including in TASTy
 /// projection. Statements, declarations, assignments, returns and new nested calls
-/// remain excluded. Source-only blocks elided in Boolean conditions retain their
-/// unsupported shape; no typed block is manufactured.
+/// remain excluded. Empty source blocks elided by expected-Boolean completion
+/// also work in supported conditions, guards and Boolean operands. Authenticate
+/// each wrapper's binding/span and charge source depth/items before following its
+/// result to the same canonical typed root. Preserve any genuine typed BLOCK;
+/// no additional typed or TASTy block is manufactured. JVM code/frames stay equal
+/// to the corresponding unwrapped condition.
 /// Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded final
 /// cases and qualified/aliased types remain excluded;
 /// other patterns and selector families retain their restrictions.

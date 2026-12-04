@@ -289,7 +289,6 @@ fn empty_block_arguments_authenticate_bindings_types_cycles_and_statement_exclus
             "{this.seed=x;x}",
             "{target.accept(x)}",
             "{return x}",
-            "{if ({flag && other}) x else this.seed}",
             "{}",
             "{target}",
         ] {
