@@ -749,16 +749,17 @@ impl Validator<'_, '_> {
                             3
                         }
                         (_, TreeKind::Alternative(_))
-                            if ordinal < last
-                                && [
-                                    self.plan.definitions.int,
-                                    self.plan.definitions.long,
-                                    self.plan.definitions.float,
-                                    self.plan.definitions.double,
-                                ]
-                                .contains(&selector_type) =>
+                            if selector_type == self.plan.definitions.boolean
+                                || (ordinal < last
+                                    && [
+                                        self.plan.definitions.int,
+                                        self.plan.definitions.long,
+                                        self.plan.definitions.float,
+                                        self.plan.definitions.double,
+                                    ]
+                                    .contains(&selector_type)) =>
                         {
-                            self.validate_case_pattern(
+                            let (_, coverage) = self.validate_case_pattern(
                                 source_case.pattern,
                                 typed_case.pattern,
                                 selector_type,
@@ -767,7 +768,7 @@ impl Validator<'_, '_> {
                                 seen,
                                 true,
                             )?;
-                            0
+                            coverage
                         }
 
                         (TreeKind::Literal(source_literal), TreeKind::Literal(typed_literal))

@@ -336,7 +336,6 @@ fn int_alternative_arguments_reject_malformed_children_and_missing_bindings_read
         4,
     ));
     for expression in [
-        "flag match {case true | false if other => this.seed;case _ => value}",
         "x match {case 0 | 1 => this.seed}",
         "x match {case 0 | 1 => this.seed;case _ if flag => value}",
         "x match {case 0 | _ => this.seed;case _ => value}",

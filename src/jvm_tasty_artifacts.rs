@@ -285,15 +285,23 @@ pub fn emit_paired_jvm_tasty_class(
 /// `case _ if condition => body` also work for all five primitive selector families,
 /// retaining their original canonical pattern types and source bindings. Their
 /// guards promise no coverage and add no selector reload or literal comparison.
-/// Unguarded wildcard prefixes, Boolean/typed/wildcard alternatives, guarded final cases, qualified/aliased
+/// Boolean literal alternatives also work, preserving nested groups, duplicates,
+/// optional guards and genuine source bindings. Hits enter one shared guard/body;
+/// false guards skip the whole case. Only unguarded literals count towards coverage.
+/// A final unguarded alternative may close proved Boolean coverage, including as
+/// a single exhaustive case. The selector still evaluates/stores once; proved
+/// closing alternatives add no pattern comparisons or match-branch frames. Numeric
+/// alternatives retain their final-fallback rule.
+/// Unguarded wildcard prefixes, typed/wildcard alternatives, guarded final cases, qualified/aliased
 /// pattern types and a lone plain wildcard remain excluded.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
-///     class Client {private val selector: Float = -0.0f;
-///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _ if false => x; case _: Float => -0.0d}): Double)}";
+///     class Client {private val selector: Boolean = true;
+///       def send(x: Double,target: Sink): Double = target.accept(selector match {
+///         case true | false if false => -0.0d; case (false | true) | false => x})}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
