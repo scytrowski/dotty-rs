@@ -98,16 +98,24 @@ relative stack peak is max(left peak, right peak, 1), with the receiver and earl
 arguments included by the call audit. Both conditional targets and the join are
 authenticated, alongside the canonical StackMapTable payloads. Parentheses around
 computed trees and within them
-are transparent; standalone parenthesized leaves keep their restriction.
+are transparent; primitive leaf parentheses follow the contract below.
 The unique public source callee has one plain clause of the same primitive types and a primitive
 or Unit result. The receiver is an existing immutable injected field or one
 reference caller formal. A unary caller may have zero or one primitive formal;
 a binary caller may have zero through two, with the reference in any position.
 Field callers retain unused primitive formals. Ordered operands retain distinct
 source/typed leaves, including repeated symbols or literal values. Whole-call
-parentheses are transparent; standalone parenthesized leaves,
-local operands, other computed expressions, conversions and
+parentheses are transparent; local operands, other computed expressions, conversions and
 new nested calls remain excluded.
+
+Nested parentheses around primitive literal, caller-formal and current-this field
+arguments are also transparent for Int, Boolean, Long, Float and Double. Each
+source wrapper keeps its exact typed binding and source identity, consumes source
+depth/items and descends to the genuine leaf before that typed root is visited.
+Retain its original literal bits, symbol, category and paired leaf span checks.
+No wrapper is manufactured in the typed tree or TASTy; code, stack/local bounds,
+frames and evaluation order equal the unwrapped operand. Computed operands retain
+their existing paths and exclusions. See the parenthesized leaf argument contract.
 
 If arguments produce exact Int/Boolean/Long/Float/Double values; their conditions
 and branches recursively use the bounded operand subset, including nested If.

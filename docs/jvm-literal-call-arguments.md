@@ -1,5 +1,8 @@
 # Primitive literal arguments in sibling calls
 
+The subsequent [parenthesized leaf contract](jvm-parenthesized-leaf-arguments.md)
+removes the direct primitive leaf parentheses exclusion recorded by this increment.
+
 The later [Int argument contract](jvm-int-call-arguments.md) also permits trees of
 canonical Int arithmetic over these leaves; the literal-only subset retains its
 existing bytes and source-shape restrictions.

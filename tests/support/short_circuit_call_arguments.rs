@@ -336,12 +336,18 @@ fn short_circuit_arguments_keep_bounded_scope_and_deterministic_identity() {
         )
         .unwrap();
     }
+    for expr in ["(a)", "(this.flag)"] {
+        dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+            &source("Boolean", expr, false, 0),
+            "Bounds.scala",
+            SOURCE_ID,
+        )
+        .unwrap();
+    }
     for (ty, expr) in [
         ("Int", "{val local:Int=x;local < seed}"),
         ("Int", "x.<(seed)"),
         ("Int", "target.accept(x < seed) == true"),
-        ("Boolean", "(a)"),
-        ("Boolean", "(this.flag)"),
         ("Boolean", "a && {val local: Boolean = flag;local}"),
         ("Boolean", "a && target.accept(flag)"),
         ("Boolean", "a.&&(flag)"),
