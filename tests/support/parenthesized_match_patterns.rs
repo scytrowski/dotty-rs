@@ -26,7 +26,7 @@ fn parenthesized_patterns_work_in_standalone_and_call_argument_matches() {
             .replace(",target: Target", ""),
     );
     emit(&text);
-    // Move the two historical negative cases verbatim into positive coverage.
+    // Move the historical negative examples verbatim into positive coverage.
     emit(&source(
         "Int",
         "Int",
@@ -42,6 +42,19 @@ fn parenthesized_patterns_work_in_standalone_and_call_argument_matches() {
             false,
             0,
         ));
+    }
+    for (selector, expression) in [
+        ("Long", "x match {case (1L) => this.seed;case _ => value}"),
+        (
+            "Float",
+            "x match {case (1.0f) => this.seed;case _ => value}",
+        ),
+        (
+            "Double",
+            "x match {case (1.0d) => this.seed;case _ => value}",
+        ),
+    ] {
+        emit(&source(selector, "Int", expression, false, 0));
     }
 }
 
