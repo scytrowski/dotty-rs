@@ -2,7 +2,7 @@ use dotty::core::SourceId;
 use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 
 const SOURCE_ID: SourceId = SourceId::from_index(2503);
-const LITERALS: [(&str, &[&str]); 5] = [
+pub(super) const LITERALS: [(&str, &[&str]); 5] = [
     (
         "Int",
         &[
@@ -590,7 +590,10 @@ fn literal_calls_retain_expression_bounds_determinism_and_read_only_limits() {
             format!("{{val saved: {ty} = {literal};saved}}"),
         ] {
             let changed = source.replace(&format!("accept({literal})"), &format!("accept({arg})"));
-            if arg == "value" || arg == format!("({literal}: {ty})") {
+            if arg == "value"
+                || arg == format!("({literal}: {ty})")
+                || arg == format!("({literal})")
+            {
                 assert!(emit_paired_jvm_tasty_batch(&changed, "Literals.scala", SOURCE_ID).is_ok());
             } else {
                 assert!(

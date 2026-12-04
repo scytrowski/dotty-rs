@@ -1343,10 +1343,15 @@ impl Validator<'_, '_> {
                 loop {
                     let limit = self.limits.expression_depth_limit();
                     if depth > limit {
-                        return Err(PickleError::LimitExceeded {kind:LimitKind::ExpressionDepth,limit});
+                        return Err(PickleError::LimitExceeded {
+                            kind: LimitKind::ExpressionDepth,
+                            limit,
+                        });
                     }
                     let node = self.source_tree(source_argument)?;
-                    let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) = &node.kind else {break;};
+                    let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) = &node.kind else {
+                        break;
+                    };
                     self.source_typed_binding(source_argument, typed_argument)?;
                     self.span(node.position)?;
                     self.charge(1)?;

@@ -519,8 +519,13 @@ fn unary_sibling_calls_retain_argument_receiver_and_expression_boundaries() {
             &format!("inner.accept((value: {input}))"),
         );
         emit_paired_jvm_tasty_batch(&annotated, "Unary.scala", SOURCE_ID).unwrap();
+        emit_paired_jvm_tasty_batch(
+            &original.replace("inner.accept(value)", "inner.accept((value))"),
+            "Unary.scala",
+            SOURCE_ID,
+        )
+        .unwrap();
         for body in [
-            "inner.accept((value))".into(),
             "this.inner.accept(value)".into(),
             "{inner.accept(value)}".into(),
             "return inner.accept(value)".into(),

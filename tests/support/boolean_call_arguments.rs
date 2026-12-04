@@ -309,12 +309,18 @@ fn boolean_argument_identity_bindings_repeated_nodes_and_limits_fail_read_only()
 
 #[test]
 fn boolean_arguments_preserve_scope_determinism_and_operator_boundaries() {
+    for expression in ["(a)", "(this.flag)"] {
+        dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+            &source(expression, false, 0),
+            "Bounds.scala",
+            SOURCE_ID,
+        )
+        .unwrap();
+    }
     for expression in [
         "{val local: Boolean = a;!local}",
         "target.accept(a)",
         "a.&(flag)",
-        "(a)",
-        "(this.flag)",
     ] {
         assert!(
             dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
