@@ -292,16 +292,23 @@ pub fn emit_paired_jvm_tasty_class(
 /// a single exhaustive case. The selector still evaluates/stores once; proved
 /// closing alternatives add no pattern comparisons or match-branch frames. Numeric
 /// alternatives retain their final-fallback rule.
+/// A single unguarded plain wildcard also works for the five primitive selector
+/// families. Its original IDENT pattern, canonical type and genuine bindings are
+/// authenticated; no TYPED wrapper or binder is manufactured. The selector still
+/// evaluates/stores once, preserving exceptions and argument order even when
+/// unused. The match adds no test, conversion or branch frame; its children keep
+/// their own control flow/frames. Parenthesized plain patterns and guarded sole
+/// cases remain excluded.
 /// Unguarded wildcard prefixes, typed/wildcard alternatives, guarded final cases, qualified/aliased
-/// pattern types and a lone plain wildcard remain excluded.
+/// pattern types remain excluded.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
-/// let source = "package example; class Sink {def accept(value: Double): Double = value};
-///     class Client {private val selector: Boolean = true;
-///       def send(x: Double,target: Sink): Double = target.accept(selector match {
-///         case true | false if false => -0.0d; case (false | true) | false => x})}";
+/// let source = "package example; class Sink {def accept(value: Int): Int = value};
+///     class Client {
+///       def send(divisor: Int,target: Sink): Int =
+///         target.accept((1 / divisor) match {case _ => 7})}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

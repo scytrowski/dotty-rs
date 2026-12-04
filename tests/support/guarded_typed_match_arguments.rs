@@ -461,7 +461,6 @@ fn guarded_typed_match_arguments_authenticate_children_bindings_limits_and_rejec
                 "x match {{case _:{selector} if flag => this.seed;case _:{selector} if other => value}}"
             ),
             format!("x match {{case _:{selector} if true => this.seed}}"),
-            "x match {case _ => value}".to_owned(),
         ] {
             assert!(
                 dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(

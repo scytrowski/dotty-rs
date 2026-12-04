@@ -799,8 +799,7 @@ impl Validator<'_, '_> {
                             0
                         }
                         (TreeKind::Ident(source), TreeKind::Ident(typed))
-                            if last > 0
-                                && (ordinal == last || typed_case.guard.is_some())
+                            if (ordinal == last || typed_case.guard.is_some())
                                 && source.name == typed.name
                                 && !source.backquoted
                                 && !typed.backquoted

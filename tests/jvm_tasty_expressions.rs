@@ -494,3 +494,6 @@ mod guarded_wildcard_match_arguments;
 
 #[path = "support/boolean_match_alternative_arguments.rs"]
 mod boolean_match_alternative_arguments;
+
+#[path = "support/single_wildcard_call_arguments.rs"]
+mod single_wildcard_call_arguments;

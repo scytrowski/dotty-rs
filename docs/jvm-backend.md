@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Single plain wildcard matches in primitive call arguments follow
+[the single wildcard argument contract](jvm-single-wildcard-call-arguments.md).
+
 Boolean literal alternatives in primitive call arguments follow
 [the Boolean alternative argument contract](jvm-boolean-match-alternative-arguments.md).
 
