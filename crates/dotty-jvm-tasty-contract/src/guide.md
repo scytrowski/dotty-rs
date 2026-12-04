@@ -179,10 +179,15 @@ selected bodies skip every remaining guard/case. Guard-only prefixes emit no
 literal comparison or selector reload. Their stack peaks reflect actual selector,
 guard and body evaluation. Ordered Boolean prefixes share this bounded path;
 only unguarded literals contribute to exhaustive coverage. Original pattern TYPED
-children, guards and bindings remain authenticated. Binders, plain guarded wildcard
-prefixes, Boolean/typed/wildcard alternatives, guarded final cases, qualified/aliased
-types and a lone plain wildcard remain excluded. See the guarded typed match
-argument contract in the repository docs.
+children, guards and bindings remain authenticated. Plain wildcard prefixes
+`case _ if condition => body` also use this path for all five primitive selectors.
+The wildcard must carry the selector's canonical primitive type, with its original
+source binding; it adds no literal comparison or selector reload. Its guard
+contributes no exhaustiveness coverage. It may mix with existing literal/typed
+prefixes and end in a plain/typed fallback or proved exhaustive Boolean literals.
+Binders, unguarded wildcard prefixes, Boolean/typed/wildcard alternatives, guarded
+final cases, qualified/aliased types and a lone plain wildcard remain excluded.
+See the guarded typed/wildcard match argument contracts in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,
 including raw numeric spellings and floating bits. Existing numeric validators

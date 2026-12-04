@@ -980,8 +980,11 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// may precede the final case and mix with literal/alternative prefixes. False
 /// guards continue at the next case; selected bodies skip all remaining guards.
 /// Guard-only prefixes have no literal comparison or selector reload. Ordered
-/// Boolean cases count only unguarded literals towards coverage. Binders, plain
-/// guarded wildcard prefixes, Boolean/typed/wildcard alternatives, guarded final
+/// Boolean cases count only unguarded literals towards coverage. Plain wildcard
+/// prefixes `case _ if condition => body` also work for the five primitive selector
+/// families, preserving canonical pattern types and source bindings. Their guards
+/// promise no coverage and add no selector reload or literal comparison.
+/// Binders, unguarded wildcard prefixes, Boolean/typed/wildcard alternatives, guarded final
 /// cases, qualified/aliased types and a lone plain wildcard remain excluded;
 /// other patterns and selector families retain their restrictions.
 /// Preserve

@@ -86,3 +86,7 @@ All 38 strict targets passed across the four unchanged assignments: 552 tests,
 no ignored tests. The three focused follow-ups, the expanded 1,671-test JVM
 gate (20 targets, no ignored tests) and the aggregate all pass. All eighteen
 producer receipts and original artifact hashes match their recorded expectations.
+
+The later [guarded plain wildcard increment](jvm-guarded-wildcard-match-arguments.md)
+adds `case _ if condition` prefixes to the same argument path; the plain-prefix
+exclusion above records this document's original sprint scope.

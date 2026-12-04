@@ -12,4 +12,4 @@ Java/Scala clients, reconstructs classes from isolated TASTy sidecars, repeats t
 clients with `-Xverify:all`, and verifies unchanged original artifact hashes.
 Client names retain their historical `GuardedTyped` spelling; their independent
 expectations are also valid for plain wildcards. The distinct producer receipt
-is `guarded_wildcard_matches`. Both output paths perform 35,504 runtime checks.
+is `guarded_wildcard_matches`. Together, the two output paths perform 35,504 runtime checks.
