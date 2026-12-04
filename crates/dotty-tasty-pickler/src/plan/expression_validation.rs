@@ -1314,13 +1314,13 @@ impl Validator<'_, '_> {
             let conditional = matches!(typed.kind, TreeKind::If(_));
             let ascribed = matches!(typed.kind, TreeKind::Typed(_));
             let matched = matches!(typed.kind, TreeKind::Match(_));
-            let blocked = matches!(typed.kind, TreeKind::Block(_));
+            let block_argument = matches!(typed.kind, TreeKind::Block(_));
             let ty = if matches!(typed.kind, TreeKind::Apply(_))
                 || boolean_not
                 || conditional
                 || ascribed
                 || matched
-                || blocked
+                || block_argument
             {
                 let expected = signature
                     .params
@@ -1331,7 +1331,7 @@ impl Validator<'_, '_> {
                     })?
                     .ty;
                 if ![p.definitions.int, p.definitions.boolean].contains(&expected)
-                    && !((conditional || ascribed || matched || blocked)
+                    && !((conditional || ascribed || matched || block_argument)
                         && [
                             p.definitions.long,
                             p.definitions.float,
