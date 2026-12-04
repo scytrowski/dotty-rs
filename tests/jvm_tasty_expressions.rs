@@ -503,3 +503,6 @@ mod parenthesized_match_patterns;
 
 #[path = "support/empty_block_call_arguments.rs"]
 mod empty_block_call_arguments;
+
+#[path = "support/boolean_block_wrappers.rs"]
+mod boolean_block_wrappers;
