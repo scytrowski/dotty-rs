@@ -174,6 +174,31 @@ pub(crate) fn try_complete_selected_member(
     packages: &Packages,
     resolver: impl crate::core::SymbolResolver,
 ) -> Result<SignatureCompletion, MemberSignatureError> {
+    try_complete_selected_member_with_control(
+        member,
+        declaration_for,
+        ast,
+        index,
+        store,
+        definitions,
+        packages,
+        resolver,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_complete_selected_member_with_control(
+    member: SymbolId,
+    declaration_for: impl Fn(SymbolId) -> Option<SourceDeclaration>,
+    ast: &AstArena<Untyped>,
+    index: &SourceSemanticIndex,
+    store: &mut SemanticStore,
+    definitions: Definitions,
+    packages: &Packages,
+    resolver: impl crate::core::SymbolResolver,
+    control: crate::analysis_control::Control,
+) -> Result<SignatureCompletion, MemberSignatureError> {
     let invalid = || MemberSignatureError::InvalidMember(member);
     let declaration = declaration_for(member).ok_or_else(invalid)?;
     let Some(SourceDefinition::Canonical { source, tree }) = index.definition_of(member) else {
@@ -208,12 +233,18 @@ pub(crate) fn try_complete_selected_member(
         });
     }
 
-    SourceTyper::new(ast, source, index, store, definitions, packages)
-        .with_resolver(Box::new(resolver))
-        .try_complete_signature(member, |dep| declaration_for(dep).is_some())
-        .map_err(|error| MemberSignatureError::Typing {
-            member,
-            declaration,
-            error,
-        })
+    let mut typer = SourceTyper::new(ast, source, index, store, definitions, packages)
+        .with_resolver(Box::new(resolver));
+    let result = match control {
+        Some(control) => typer
+            .controlled(control)
+            .try_complete_signature(member, |dep| declaration_for(dep).is_some())
+            .map_err(crate::analysis_control::typer_error),
+        None => typer.try_complete_signature(member, |dep| declaration_for(dep).is_some()),
+    };
+    result.map_err(|error| MemberSignatureError::Typing {
+        member,
+        declaration,
+        error,
+    })
 }

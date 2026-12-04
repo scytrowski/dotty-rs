@@ -205,6 +205,8 @@ pub fn type_class_body_with_resolver(
 #[derive(Debug)]
 pub struct ClassBodyCheck {
     /// A complete body, or the errors that prevented it from being fully typed.
+    /// Inside `InterruptedClassBody::partial`, `Err` may be empty: interruption
+    /// withholds a complete body without manufacturing a source error.
     pub body: Result<TypedClassBody, Vec<ClassBodyError>>,
     /// Diagnostics emitted by committed typing operations, with their source file.
     /// Their ranges are byte offsets into that file, in emission order. Match
@@ -212,6 +214,7 @@ pub struct ClassBodyCheck {
     pub diagnostics: Vec<(SourceId, TyperDiagnostic)>,
     class: SymbolId,
     partial: Option<PartialClassBody>,
+    interrupted: bool,
 }
 
 /// Owned diagnostics from one check, independent of the retained semantic data.
@@ -345,6 +348,7 @@ impl ClassBodyCheck {
             body: Err(vec![ClassBodyError::InvalidClass(class)]),
             diagnostics: Vec::new(),
             partial: None,
+            interrupted: false,
         }
     }
 
@@ -408,6 +412,33 @@ pub(crate) fn visit_class_body(
     resolver: impl SymbolResolver,
     visit: BodyVisit<'_>,
 ) -> ClassBodyCheck {
+    visit_class_body_with_control(
+        class,
+        ast,
+        index,
+        store,
+        definitions,
+        packages,
+        arena,
+        resolver,
+        visit,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn visit_class_body_with_control(
+    class: &SourceClass,
+    ast: &AstArena<Untyped>,
+    index: &SourceSemanticIndex,
+    store: &mut SemanticStore,
+    definitions: Definitions,
+    packages: &Packages,
+    arena: &mut AstArena<Typed>,
+    resolver: impl SymbolResolver,
+    visit: BodyVisit<'_>,
+    control: crate::analysis_control::Control,
+) -> ClassBodyCheck {
     let Some(source) = class.body_source(ast, index, store) else {
         return ClassBodyCheck::invalid(class.symbol);
     };
@@ -426,15 +457,34 @@ pub(crate) fn visit_class_body(
     let mut incomplete = matches!(visit, BodyVisit::Ready(work)
         if class.constructor_fields.iter().any(|id|work.skip_reason(*id).is_some()));
     let mut errors = Vec::new();
+    let mut interrupted = control.as_ref().is_some_and(|c| c.check().is_err());
     for &member in &class.members {
+        if interrupted {
+            break;
+        }
         if matches!(visit, BodyVisit::Ready(work) if work.skip_reason(member.symbol()).is_some()) {
             incomplete = true;
             continue;
         }
-        let result = match member {
-            ClassMember::Field(field) => typer.type_field_initializer(field.symbol),
-            ClassMember::Method(method) => typer.type_method_definition(method.tree),
+        let result = if let Some(control) = &control {
+            let mut controlled = typer.controlled(control.clone());
+            let result = match member {
+                ClassMember::Field(field) => controlled.type_field_initializer(field.symbol),
+                ClassMember::Method(method) => controlled.type_method_definition(method.tree),
+            }
+            .map_err(crate::analysis_control::typer_error);
+            typer = controlled.into_uncontrolled();
+            result
+        } else {
+            match member {
+                ClassMember::Field(field) => typer.type_field_initializer(field.symbol),
+                ClassMember::Method(method) => typer.type_method_definition(method.tree),
+            }
         };
+        if matches!(result, Err(TyperError::AnalysisCancelled)) {
+            interrupted = true;
+            break;
+        }
         if let Err(error) = result {
             errors.push(ClassBodyError::Member {
                 class: class.symbol,
@@ -446,6 +496,8 @@ pub(crate) fn visit_class_body(
             }
         }
     }
+    interrupted |= control.as_ref().is_some_and(|c| c.check().is_err());
+    incomplete |= interrupted;
     let diagnostics = if matches!(visit, BodyVisit::FirstError) {
         Vec::new()
     } else {
@@ -479,8 +531,53 @@ pub(crate) fn visit_class_body(
         body,
         diagnostics,
         partial,
+        interrupted,
     }
 }
+
+/// Partial class-body evidence retained when the caller interrupts checking.
+/// The interrupted member is rolled back; earlier members, warnings, bindings
+/// and ordinary errors remain in `partial`. It never contains a cancellation
+/// diagnostic and cannot supply a complete body for code generation. Its IDs
+/// belong to the original session. A new class check starts a new body pass;
+/// keep one selected outcome per class in `CheckedClassBodies`.
+#[derive(Debug)]
+pub struct InterruptedClassBody {
+    /// Earlier committed results and diagnostics from the interrupted class pass.
+    pub partial: Box<ClassBodyCheck>,
+}
+
+impl ClassBodyCheck {
+    pub(crate) fn into_controlled(self) -> Result<Self, InterruptedClassBody> {
+        if self.interrupted {
+            Err(InterruptedClassBody {
+                partial: Box::new(self),
+            })
+        } else {
+            Ok(self)
+        }
+    }
+
+    pub(crate) fn interrupted(class: SymbolId) -> InterruptedClassBody {
+        InterruptedClassBody {
+            partial: Box::new(Self {
+                class,
+                body: Err(Vec::new()),
+                diagnostics: Vec::new(),
+                partial: None,
+                interrupted: true,
+            }),
+        }
+    }
+}
+
+impl std::fmt::Display for InterruptedClassBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("analysis cancelled during class body checking")
+    }
+}
+
+impl std::error::Error for InterruptedClassBody {}
 
 #[cfg(test)]
 mod tests {

@@ -1,12 +1,14 @@
 use crossbeam_channel::{Receiver, Sender, select, unbounded};
 use dotty::core::{DiagnosticSeverity, DocumentText, PositionEncoding, TextRange};
 use dotty::{SourceDiagnostic, SourceSignatureParameter, SourceSymbolInfo, SourceSymbolSignature};
-use dotty_lsp::analysis::{Analysis, Document, Documents, Problem, analyze_with_classpath};
+use dotty_lsp::analysis::{
+    Analysis, Document, Documents, Problem, analyze_with_classpath_controlled,
+};
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use serde_json::{Value, json};
 use std::{error::Error, sync::Arc, thread};
 
-type Job = (u64, Documents);
+type Job = (u64, Documents, Arc<dyn dotty::AnalysisControl>);
 type Completed = (u64, Analysis);
 
 fn wire_range(text: &DocumentText, r: TextRange, enc: PositionEncoding) -> Option<Value> {
@@ -338,6 +340,7 @@ fn apply_changes(
 struct Workspace {
     docs: Documents,
     revision: u64,
+    active_control: Option<Arc<dotty::CancellationToken>>,
     ready: Option<Analysis>,
     related_information: bool,
 }
@@ -388,9 +391,18 @@ impl Workspace {
             };
             self.docs.insert(uri.to_owned(), Document { version, text });
         }
+        if let Some(control) = self.active_control.take() {
+            control.cancel();
+        }
         self.revision += 1;
         self.ready = None;
         true
+    }
+
+    fn job(&mut self) -> Job {
+        let token = Arc::new(dotty::CancellationToken::new());
+        self.active_control = Some(token.clone());
+        (self.revision, self.docs.clone(), token)
     }
 
     // A change in any open document can redirect a call in any other file.
@@ -857,11 +869,12 @@ fn worker(
     done: Sender<Completed>,
     classpath: Option<dotty::classloader::CompositeClassPath>,
 ) {
-    while let Ok((revision, docs)) = jobs.recv() {
-        if done
-            .send((revision, analyze_with_classpath(&docs, classpath.as_ref())))
-            .is_err()
-        {
+    while let Ok((revision, docs, control)) = jobs.recv() {
+        let Ok(result) = analyze_with_classpath_controlled(&docs, classpath.as_ref(), control)
+        else {
+            continue;
+        };
+        if done.send((revision, result)).is_err() {
             break;
         }
     }
@@ -957,6 +970,11 @@ fn serve(conn: &Connection) -> Result<(), Box<dyn Error>> {
             }
             Event::Input(message) => match message {
                 Message::Request(req) => {
+                    if req.method == "shutdown"
+                        && let Some(control) = &ws.active_control
+                    {
+                        control.cancel();
+                    }
                     if conn.handle_shutdown(&req)? {
                         break;
                     }
@@ -1009,7 +1027,7 @@ fn serve(conn: &Connection) -> Result<(), Box<dyn Error>> {
                         }
                         // Keep at most one waiting rebuild beside the one already running.
                         let _ = queued.try_recv();
-                        send.send((ws.revision, ws.docs.clone()))?;
+                        send.send(ws.job())?;
                     }
                 }
                 Message::Response(_) => {}
@@ -1108,5 +1126,121 @@ mod tests {
         assert!(ws.accept((2, analysis)));
         assert!(!ws.accept((1, Analysis::default())));
         assert!(ws.ready.unwrap().files.contains_key(id));
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use dotty::core::DocumentText;
+    use dotty::{AnalysisCancelled, AnalysisControl};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Budget {
+        calls: AtomicUsize,
+        allowed: usize,
+    }
+    impl AnalysisControl for Budget {
+        fn check(&self) -> Result<(), AnalysisCancelled> {
+            if self.calls.fetch_add(1, Ordering::Relaxed) < self.allowed {
+                Ok(())
+            } else {
+                Err(AnalysisCancelled)
+            }
+        }
+    }
+    fn documents(parameter: &str) -> Documents {
+        [
+            (
+                "file:///Ops.scala",
+                format!("class Ops {{ def take({parameter}: Int): Int = {parameter} }}"),
+            ),
+            (
+                "file:///Use.scala",
+                "class Use { def run(o: Ops): Int = o.take(1) }".to_owned(),
+            ),
+        ]
+        .into_iter()
+        .map(|(uri, text)| {
+            (
+                uri.into(),
+                Document {
+                    version: 1,
+                    text: Arc::new(DocumentText::new(text).unwrap()),
+                },
+            )
+        })
+        .collect()
+    }
+
+    #[test]
+    fn worker_discards_interrupted_revisions_and_checks_the_latest_documents() {
+        let (send, jobs) = unbounded();
+        let (done, completed) = unbounded();
+        let handle = thread::spawn(move || worker(jobs, done, None));
+        let first = Arc::new(Budget {
+            calls: AtomicUsize::new(0),
+            allowed: 16,
+        });
+        let second = Arc::new(Budget {
+            calls: AtomicUsize::new(0),
+            allowed: 16,
+        });
+        send.send((
+            1,
+            documents("old"),
+            first.clone() as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        send.send((
+            2,
+            documents("middle"),
+            second.clone() as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        let latest = documents("latest");
+        send.send((
+            3,
+            latest.clone(),
+            Arc::new(dotty::CancellationToken::new()) as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        drop(send);
+        handle.join().unwrap();
+        assert!(first.calls.load(Ordering::Relaxed) >= 17);
+        assert!(second.calls.load(Ordering::Relaxed) >= 17);
+        let results: Vec<_> = completed.try_iter().collect();
+        let [(3, result)] = results.as_slice() else {
+            panic!("only the latest revision may be published")
+        };
+        assert!(result.files.values().all(|f| f.problems.is_empty()));
+        let uri = "file:///Use.scala";
+        let at = latest[uri].text.as_str().find("(1)").unwrap() as u32 + 1;
+        let call = result
+            .members
+            .call_signature_at(result.source(uri).unwrap(), at)
+            .unwrap();
+        assert_eq!(&*call.parameters[0].name, "latest");
+    }
+
+    #[test]
+    fn accepted_document_changes_cancel_active_analysis_but_ignored_versions_do_not() {
+        let mut ws = Workspace::default();
+        let enc = PositionEncoding::Utf16;
+        assert!(ws.changed(
+            "textDocument/didOpen",
+            &json!({"textDocument":{"uri":"file:///A.scala","version":1,"text":"class A"}}),
+            enc
+        ));
+        let (_, _, control) = ws.job();
+        let edit = json!({"textDocument":{"uri":"file:///A.scala","version":1},"contentChanges":[{"text":"class B"}]});
+        assert!(!ws.changed("textDocument/didChange", &edit, enc));
+        assert!(control.check().is_ok());
+        let mut edit = edit;
+        edit["textDocument"]["version"] = json!(2);
+        assert!(ws.changed("textDocument/didChange", &edit, enc));
+        assert_eq!(control.check(), Err(AnalysisCancelled));
+        let (_, _, next) = ws.job();
+        assert!(next.check().is_ok());
     }
 }

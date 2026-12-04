@@ -171,3 +171,45 @@ impl<'file> MemberSignatureSelection<'_, 'file> {
         )
     }
 }
+
+impl MemberSignatureSelection<'_, '_> {
+    pub(crate) fn try_complete_controlled(
+        &self,
+        member: SymbolId,
+        store: &mut SemanticStore,
+        definitions: crate::core::Definitions,
+        packages: &crate::core::Packages,
+        resolver: impl crate::core::SymbolResolver,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<crate::typer::SignatureCompletion, crate::AnalysisError<crate::MemberSignatureError>>
+    {
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        let (file, _) = self
+            .sources
+            .declaration(member)
+            .ok_or(crate::AnalysisError::Failed(
+                crate::MemberSignatureError::InvalidMember(member),
+            ))?;
+        crate::member_signature::try_complete_selected_member_with_control(
+            member,
+            |id| self.declaration(id),
+            file.ast(),
+            file.index(),
+            store,
+            definitions,
+            packages,
+            resolver,
+            Some(control),
+        )
+        .map_err(|error| {
+            let cancelled = matches!(
+                &error,
+                crate::MemberSignatureError::Typing {
+                    error: crate::typer::TyperError::AnalysisCancelled,
+                    ..
+                }
+            );
+            crate::analysis_control::classify(error, cancelled)
+        })
+    }
+}

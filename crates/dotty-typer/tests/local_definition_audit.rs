@@ -20462,6 +20462,7 @@ fn match_first_error_label(error: &TyperError, pattern_shapes: &BTreeMap<u32, St
 
 fn typer_error_name(error: &TyperError) -> &'static str {
     match error {
+        TyperError::AnalysisCancelled => "AnalysisCancelled",
         TyperError::UnknownSymbol { .. } => "UnknownSymbol",
         TyperError::SourceProvenanceMissing { .. } => "SourceProvenanceMissing",
         TyperError::DeclarationContextMissing { .. } => "DeclarationContextMissing",

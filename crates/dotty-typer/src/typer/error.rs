@@ -191,6 +191,11 @@ impl PatternKind {
 /// A recoverable failure while projecting or completing source semantics.
 #[derive(Debug)]
 pub enum TyperError {
+    /// Internal propagation of cooperative interruption through typing helpers.
+    /// Controlled public entry points return `AnalysisError::Cancelled` instead.
+    /// This is operational control flow with no diagnostic code or source site;
+    /// ordinary uncontrolled entry points never generate it.
+    AnalysisCancelled,
     /// A symbol is not present in the semantic store.
     UnknownSymbol {
         /// Declaration identity involved in the operation, relative to the caller’s symbol table.

@@ -14,6 +14,9 @@ pub use dotty_classfile::classfile;
 /// TASTy unpickler, and namer/typer.
 pub use dotty_core::core;
 
+pub use dotty_core::{AnalysisCancelled, AnalysisControl, AnalysisError, CancellationToken};
+mod analysis_control;
+
 /// Scala 3 source lexer and contextual scanner.
 pub use dotty_lexer as lexer;
 
@@ -119,8 +122,8 @@ pub use class_body_work::{BodySkipReason, ClassBodyWork};
 
 mod class_body;
 pub use class_body::{
-    CheckedClassBody, ClassBodyCheck, ClassBodyError, ClassBodyReport, PartialClassBody,
-    check_class_body, type_class_body, type_class_body_with_resolver,
+    CheckedClassBody, ClassBodyCheck, ClassBodyError, ClassBodyReport, InterruptedClassBody,
+    PartialClassBody, check_class_body, type_class_body, type_class_body_with_resolver,
 };
 
 /// JVM class plans for simple source classes with methods and private instance fields.

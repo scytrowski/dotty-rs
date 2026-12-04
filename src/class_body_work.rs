@@ -135,3 +135,43 @@ impl<'file> ClassBodyWork<'file> {
         )
     }
 }
+
+impl ClassBodyWork<'_> {
+    /// Checks ready members with cooperative cancellation and retains partial evidence.
+    /// An interrupted member rolls back, while earlier committed members and their
+    /// diagnostics remain in `InterruptedClassBody::partial` and the supplied arena.
+    /// The interrupted pass provides no complete body for backend planning. A new
+    /// call starts a new body pass; use one selected outcome per class. Stores,
+    /// sources, arena and resolver must belong to this signature work's session.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_controlled(
+        &self,
+        class: SymbolId,
+        store: &mut crate::core::SemanticStore,
+        definitions: crate::core::Definitions,
+        packages: &crate::core::Packages,
+        arena: &mut crate::core::AstArena<crate::core::Typed>,
+        resolver: impl crate::core::SymbolResolver,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<crate::ClassBodyCheck, crate::InterruptedClassBody> {
+        if control.check().is_err() {
+            return Err(crate::ClassBodyCheck::interrupted(class));
+        }
+        let Some(&(file, view)) = self.classes.get(&class) else {
+            return Ok(crate::ClassBodyCheck::invalid(class));
+        };
+        crate::class_body::visit_class_body_with_control(
+            view,
+            file.ast(),
+            file.index(),
+            store,
+            definitions,
+            packages,
+            arena,
+            resolver,
+            crate::class_body::BodyVisit::Ready(self),
+            Some(control),
+        )
+        .into_controlled()
+    }
+}

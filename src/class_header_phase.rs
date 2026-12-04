@@ -288,3 +288,114 @@ impl<'s, 'file> ClassHeaderPhase<'s, 'file> {
         }
     }
 }
+
+impl<'s, 'file> ClassHeaderPhase<'s, 'file> {
+    /// Starts a phase before constructor preparation. Call
+    /// [`Self::prepare_constructors_controlled`] before attempting headers.
+    /// All borrows and identities follow [`Self::prepare`]'s session contract.
+    pub fn begin(
+        sources: &'s NamedClassSources<'file>,
+        store: &'s mut SemanticStore,
+        definitions: Definitions,
+        packages: &'s Packages,
+        arena: &'s mut AstArena<Typed>,
+        bindings: &'s mut ClassHeaderBindings,
+    ) -> Self {
+        Self::new(sources, store, definitions, packages, arena, bindings)
+    }
+
+    /// Prepares constructors in declaration order, retaining direct failures once.
+    /// Cancellation interrupts only the current constructor. This phase and earlier
+    /// completed signatures remain usable; repeat with a fresh control to continue.
+    pub fn prepare_constructors_controlled(
+        &mut self,
+        mut resolver: impl crate::core::SymbolResolver,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<(), crate::AnalysisCancelled> {
+        for (_, class) in self.sources.classes() {
+            control.check()?;
+            if self.failure_indices.contains_key(&class.symbol) {
+                continue;
+            }
+            match self.sources.complete_constructor_signature_controlled(
+                class.symbol,
+                self.store,
+                self.definitions,
+                self.packages,
+                &mut resolver,
+                control.clone(),
+            ) {
+                Ok(_) => {}
+                Err(crate::AnalysisError::Cancelled(error)) => return Err(error),
+                Err(crate::AnalysisError::Failed(error)) => {
+                    self.record_failure(ClassHeaderFailure {
+                        phase: crate::SemanticPhase::Constructor,
+                        class: class.symbol,
+                        source: self.sources.class(class.symbol).map(|(f, _)| f.source()),
+                        error,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Attempts one header without recording interruption as a failed provider.
+    /// A cancelled attempt leaves the phase dependency graph and prior bindings
+    /// unchanged. Typed rejections retain the same cache as [`Self::attempt`].
+    pub fn attempt_controlled(
+        &mut self,
+        class: SymbolId,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<ClassHeaderAttempt, crate::AnalysisError<&ClassHeaderFailure>> {
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        if let Some(&index) = self.failure_indices.get(&class) {
+            return Err(crate::AnalysisError::Failed(&self.failures[index]));
+        }
+        match self.sources.try_complete_class_header_controlled(
+            class,
+            self.store,
+            self.definitions,
+            self.packages,
+            self.arena,
+            self.bindings,
+            control,
+        ) {
+            Ok(completion) => Ok(self.observed.record(class, completion, self.store)),
+            Err(crate::AnalysisError::Cancelled(error)) => {
+                Err(crate::AnalysisError::Cancelled(error))
+            }
+            Err(crate::AnalysisError::Failed(error)) => {
+                let index = self.record_failure(ClassHeaderFailure {
+                    phase: crate::SemanticPhase::ClassHeader,
+                    class,
+                    source: self.sources.class(class).map(|(f, _)| f.source()),
+                    error,
+                });
+                Err(crate::AnalysisError::Failed(&self.failures[index]))
+            }
+        }
+    }
+
+    /// Completes the indexed headers and released retries with cooperative control.
+    /// Direct rejections remain in the phase report. On cancellation, retain this
+    /// phase and run again with a fresh control; all unready roots are revisited.
+    pub fn complete_all_controlled(
+        &mut self,
+        control: std::sync::Arc<dyn crate::AnalysisControl>,
+    ) -> Result<(), crate::AnalysisCancelled> {
+        control.check()?;
+        let roots: Vec<_> = self.sources.classes().map(|(_, c)| c.symbol).collect();
+        crate::signature_schedule::complete_all_controlled(roots, |id| {
+            control.check()?;
+            if self.is_ready(id) {
+                return Ok(None);
+            }
+            match self.attempt_controlled(id, control.clone()) {
+                Ok(attempt) => Ok(Some(attempt)),
+                Err(crate::AnalysisError::Cancelled(error)) => Err(error),
+                Err(crate::AnalysisError::Failed(_)) => Ok(None),
+            }
+        })
+    }
+}

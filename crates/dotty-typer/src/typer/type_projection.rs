@@ -98,6 +98,7 @@ impl SourceTyper<'_> {
         context: SourceContextId,
         info_journal: &mut Vec<(SymbolId, SymbolInfo)>,
     ) -> Result<TypeId, TyperError> {
+        self.poll_cancellation()?;
         if let Some(ty) = self.type_index.type_at(self.source, tree) {
             return Ok(ty);
         }

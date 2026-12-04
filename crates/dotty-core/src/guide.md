@@ -102,3 +102,13 @@ returns a typed error for unavailable, cyclic, unsupported or over-budget data;
 it performs no resolution, widening or type inference. Both source query
 indexes and typer diagnostic evidence can reuse this foundational projection.
 The root `dotty` facade re-exports these same types.
+
+## Cooperative analysis control
+
+[`AnalysisControl`] is a target-independent, nonblocking cancellation policy.
+Share a [`CancellationToken`] through `Arc` and create a fresh token for each
+analysis or retry. Cancellation is monotonic and does not synchronize unrelated
+data. [`AnalysisCancelled`] denotes interruption; [`AnalysisError`] keeps it
+separate from an operation's original typed error. Consumers define checkpoint,
+rollback and partial-result contracts. The core contract owns no project,
+document revision, thread pool, source diagnostic or IO policy.

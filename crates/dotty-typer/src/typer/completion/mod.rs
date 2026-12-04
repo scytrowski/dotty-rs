@@ -65,7 +65,7 @@ impl SourceTyper<'_> {
         (self.into_typed_ast(), result)
     }
 
-    fn try_complete_signature_with(
+    pub(super) fn try_complete_signature_with(
         &mut self,
         symbol: SymbolId,
         in_batch: impl FnOnce(SymbolId) -> bool,
@@ -159,6 +159,7 @@ impl SourceTyper<'_> {
         symbol: SymbolId,
         info_journal: &mut Vec<(SymbolId, SymbolInfo)>,
     ) -> Result<TypeId, TyperError> {
+        self.poll_cancellation()?;
         if self.index.body_is_unavailable(symbol)
             && let Some(SourceDefinition::Canonical { source, tree }) =
                 self.index.definition_of(symbol)

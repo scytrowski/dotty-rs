@@ -27,7 +27,9 @@ mod completion;
 pub use completion::SignatureCompletion;
 mod context;
 mod contextual;
+mod controlled;
 mod diagnostic_types;
+pub use controlled::ControlledSourceTyper;
 pub use diagnostic_types::{TypeComparisonTypes, TypeMismatchTypes};
 mod error;
 mod expression;
@@ -198,6 +200,8 @@ pub struct SourceTyper<'a> {
     import_qualifier_cache: HashMap<ImportQualifierCacheKey, SymbolId>,
     import_member_cache: HashMap<ImportMemberCacheKey, SymbolId>,
     semantic_transaction_depth: usize,
+    analysis_control: Option<std::sync::Arc<dyn dotty_core::AnalysisControl>>,
+    cancellation_observed: std::cell::Cell<bool>,
     diagnostics: Vec<TyperDiagnostic>,
     typed_arena: AstArena<Typed>,
     typed_index: SourceTypedIndex,
@@ -415,6 +419,8 @@ impl<'a> SourceTyper<'a> {
             import_qualifier_cache: HashMap::new(),
             import_member_cache: HashMap::new(),
             semantic_transaction_depth: 0,
+            analysis_control: None,
+            cancellation_observed: std::cell::Cell::new(false),
             diagnostics: Vec::new(),
             typed_arena,
             typed_index: SourceTypedIndex::new(),
@@ -831,6 +837,7 @@ impl<'a> SourceTyper<'a> {
         info_journal: &mut Vec<(SymbolId, SymbolInfo)>,
         new_mappings: &mut Vec<(SourceId, TreeId<Untyped>)>,
     ) -> Result<TreeId<Typed>, TyperError> {
+        self.poll_cancellation()?;
         if let Some(typed) = self.typed_index.get(self.source, tree) {
             self.validate_value_expression(tree, typed)?;
             self.validate_cached_parent_argument_receiver_access(tree, typed)?;
@@ -1356,6 +1363,7 @@ mod tests {
     // Keep the metadata corruption/recovery proof in a descendant unit module
     // so it can restore borrowed session state through private fields without
     // exposing a production mutable accessor.
+    mod analysis_cancellation;
     mod application_function;
     mod compound_type_arguments;
     mod explicit_application;
