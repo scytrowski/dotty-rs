@@ -577,12 +577,25 @@ impl<'source> RawLexer<'source> {
     }
 
     fn scan_block_comment(&mut self, start: u32) -> Result<Trivia, RawLexerError> {
+        if self.analysis_control.is_some() {
+            self.scan_block_comment_inner::<true>(start)
+        } else {
+            self.scan_block_comment_inner::<false>(start)
+        }
+    }
+
+    fn scan_block_comment_inner<const CONTROLLED: bool>(
+        &mut self,
+        start: u32,
+    ) -> Result<Trivia, RawLexerError> {
         let _ = self.cursor.bump();
         let _ = self.cursor.bump();
         let mut depth = 1u32;
 
         while depth > 0 {
-            self.poll_cancellation(false)?;
+            if CONTROLLED {
+                self.poll_cancellation(false)?;
+            }
             match self.cursor.peek() {
                 None => {
                     let span = self.span(start)?;
