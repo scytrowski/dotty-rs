@@ -115,6 +115,24 @@ struct FileCandidates {
     matches: HashMap<TreeId<Untyped>, Vec<CandidatePrefix>>,
 }
 
+// Rejected legacy contexts contribute no candidates; interruption must escape
+// instead of being mistaken for that ordinary empty-view outcome.
+fn recovered_sources<'a>(
+    files: impl IntoIterator<Item = &'a NamedClassSource>,
+    store: &SemanticStore,
+    control: Option<&dyn crate::AnalysisControl>,
+) -> Result<Option<NamedClassSources<'a>>, crate::AnalysisCancelled> {
+    let result = match control {
+        Some(control) => NamedClassSources::new_controlled(files, store, control),
+        None => NamedClassSources::new(files, store).map_err(crate::AnalysisError::Failed),
+    };
+    match result {
+        Ok(sources) => Ok(Some(sources)),
+        Err(crate::AnalysisError::Cancelled(error)) => Err(error),
+        Err(crate::AnalysisError::Failed(_)) => Ok(None),
+    }
+}
+
 /// Arena-independent candidate information for a single editor revision.
 /// No provisional application is added to the compiler's checked call index.
 #[derive(Debug, Default)]
@@ -236,8 +254,7 @@ impl IncompleteCallIndex {
                 control,
             );
         }
-        let Ok(recovered) = NamedClassSources::new(&files, &store) else {
-            crate::analysis_control::check(control.as_deref())?;
+        let Some(recovered) = recovered_sources(&files, &store, control.as_deref())? else {
             return Ok(index);
         };
         let mut arena = AstArena::new();
@@ -276,8 +293,9 @@ impl IncompleteCallIndex {
                 members.complete_all(NoResolver);
             }
         }
-        let Ok(all) = NamedClassSources::new(providers.files().chain(&files), &store) else {
-            crate::analysis_control::check(control.as_deref())?;
+        let Some(all) =
+            recovered_sources(providers.files().chain(&files), &store, control.as_deref())?
+        else {
             return Ok(index);
         };
         let legacy: std::collections::HashSet<_> =

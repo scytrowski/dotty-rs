@@ -112,7 +112,28 @@ fn compile(
                 .unwrap()
         })
         .collect();
-    let sources = NamedClassSources::new(&files, &store).unwrap();
+    let probe = Checkpoints::new(usize::MAX);
+    let previous = NamedClassSources::new_controlled(&files, &store, &probe).unwrap();
+    if cancel_signature {
+        let checkpoint = store.checkpoint();
+        let old = format!("{:?};{:?}", store.symbols, store.scopes);
+        let count = probe.calls.load(Ordering::Relaxed);
+        for allowed in [0, count / 2, count - 1] {
+            assert!(matches!(
+                NamedClassSources::new_controlled(&files, &store, &Checkpoints::new(allowed)),
+                Err(AnalysisError::Cancelled(AnalysisCancelled))
+            ));
+            assert_eq!(store.checkpoint(), checkpoint);
+            assert_eq!(format!("{:?};{:?}", store.symbols, store.scopes), old);
+            for (file, class) in previous.classes() {
+                assert_eq!(
+                    previous.declaration(class.symbol).unwrap().0.source(),
+                    file.source()
+                );
+            }
+        }
+    }
+    let sources = NamedClassSources::new_controlled(&files, &store, fresh().as_ref()).unwrap();
     let mut arena = AstArena::new();
     let mut bindings = ClassHeaderBindings::default();
     let mut headers = ClassHeaderPhase::begin(

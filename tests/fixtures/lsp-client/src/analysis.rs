@@ -199,46 +199,48 @@ pub fn analyze_with_classpath_controlled(
                 .extend(diagnostics.into_iter().map(Problem::Preparation));
         }
     }
-    let (members, unfinished) = match NamedClassSources::new(&units, &store) {
-        Ok(sources) => {
-            let mut external = classpath.map(|path| {
-                ClasspathSymbolResolver::new(
-                    path,
+    let (members, unfinished) =
+        match NamedClassSources::new_controlled(&units, &store, control.as_ref()) {
+            Ok(sources) => {
+                let mut external = classpath.map(|path| {
+                    ClasspathSymbolResolver::new(
+                        path,
+                        defs,
+                        LoadingSession::with_packages(packages.snapshot()),
+                    )
+                });
+                let resolver: &mut dyn SymbolResolver = match &mut external {
+                    Some(resolver) => resolver,
+                    None => &mut NoResolver,
+                };
+                let members = analyze_sources(
+                    &sources,
+                    &mut store,
                     defs,
-                    LoadingSession::with_packages(packages.snapshot()),
-                )
-            });
-            let resolver: &mut dyn SymbolResolver = match &mut external {
-                Some(resolver) => resolver,
-                None => &mut NoResolver,
-            };
-            let members = analyze_sources(
-                &sources,
-                &mut store,
-                defs,
-                &packages,
-                &mut results,
-                resolver,
-                control.clone(),
-            )?;
-            control.check()?;
-            let pending = dotty::IncompleteCallIndex::build_controlled(
-                &sources,
-                unfinished,
-                store,
-                defs,
-                packages,
-                control.clone(),
-            )?;
-            (members, pending)
-        }
-        Err(error) => {
-            for result in results.values_mut() {
-                result.problems.push(Problem::Sources(error));
+                    &packages,
+                    &mut results,
+                    resolver,
+                    control.clone(),
+                )?;
+                control.check()?;
+                let pending = dotty::IncompleteCallIndex::build_controlled(
+                    &sources,
+                    unfinished,
+                    store,
+                    defs,
+                    packages,
+                    control.clone(),
+                )?;
+                (members, pending)
             }
-            Default::default()
-        }
-    };
+            Err(dotty::AnalysisError::Cancelled(error)) => return Err(error),
+            Err(dotty::AnalysisError::Failed(error)) => {
+                for result in results.values_mut() {
+                    result.problems.push(Problem::Sources(error));
+                }
+                Default::default()
+            }
+        };
     let files = results
         .into_iter()
         .map(|(id, file)| (uris[id.index() as usize].clone(), file))
