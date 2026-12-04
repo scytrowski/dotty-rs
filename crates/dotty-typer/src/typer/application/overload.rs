@@ -1389,9 +1389,15 @@ impl SourceTyper<'_> {
                     source: self.source,
                     tree_index: application_tree_index,
                     argument_index: 0,
+                    argument_tree: None,
                     actual: receiver_widened_type,
                     expected: receiver_parameter.ty,
                     error: Box::new(error),
+                    types: Box::new(crate::TypeComparisonTypes::capture(
+                        self.store,
+                        receiver_widened_type,
+                        receiver_parameter.ty,
+                    )),
                 });
             }
         }
@@ -1414,13 +1420,22 @@ impl SourceTyper<'_> {
                 Ok(true) => {}
                 Ok(false) => return Ok(None),
                 Err(error) => {
+                    let written = argument_trees[index];
+                    let value = match &self.arena.get(written).kind {
+                        TreeKind::NamedArg(named) => named.arg,
+                        _ => written,
+                    };
                     return Err(TyperError::ApplicationArgumentConformanceUnsupported {
                         source: self.source,
                         tree_index: application_tree_index,
                         argument_index: index,
+                        argument_tree: Some(value),
                         actual,
                         expected,
                         error: Box::new(error),
+                        types: Box::new(crate::TypeComparisonTypes::capture(
+                            self.store, actual, expected,
+                        )),
                     });
                 }
             }

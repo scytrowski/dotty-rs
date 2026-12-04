@@ -91,6 +91,20 @@ impl TyperError {
         }
     }
 
+    /// Borrows retained actual/expected types without classifying the outcome.
+    /// Includes every proven mismatch supported by [`Self::mismatched_types`]
+    /// and direct argument/expected-expression comparisons the relation cannot
+    /// decide. Inspect the error variant and its typed relation cause; an owned
+    /// view is not proof of a mismatch or conformance. Other variants return
+    /// `None`. No store access, allocation, formatting or retry occurs.
+    pub fn compared_types(&self) -> Option<&TypeComparisonTypes> {
+        match self {
+            Self::ApplicationArgumentConformanceUnsupported { types, .. }
+            | Self::ExpectedExpressionConformanceUnsupported { types, .. } => Some(types),
+            _ => self.mismatched_types(),
+        }
+    }
+
     /// Stable category for supported source diagnostics. Covers unresolved type
     /// and term names, expression/condition/return/local-initializer mismatches
     /// or unsupported expected-expression conformance,
@@ -166,6 +180,24 @@ impl TyperError {
             actual,
             expected,
             types: Box::new(TypeMismatchTypes::capture(store, actual, expected)),
+        }
+    }
+
+    pub(super) fn expected_conformance_unsupported(
+        store: &SemanticStore,
+        source: SourceId,
+        tree_index: u32,
+        actual: TypeId,
+        expected: TypeId,
+        error: super::TypeRelationError,
+    ) -> Self {
+        Self::ExpectedExpressionConformanceUnsupported {
+            source,
+            tree_index,
+            actual,
+            expected,
+            error: Box::new(error),
+            types: Box::new(TypeComparisonTypes::capture(store, actual, expected)),
         }
     }
 
@@ -461,6 +493,7 @@ mod tests {
                 found: defs.int,
                 expected: defs.boolean,
             }),
+            types: Box::new(TypeComparisonTypes::capture(&store, defs.int, defs.boolean)),
         };
         assert_eq!(
             error.diagnostic_code(),

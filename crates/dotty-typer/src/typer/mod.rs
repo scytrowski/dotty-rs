@@ -1378,6 +1378,7 @@ mod tests {
     mod method_instantiation;
     mod receiver_members;
     mod retained_control_flow_types;
+    mod retained_indecisive_types;
     use dotty_classloader::classloader::{
         ClassFormat, ClassOrigin, ClassPathEntry, ClassPathError, ClassResource,
     };

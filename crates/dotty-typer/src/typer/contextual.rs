@@ -1027,15 +1027,16 @@ impl SourceTyper<'_> {
         self.complete_relation_type(result, journal, &mut HashSet::new(), 0)?;
         let views = self
             .contextual_inference_views(result, expected)
-            .map_err(
-                |error| TyperError::ExpectedExpressionConformanceUnsupported {
-                    source: self.source,
+            .map_err(|error| {
+                TyperError::expected_conformance_unsupported(
+                    self.store,
+                    self.source,
                     tree_index,
-                    actual: result,
+                    result,
                     expected,
-                    error: Box::new(error),
-                },
-            )?;
+                    error,
+                )
+            })?;
         if views.is_empty() {
             return Ok(false);
         }
@@ -1083,13 +1084,14 @@ impl SourceTyper<'_> {
             ) {
             self.complete_relation_type(actual, journal, &mut HashSet::new(), 0)?;
             self.nominal_views_as(actual, class).map_err(|error| {
-                TyperError::ExpectedExpressionConformanceUnsupported {
-                    source: self.source,
+                TyperError::expected_conformance_unsupported(
+                    self.store,
+                    self.source,
                     tree_index,
                     actual,
-                    expected: input,
-                    error: Box::new(error),
-                }
+                    input,
+                    error,
+                )
             })?
         } else {
             vec![actual]
@@ -1863,13 +1865,14 @@ impl SourceTyper<'_> {
         self.complete_relation_type(actual, journal, &mut prepared, 0)?;
         self.complete_relation_type(expected, journal, &mut prepared, 0)?;
         self.conforms(actual, expected).map_err(|error| {
-            TyperError::ExpectedExpressionConformanceUnsupported {
-                source: self.source,
+            TyperError::expected_conformance_unsupported(
+                self.store,
+                self.source,
                 tree_index,
                 actual,
                 expected,
-                error: Box::new(error),
-            }
+                error,
+            )
         })
     }
 

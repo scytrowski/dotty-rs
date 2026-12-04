@@ -1894,14 +1894,22 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Zero-based position in the corresponding ordered parameter, argument, or clause list.
+        /// Zero-based written operand index. For a failed extension receiver this
+        /// remains the legacy ordinal zero, without a written argument tree.
         argument_index: usize,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Exact original written operand value, excluding a named-argument wrapper.
+        /// `None` when the failed comparison concerns an extension receiver.
+        /// Preserve this same-session tree together with the original call root.
+        argument_tree: Option<dotty_core::TreeId<dotty_core::Untyped>>,
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
         /// Underlying typed failure; inspect it for the more specific cause.
         error: Box<TypeRelationError>,
+        /// Owned evidence captured before rollback. The original undecided
+        /// relation stays in `error`; a projection failure does not replace it.
+        types: Box<super::TypeComparisonTypes>,
     },
     /// The widened expression type does not conform to its expected type.
     ExpectedExpressionTypeMismatch {
@@ -1923,12 +1931,15 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
         /// Underlying typed failure; inspect it for the more specific cause.
         error: Box<TypeRelationError>,
+        /// Owned evidence captured before rollback. The original undecided
+        /// relation stays in `error`; a projection failure does not replace it.
+        types: Box<super::TypeComparisonTypes>,
     },
     /// An assignment's typed left-hand side is not a direct symbol reference.
     AssignmentLhsNotAssignable {

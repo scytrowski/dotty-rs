@@ -467,6 +467,7 @@ fn shadowed_active_binders_reject_outer_function_application_and_allow_retry() {
         actual,
         expected,
         error,
+        ..
     } = &failure
     else {
         panic!("expected the inner g(x) conformance diagnostic, got {failure:?}")

@@ -685,6 +685,9 @@ impl SourceTyper<'_> {
                 actual,
                 expected,
                 error: Box::new(error),
+                types: Box::new(crate::TypeComparisonTypes::capture(
+                    self.store, actual, expected,
+                )),
             }),
         }
     }

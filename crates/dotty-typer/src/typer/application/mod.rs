@@ -1517,10 +1517,16 @@ impl SourceTyper<'_> {
                     return Err(TyperError::ApplicationArgumentConformanceUnsupported {
                         source: self.source,
                         tree_index,
-                        argument_index,
+                        argument_index: written,
+                        argument_tree: Some(*argument_tree),
                         actual,
                         expected: expected_type,
                         error: Box::new(error),
+                        types: Box::new(crate::TypeComparisonTypes::capture(
+                            self.store,
+                            actual,
+                            expected_type,
+                        )),
                     });
                 }
             }

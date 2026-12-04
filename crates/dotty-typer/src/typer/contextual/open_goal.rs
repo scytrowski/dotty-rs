@@ -130,13 +130,14 @@ impl SourceTyper<'_> {
         }
         self.complete_relation_type(actual, journal, &mut HashSet::new(), 0)?;
         let views = self.nominal_views_as(actual, class).map_err(|error| {
-            TyperError::ExpectedExpressionConformanceUnsupported {
-                source: self.source,
-                tree_index: site,
+            TyperError::expected_conformance_unsupported(
+                self.store,
+                self.source,
+                site,
                 actual,
                 expected,
-                error: Box::new(error),
-            }
+                error,
+            )
         })?;
         let mut inferred = None;
         for view in views {

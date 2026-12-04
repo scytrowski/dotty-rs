@@ -496,6 +496,11 @@ mod tests {
                 found: defs.int,
                 expected: defs.boolean,
             }),
+            types: Box::new(crate::TypeComparisonTypes::capture(
+                &store,
+                defs.int,
+                defs.boolean,
+            )),
         };
         let report = crate::ReportedTyperError::from_typer(error(), |_| Some(&ast));
         let span = report.location().unwrap().span().range();
