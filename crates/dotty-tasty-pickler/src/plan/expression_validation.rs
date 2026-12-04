@@ -657,7 +657,12 @@ impl Validator<'_, '_> {
         if value_type == self.plan.definitions.boolean
             && let TreeKind::Block(block) = &source_node.kind
             && block.stats.is_empty()
-            && !matches!(typed_node.kind, TreeKind::Block(_))
+            && (!matches!(typed_node.kind, TreeKind::Block(_))
+                || self
+                    .plan
+                    .typed_bindings
+                    .typed_at(self.plan.source.id, block.expr)
+                    == Some(typed))
         {
             // Expected Boolean completion maps this source-only wrapper and
             // its result to the same genuine typed root. Do not visit it twice.
@@ -1909,7 +1914,12 @@ impl Validator<'_, '_> {
             .ok_or(PickleError::InvalidTypedTree { tree: typed_id })?;
         if let TreeKind::Block(block) = &source.kind
             && block.stats.is_empty()
-            && !matches!(typed.kind, TreeKind::Block(_))
+            && (!matches!(typed.kind, TreeKind::Block(_))
+                || self
+                    .plan
+                    .typed_bindings
+                    .typed_at(self.plan.source.id, block.expr)
+                    == Some(typed_id))
         {
             self.source_typed_binding(source_id, typed_id)?;
             self.span(source.position)?;
@@ -2556,10 +2566,10 @@ impl Validator<'_, '_> {
             return self.validate_numeric_value(rhs, body, method, result_type, depth, seen);
         }
         if result_type == p.definitions.boolean
-            && matches!(
+            && (matches!(
                 (&source_rhs.kind, &node.kind),
                 (TreeKind::If(_), TreeKind::If(_)) | (TreeKind::Block(_), TreeKind::Block(_))
-            )
+            ) || matches!(&source_rhs.kind, TreeKind::Block(block) if block.stats.is_empty()))
         {
             let mut local_visited = HashSet::new();
             let seen = visited.as_deref_mut().unwrap_or(&mut local_visited);
