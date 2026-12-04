@@ -6085,3 +6085,185 @@ fn retained_applied_mismatch_types_render_nested_values_and_clear_after_annotati
         }
     }
 }
+
+#[test]
+fn specialized_comparisons_render_owned_types_and_clear_after_each_consumer_repair() {
+    let model = "package model\r\nclass Ops { def value(): Int = 7 }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            client.open(provider, model);
+            let mut previous = "class Use {}".to_owned();
+            client.open(consumer, &previous);
+            let width = |s: &str| {
+                if enc == "utf-8" {
+                    s.len()
+                } else {
+                    s.encode_utf16().count()
+                }
+            };
+            let whole = |text: &str| {
+                let lines: Vec<_> = text.split("\r\n").collect();
+                json!({"start":{"line":0,"character":0},"end":{"line":lines.len()-1,"character":width(lines.last().unwrap())}})
+            };
+            let mut version = 1;
+            for (body, result, repair, code, message) in [
+                (
+                    "if «1» then 1 else 0",
+                    "Int",
+                    "if flag then 1 else 0",
+                    "typer.if_condition_type_mismatch",
+                    "Expected Boolean, found Int",
+                ),
+                (
+                    "while «1» do ()",
+                    "Unit",
+                    "while false do ()",
+                    "typer.while_condition_type_mismatch",
+                    "Expected Boolean, found Int",
+                ),
+                (
+                    "return «false»",
+                    "Int",
+                    "return 7",
+                    "typer.return_expression_type_mismatch",
+                    "Expected Int, found Boolean",
+                ),
+                (
+                    "«return»",
+                    "Int",
+                    "return 7",
+                    "typer.return_expression_type_mismatch",
+                    "Expected Int, found Unit",
+                ),
+                (
+                    "return «2»",
+                    "1",
+                    "return 1",
+                    "typer.return_expression_type_mismatch",
+                    "Expected 1, found 2",
+                ),
+                (
+                    "{ val n: 1 = «2»; 7 }",
+                    "Int",
+                    "{ val n: 1 = 1; 7 }",
+                    "typer.local_value_type_mismatch",
+                    "Expected 1, found 2",
+                ),
+                (
+                    "{ var n: Int = «false»; 7 }",
+                    "Int",
+                    "{ var n: Int = 1; 7 }",
+                    "typer.local_value_type_mismatch",
+                    "Expected Int, found Boolean",
+                ),
+                (
+                    "{ var n: 1 = 1; n = «2»; 7 }",
+                    "Int",
+                    "{ var n: 1 = 1; n = 1; 7 }",
+                    "typer.expected_expression_type_mismatch",
+                    "Expected 1, found 2",
+                ),
+            ] {
+                let source = |body: &str| {
+                    format!(
+                        "package model\r\nclass Use {{ def bad(o: Ops, flag: Boolean): {result} = {{ /* 😀 */ {body} }}; def good(o: Ops): Int = o.value() }}"
+                    )
+                };
+                let marked = source(body);
+                let (before, tail) = marked.split_once('«').unwrap();
+                let (selected, after) = tail.split_once('»').unwrap();
+                let text = format!("{before}{selected}{after}");
+                version += 1;
+                client.edit(consumer, version, whole(&previous), &text);
+                let column = width(before.rsplit("\r\n").next().unwrap());
+                client.diagnostics(consumer,version,json!([{"range":range(1,column,column+width(selected)),"severity":1,"source":"dotty","code":code,"message":message}]));
+                let line = text.split("\r\n").nth(1).unwrap();
+                assert_eq!(
+                    client.hover(consumer, 1, token_column(enc, line, "o.value()") + 2)["contents"]
+                        ["value"],
+                    "def value(): Int"
+                );
+                assert_eq!(
+                    client.hover(consumer, 1, token_column(enc, line, "bad("))["contents"]["value"],
+                    format!("def bad(o: Ops, flag: Boolean): {result}")
+                );
+                let repaired = source(repair);
+                version += 1;
+                client.edit(consumer, version, whole(&text), &repaired);
+                client.diagnostics(consumer, version, json!([]));
+                previous = repaired;
+            }
+            client.shutdown();
+        }
+    }
+}
+
+#[test]
+fn specialized_provider_errors_keep_independent_calls_and_refresh_applied_types_after_edit() {
+    let lines = [
+        "package model",
+        "class Box[T]",
+        "class Ops {",
+        " def check(b: Box[2]): Int = { /* 😀 */ val café: Box[2] = b; 7 }",
+        " def result(): Int = return 7",
+        " def other(): Int = 7",
+        "}",
+    ];
+    let caller = "package model\r\nclass Use { def run(o: Ops): Int = o.other() }";
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let original = lines.join("\r\n");
+            client.open(provider, &original);
+            client.open(consumer, caller);
+            let whole = || json!({"start":{"line":0,"character":0},"end":{"line":6,"character":1}});
+            let bad = original
+                .replace("café: Box[2]", "café: Box[1]")
+                .replace("return 7", "return false");
+            client.edit(provider, 2, whole(), &bad);
+            let current: Vec<_> = bad.split("\r\n").collect();
+            let value = token_column(enc, current[3], "= b") + 2;
+            let result = token_column(enc, current[4], "false");
+            let result_error = json!({"range":range(4,result,result+5),"severity":1,"source":"dotty","code":"typer.return_expression_type_mismatch","message":"Expected Int, found Boolean"});
+            client.diagnostics(provider,2,json!([
+                {"range":range(3,value,value+1),"severity":1,"source":"dotty","code":"typer.local_value_type_mismatch","message":"Expected Box[1], found Box[2]"},
+                result_error.clone(),
+            ]));
+            let other = token_column(enc, caller.split("\r\n").nth(1).unwrap(), "other(");
+            assert_eq!(
+                client.hover(consumer, 1, other)["contents"]["value"],
+                "def other(): Int"
+            );
+            let check = token_column(enc, current[3], "check(");
+            assert_eq!(
+                client.hover(provider, 3, check)["contents"]["value"],
+                "def check(b: Box[2]): Int"
+            );
+            let partially_repaired = bad.replace("b: Box[2]", "b: Box[1]");
+            client.edit(provider, 3, whole(), &partially_repaired);
+            client.diagnostics(provider, 3, json!([result_error]));
+            assert_eq!(
+                client.hover(provider, 3, check)["contents"]["value"],
+                "def check(b: Box[1]): Int"
+            );
+            assert_eq!(
+                client.hover(consumer, 1, other)["contents"]["value"],
+                "def other(): Int"
+            );
+            client.edit(provider, 4, whole(), &original);
+            client.diagnostics(provider, 4, json!([]));
+            assert_eq!(
+                client.hover(provider, 3, check)["contents"]["value"],
+                "def check(b: Box[2]): Int"
+            );
+            client.shutdown();
+        }
+    }
+}

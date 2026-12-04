@@ -51,21 +51,26 @@ impl TypeMismatchTypes {
 }
 
 impl TyperError {
-    /// Borrows retained type evidence for a direct argument or expected-expression
-    /// mismatch. No arena access, formatting or allocation occurs. An overload
+    /// Borrows retained evidence for direct argument, expected-expression, or
+    /// if/while condition, explicit-return or local-initializer mismatches. No arena access, formatting or allocation occurs. An overload
     /// failure has no unique comparison: inspect its candidates and call
     /// [`super::OverloadRejection::mismatched_types`] instead. Other variants
     /// return `None`; projection errors inside the pair remain observable.
     pub fn mismatched_types(&self) -> Option<&TypeMismatchTypes> {
         match self {
             Self::ApplicationArgumentTypeMismatch { types, .. }
-            | Self::ExpectedExpressionTypeMismatch { types, .. } => Some(types),
+            | Self::ExpectedExpressionTypeMismatch { types, .. }
+            | Self::IfConditionTypeMismatch { types, .. }
+            | Self::WhileConditionTypeMismatch { types, .. }
+            | Self::ReturnExpressionTypeMismatch { types, .. }
+            | Self::LocalValueTypeMismatch { types, .. } => Some(types),
             _ => None,
         }
     }
 
     /// Stable category for supported source diagnostics. Covers unresolved type
-    /// and term names, expected expression mismatches or unsupported conformance,
+    /// and term names, expression/condition/return/local-initializer mismatches
+    /// or unsupported expected-expression conformance,
     /// ordinary call failures, and unsupported method/constructor type-argument
     /// bound checks, repeated parameter reads/calls and unsupported polymorphic
     /// application shapes. Unsupported checks remain distinct from bound violations.
@@ -77,6 +82,12 @@ impl TyperError {
             Self::ExpectedExpressionTypeMismatch { .. } => {
                 Some("typer.expected_expression_type_mismatch")
             }
+            Self::IfConditionTypeMismatch { .. } => Some("typer.if_condition_type_mismatch"),
+            Self::WhileConditionTypeMismatch { .. } => Some("typer.while_condition_type_mismatch"),
+            Self::ReturnExpressionTypeMismatch { .. } => {
+                Some("typer.return_expression_type_mismatch")
+            }
+            Self::LocalValueTypeMismatch { .. } => Some("typer.local_value_type_mismatch"),
             Self::ExpectedExpressionConformanceUnsupported { .. } => {
                 Some("typer.expected_expression_conformance_unsupported")
             }

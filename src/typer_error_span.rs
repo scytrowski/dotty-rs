@@ -717,6 +717,11 @@ mod tests {
             tree_index: tree.index(),
             actual: defs.boolean,
             expected: defs.int,
+            types: Box::new(crate::TypeMismatchTypes::capture(
+                &store,
+                defs.boolean,
+                defs.int,
+            )),
         };
         assert_eq!(typer_error_span(&error, &ast), ast.get(value).position);
         ast.get_mut(value).position = None;
@@ -784,6 +789,11 @@ mod tests {
             tree_index: local.index(),
             actual: defs.boolean,
             expected: defs.int,
+            types: Box::new(crate::TypeMismatchTypes::capture(
+                &store,
+                defs.boolean,
+                defs.int,
+            )),
         };
         let position = ast.get(rhs).position.unwrap();
         assert_eq!(typer_error_span(&error, &ast), Some(position));

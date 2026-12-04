@@ -2469,7 +2469,9 @@ indexes after edits and keep IDs within their originating semantic session.
 
 [`ReportedTyperError::mismatched_types`] and
 [`typer::TyperError::mismatched_types`] return a borrowed [`TypeMismatchTypes`]
-for `ApplicationArgumentTypeMismatch` and `ExpectedExpressionTypeMismatch`.
+for `ApplicationArgumentTypeMismatch`, `ExpectedExpressionTypeMismatch`,
+`IfConditionTypeMismatch`, `WhileConditionTypeMismatch`,
+`ReturnExpressionTypeMismatch` and `LocalValueTypeMismatch`.
 The typer captures the original actual and expected types before rollback.
 Each side independently contains an owned [`SourceType`] or a typed
 [`SourceTypeError`]; the latter describes the quality of that evidence, not
@@ -2482,8 +2484,8 @@ do not reconstruct the evidence using an error's old IDs.
 For `OverloadApplicationNoApplicable`, inspect each candidate's
 [`typer::OverloadRejection::mismatched_types`] instead. The whole error returns
 `None` because it has no unique comparison. Candidate identity and written/formal
-argument indices stay in their existing ADTs. Other rejection variants and
-specialized condition, return, assignment and unsupported-conformance errors
+argument indices stay in their existing ADTs. Other rejection variants,
+assignment-target failures, unsupported-conformance errors and branch joins
 return `None`. A supported mismatch can return `Some` even when one side's
 projection fails. Each side keeps the existing 64-level/256-node projection
 limits; no partial type view is published.
@@ -2492,7 +2494,8 @@ The owning definitions of `SourceType`, `SourceTypeKind`, `SourceTypeError`,
 `SourceTypeParameter`, `SourceNamedType` and `SourceLiteral` live in `dotty-core`.
 Their existing `dotty::…` paths re-export the same types. `TypeMismatchTypes`
 lives in the typer and is also re-exported by the facade. When manually building
-a mismatch ADT, supply its `types` field with
+a supported mismatch ADT, including the four specialized variants, supply its
+`types` field with
 `Box::new(TypeMismatchTypes::capture(&store, actual, expected))` before any
 rollback. The API does no symbol resolution, normalization or conformance check.
 
@@ -2509,13 +2512,15 @@ let retained = {
     let definitions = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
     let source = SourceId::from_index(4);
-    let file = parse_source(source, "class A { def bad(): 1 = 2 }", Default::default())?
+    let file = parse_source(source, "class A { def bad(): 1 = return 2 }", Default::default())?
         .bind(&mut store.names).name("A.scala", &mut store, &mut packages)?
         .into_classes(&store)?;
     let method = file.classes()[0].methods().next().ok_or("missing method")?;
     let mut typer = SourceTyper::new(file.ast(), source, file.index(),
         &mut store, definitions, &packages);
     let error = typer.type_method_definition(method.tree).expect_err("2 does not conform to 1");
+    assert!(matches!(&error, dotty::typer::TyperError::ReturnExpressionTypeMismatch { .. }));
+    assert_eq!(error.diagnostic_code(), Some("typer.return_expression_type_mismatch"));
     error.mismatched_types().ok_or("missing comparison")?.clone()
 };
 assert_eq!(retained.actual?.kind, SourceTypeKind::Literal(SourceLiteral::Int(2)));
@@ -2527,3 +2532,23 @@ Formatting remains client policy. The LSP fixture uses these typed values for
 `Expected 1, found 2`, `Expected Box[1], found Box[2]` and individual overload
 reasons, with existing optional descriptions as a fallback. Library default
 messages, error categories, codes and source-location validation stay available.
+
+Conditions, explicit returns and local initializers also expose stable codes:
+
+| Error | Code | Validated source site |
+| --- | --- | --- |
+| `IfConditionTypeMismatch` | `typer.if_condition_type_mismatch` | Condition |
+| `WhileConditionTypeMismatch` | `typer.while_condition_type_mismatch` | Condition |
+| `ReturnExpressionTypeMismatch` | `typer.return_expression_type_mismatch` | Value, or the bare `return` tree |
+| `LocalValueTypeMismatch` | `typer.local_value_type_mismatch` | Initializer of the local `val` or `var` |
+
+These errors preserve the comparison from before rollback. A bare return compares
+canonical `Unit` with the declared result; an initializer retains its adapted
+type and annotation. Assignment RHS failures continue to use
+`ExpectedExpressionTypeMismatch`. The getters and codes need no AST. A valid
+location still requires the original positioned tree from the same source;
+an absent or wrong-source tree removes the location without removing the ADT,
+owned evidence or code. Keep the original text revision for interpreting ranges.
+The LSP fixture chooses `Expected Boolean, found Int`, `Expected Int, found Unit`
+and local applied-type messages from these views, including after failed bodies
+and provider/consumer edits. No source-language or conformance rule is added.

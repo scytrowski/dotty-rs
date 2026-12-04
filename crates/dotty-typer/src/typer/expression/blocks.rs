@@ -1464,6 +1464,11 @@ impl SourceTyper<'_> {
                         tree_index: tree.index(),
                         actual,
                         expected: declared_type,
+                        types: Box::new(crate::TypeMismatchTypes::capture(
+                            self.store,
+                            actual,
+                            declared_type,
+                        )),
                     });
                 }
                 Err(error) => {

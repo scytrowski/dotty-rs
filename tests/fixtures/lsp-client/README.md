@@ -462,3 +462,15 @@ The compiler fixture's `owned_mismatch_api` additionally releases stores and
 error objects before reading copied types, validates canonical applied-type
 constructors, and observes typed unsupported/over-budget evidence without
 erasing the other side. Neither client reconstructs types from discarded IDs.
+
+The same API covers specialized `if`/`while` conditions, explicit or bare
+`return`, and local `val`/`var` initializer mismatches. The fixture reads their
+stable codes and retained views to choose messages such as
+`Expected Boolean, found Int` or `Expected Int, found Unit`. Existing argument
+and expected-expression wording remains unchanged. A projection failure keeps
+the default fallback; unsupported relations retain their separate typed cause.
+The stdio tests check all four categories and assignment RHS errors through
+consumer edits and repairs, plus provider errors, partial repair, changing a
+`Box[2]` parameter to `Box[1]`, declaration hover and a surviving independent
+call. Both URI orders and UTF-8/UTF-16 include CRLF, emoji and an accented local
+name. Formatting and LSP conversion remain test-client responsibilities.

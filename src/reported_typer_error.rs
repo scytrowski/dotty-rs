@@ -151,7 +151,9 @@ impl ReportedTyperError {
         crate::SourceDiagnostic::typer_at(self.error(), self.location())
     }
 
-    /// Borrows the original pre-rollback type comparison for a direct mismatch.
+    /// Borrows the original pre-rollback comparison for direct argument,
+    /// expected-expression, if/while condition, return and local-initializer
+    /// mismatches. Other variants return `None`.
     /// Unsupported projections remain typed errors within the pair. This needs
     /// no store or AST and does not format a message. Overload failures have no
     /// unique pair; use [`Self::overload_candidates`] for their separate reasons.
@@ -190,6 +192,101 @@ mod tests {
     use super::*;
     use crate::core::{Definitions, Packages, SemanticStore};
     use crate::typer::SourceTyper;
+
+    #[test]
+    fn specialized_comparisons_keep_codes_types_owners_and_only_original_tree_locations() {
+        for (marked, code) in [
+            (
+                "class C { def bad(): Int = if «1» then 1 else 0 }",
+                "typer.if_condition_type_mismatch",
+            ),
+            (
+                "class C { def bad(): Unit = while «1» do () }",
+                "typer.while_condition_type_mismatch",
+            ),
+            (
+                "class C { def bad(): Int = return «false» }",
+                "typer.return_expression_type_mismatch",
+            ),
+            (
+                "class C { def bad(): Int = «return» }",
+                "typer.return_expression_type_mismatch",
+            ),
+            (
+                "class C { def bad(): Int = { val n: Int = «false»; 7 } }",
+                "typer.local_value_type_mismatch",
+            ),
+            (
+                "class C { def bad(): Int = { var n: 1 = «2»; 7 } }",
+                "typer.local_value_type_mismatch",
+            ),
+        ] {
+            let (before, tail) = marked.split_once('«').unwrap();
+            let (selected, after) = tail.split_once('»').unwrap();
+            let text = format!("{before}{selected}{after}");
+            for mode in ["original", "foreign", "absent"] {
+                let (report, class, member) = {
+                    let id = SourceId::from_index(42);
+                    let mut store = SemanticStore::new();
+                    let defs = Definitions::bootstrap(&mut store);
+                    let mut packages = Packages::new();
+                    let file = crate::parse_source(id, &text, Default::default())
+                        .unwrap()
+                        .bind(&mut store.names)
+                        .name("C.scala", &mut store, &mut packages)
+                        .unwrap()
+                        .into_classes(&store)
+                        .unwrap();
+                    let class = &file.classes()[0];
+                    let method = class.methods().next().unwrap();
+                    let foreign =
+                        crate::parse_source(SourceId::from_index(99), &text, Default::default())
+                            .unwrap()
+                            .bind(&mut store.names);
+                    let mut typer =
+                        SourceTyper::new(file.ast(), id, file.index(), &mut store, defs, &packages);
+                    for symbol in [class.constructor, class.symbol, method.symbol] {
+                        typer.complete_symbol(symbol).unwrap();
+                    }
+                    let error = typer.type_method_definition(method.tree).unwrap_err();
+                    let report = ReportedTyperError::from_class(
+                        error,
+                        class.symbol,
+                        Some(method.symbol),
+                        |_| match mode {
+                            "original" => Some(file.ast()),
+                            "foreign" => Some(&foreign.syntax.ast),
+                            _ => None,
+                        },
+                    );
+                    (report, class.symbol, method.symbol)
+                };
+                assert_eq!(report.source(), Some(SourceId::from_index(42)));
+                assert_eq!(report.class(), Some(class));
+                assert_eq!(report.member(), Some(member));
+                assert_eq!(report.code(), Some(code));
+                let types = report.mismatched_types().unwrap();
+                assert!(types.actual.is_ok() && types.expected.is_ok());
+                assert!(std::ptr::eq(
+                    types,
+                    report.error().mismatched_types().unwrap()
+                ));
+                assert_eq!(
+                    report.location().map(|position| {
+                        let range = position.span().range();
+                        (range.start() as usize, range.end() as usize)
+                    }),
+                    (mode == "original").then_some((before.len(), before.len() + selected.len()))
+                );
+                let rendered = report.render();
+                assert_eq!(rendered.code, Some(code));
+                assert_eq!(rendered.location, report.location());
+                let owned = types.clone();
+                drop(report);
+                assert!(owned.actual.is_ok() && owned.expected.is_ok());
+            }
+        }
+    }
 
     #[test]
     fn missing_type_survives_its_session_with_only_an_authenticated_span() {

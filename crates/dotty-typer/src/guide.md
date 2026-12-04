@@ -73,8 +73,10 @@ For a rejected term application, match [`TyperError::ApplicationArityMismatch`]
 to inspect the argument counts or [`TyperError::ApplicationArgumentTypeMismatch`]
 to inspect the zero-based argument index. Both expose stable categories through
 [`TyperError::call_error_code`]. [`TyperError::mismatched_types`] borrows the
-owned [`TypeMismatchTypes`] captured before a direct argument or expected-expression
-mismatch rolls back. Each side is a separate `Result<dotty_core::SourceType,
+owned [`TypeMismatchTypes`] captured before a supported mismatch rolls back.
+This covers direct arguments, expected expressions, `if`/`while` conditions,
+explicit returns (including bare `return`), and local `val`/`var` initializers.
+Each side is a separate `Result<dotty_core::SourceType,
 dotty_core::SourceTypeError>`: an unsupported projection or exhausted traversal
 budget does not erase the other side or replace the original typing error.
 Supported names, literal payloads and nested structures remain readable after
@@ -90,9 +92,28 @@ when rejection reasons are retained; an already captured generic-inference error
 moves its evidence without rereading discarded IDs. Each type view uses the
 existing 64-level/256-node limits independently. These allocations occur on the
 error paths and perform no semantic allocation, normalization or resolution.
-Specialized condition, return, assignment and unsupported-conformance errors
-are outside these getters' current subset. A `None` getter differs from a
+Condition and explicit-value return errors move the already captured comparison
+from the expected-expression check. Bare returns capture canonical `Unit`, and
+local initializers capture their adapted type and annotation before rollback.
+An assignment's nonconforming RHS already uses `ExpectedExpressionTypeMismatch`;
+assignment-target failures, unsupported-conformance errors and branch joins
+have no pair. A `None` getter differs from a
 present pair with a typed projection failure. Clients choose wording and escaping.
+
+The specialized errors expose stable codes through [`TyperError::diagnostic_code`]:
+
+| Variant | Code |
+| --- | --- |
+| `IfConditionTypeMismatch` | `typer.if_condition_type_mismatch` |
+| `WhileConditionTypeMismatch` | `typer.while_condition_type_mismatch` |
+| `ReturnExpressionTypeMismatch` | `typer.return_expression_type_mismatch` |
+| `LocalValueTypeMismatch` | `typer.local_value_type_mismatch` |
+
+The variants retain their original source/tree IDs and actual/expected IDs.
+Their new `types` field contains the owned evidence. A failed operation still
+restores its semantic allocations, local state and typed mappings; previously
+successful work remains available. Unsupported relations retain their original
+typed causes and do not receive a mismatch code or invented comparison.
 
 [`TyperError::diagnostic_code`] also classifies missing type and term names
 and an expression that does not conform to its expected type. Other variants

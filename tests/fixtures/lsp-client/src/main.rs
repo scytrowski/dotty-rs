@@ -111,6 +111,12 @@ fn retained_mismatch_message(types: &dotty::TypeMismatchTypes) -> Option<String>
     if !has_literal(actual) && !has_literal(expected) {
         return None;
     }
+    comparison_message(types)
+}
+
+fn comparison_message(types: &dotty::TypeMismatchTypes) -> Option<String> {
+    let actual = types.actual.as_ref().ok()?;
+    let expected = types.expected.as_ref().ok()?;
     Some(format!(
         "Expected {}, found {}",
         type_label(expected),
@@ -674,7 +680,16 @@ fn render_semantic(report: &dotty::SemanticDiagnostic) -> SourceDiagnostic {
     match &report.issue {
         dotty::SemanticIssue::Typing(error) => {
             use dotty::typer::TyperError;
-            if let Some(message) = error.mismatched_types().and_then(retained_mismatch_message) {
+            let comparison = error
+                .mismatched_types()
+                .and_then(|types| match error.error() {
+                    TyperError::IfConditionTypeMismatch { .. }
+                    | TyperError::WhileConditionTypeMismatch { .. }
+                    | TyperError::ReturnExpressionTypeMismatch { .. }
+                    | TyperError::LocalValueTypeMismatch { .. } => comparison_message(types),
+                    _ => retained_mismatch_message(types),
+                });
+            if let Some(message) = comparison {
                 return SourceDiagnostic {
                     code: error.code(),
                     location: error.location(),
