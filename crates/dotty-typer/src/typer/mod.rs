@@ -28,7 +28,7 @@ pub use completion::SignatureCompletion;
 mod context;
 mod contextual;
 mod diagnostic_types;
-pub use diagnostic_types::TypeMismatchTypes;
+pub use diagnostic_types::{TypeComparisonTypes, TypeMismatchTypes};
 mod error;
 mod expression;
 use expression::LocalMethodIndex;

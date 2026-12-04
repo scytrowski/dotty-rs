@@ -17,6 +17,29 @@ pub struct TypeMismatchTypes {
     pub expected: Result<dotty_core::SourceType, dotty_core::SourceTypeError>,
 }
 
+/// Outcome-neutral name for the existing owned actual/expected type evidence.
+///
+/// This is the same Rust type as [`TypeMismatchTypes`], not a second projection
+/// or allocation. The enclosing error ADT determines whether the relation proved
+/// a mismatch or could not decide it. Each side independently retains a supported
+/// owned view or a typed projection failure; neither proves conformance.
+/// Copied data survives rollback and session release, while IDs remain bound to
+/// their original session and discarded slots may be reused.
+///
+/// ```
+/// use dotty_core::{Constant, SemanticStore, SourceLiteral, SourceTypeKind, Type};
+/// use dotty_typer::{TypeComparisonTypes, TypeMismatchTypes};
+/// let mut store = SemanticStore::new();
+/// let actual = store.types.alloc(Type::Constant(Constant::Int(2)));
+/// let expected = store.types.alloc(Type::Constant(Constant::Int(1)));
+/// let evidence = TypeComparisonTypes::capture(&store, actual, expected);
+/// let same: &TypeMismatchTypes = &evidence;
+/// assert!(std::ptr::eq(same, &evidence));
+/// drop(store);
+/// assert_eq!(evidence.actual.unwrap().kind, SourceTypeKind::Literal(SourceLiteral::Int(2)));
+/// ```
+pub type TypeComparisonTypes = TypeMismatchTypes;
+
 impl TypeMismatchTypes {
     /// Captures both types read-only before their enclosing attempt rolls back.
     /// Each side independently uses `SourceType::capture`'s 64-level/256-node

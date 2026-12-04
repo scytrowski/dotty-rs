@@ -59,8 +59,8 @@ pub use typer::{
     MAX_TYPE_RELATION_DEPTH, MAX_TYPE_RELATION_VIEWS, MAX_UNION_RELATION_COMPARISONS,
     MemberCandidate, MemberLookupError, NamedArgumentRejection, OverloadRejection, PatternKind,
     SignatureCompletion, SourceFunctionFamily, SourceFunctionKind, SourceFunctionPurity,
-    SourceTyper, TypeArgumentBoundSide, TypeMismatchTypes, TypeRelationError, TypedLocalBinding,
-    TypedSourceOutput, TyperDiagnostic, TyperError, TyperWarning,
+    SourceTyper, TypeArgumentBoundSide, TypeComparisonTypes, TypeMismatchTypes, TypeRelationError,
+    TypedLocalBinding, TypedSourceOutput, TyperDiagnostic, TyperError, TyperWarning,
 };
 pub use types::{
     MAX_TYPE_NORMALIZATION_DEPTH, SymbolInfoState, TypeNormalizeError, TypeNormalizer,
