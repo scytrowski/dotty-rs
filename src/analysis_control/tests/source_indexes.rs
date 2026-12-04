@@ -132,3 +132,146 @@ fn an_empty_checked_index_observes_cancellation_before_publishing() {
         Err(AnalysisCancelled)
     ));
 }
+
+fn provisional_attempt(
+    allowed: Option<usize>,
+    legacy: bool,
+    expression: &str,
+    reverse: bool,
+) -> (Result<String, AnalysisCancelled>, usize) {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let text = if legacy {
+        "class Use(n: Int) extends Base(n + 1,\n".to_owned()
+    } else {
+        format!(
+            "class Use {{ def good(): Int = 7; def run(b: Box[Int]): Any = {{ val saved = 7; {expression}\n}} }}"
+        )
+    };
+    let mut inputs = [
+        (
+            7,
+            "Box.scala",
+            "class Base(first: Int, last: Int); class Box[T](value: T, tail: Int) { def keep(x: T, y: Int): T = x; def pick(a: T, b: Int, c: Int, d: Boolean): T = a; def pick(a: T, b: Int, c: Boolean, d: Int): T = a }",
+        ),
+        (2, "Use.scala", text.as_str()),
+    ];
+    if reverse {
+        inputs.reverse();
+    }
+    let mut files = Vec::new();
+    let mut unfinished = Vec::new();
+    for (id, filename, content) in inputs {
+        let parsed = parse_source(SourceId::from_index(id), content, Default::default())
+            .unwrap()
+            .bind(&mut store.names);
+        if legacy && id == 2 {
+            unfinished.push((filename, parsed));
+        } else {
+            files.push(
+                parsed
+                    .prepare_classes_recovering_calls(filename, &mut store, &mut packages)
+                    .into_parts()
+                    .0
+                    .unwrap(),
+            );
+        }
+    }
+    let sources = NamedClassSources::new(&files, &store).unwrap();
+    let mut arena = AstArena::new();
+    let mut bindings = ClassHeaderBindings::default();
+    let mut headers = ClassHeaderPhase::prepare(
+        &sources,
+        &mut store,
+        defs,
+        &packages,
+        &mut arena,
+        &mut bindings,
+    );
+    headers.complete_all();
+    let ready = headers.finish().ready;
+    let selection = sources.member_signatures(ready, &store).unwrap();
+    MemberSignaturePhase::new(&selection, &mut store, defs, &packages).complete_all(NoResolver);
+    let budget = Arc::new(Budget::new(allowed.unwrap_or(usize::MAX)));
+    let pending = match (legacy, allowed) {
+        (true, Some(_)) => IncompleteCallIndex::build_controlled(
+            &sources,
+            unfinished,
+            store,
+            defs,
+            packages,
+            budget.clone(),
+        ),
+        (false, Some(_)) => IncompleteCallIndex::from_named_sources_controlled(
+            &sources,
+            store,
+            defs,
+            packages,
+            budget.clone(),
+        ),
+        (true, None) => Ok(IncompleteCallIndex::build(
+            &sources, unfinished, store, defs, packages,
+        )),
+        (false, None) => Ok(IncompleteCallIndex::from_named_sources(
+            &sources, store, defs, packages,
+        )),
+    };
+    let at = text.rfind('\n').unwrap() as u32;
+    (
+        pending.map(|index| {
+            if legacy || expression.starts_with("new ") {
+                format!(
+                    "{:?}",
+                    index.primary_constructor_at(SourceId::from_index(2), at)
+                )
+            } else {
+                format!("{:?}", index.at(SourceId::from_index(2), at))
+            }
+        }),
+        budget.calls.load(Ordering::Relaxed),
+    )
+}
+
+#[test]
+fn provisional_method_allocation_and_parent_builds_never_publish_cancelled_candidates() {
+    for reverse in [false, true] {
+        for (legacy, expression) in [
+            (false, "b.pick(saved, 1,"),
+            (false, "new Box[Int](saved,"),
+            (true, ""),
+        ] {
+            let (ordinary, _) = provisional_attempt(None, legacy, expression, reverse);
+            let (controlled, count) =
+                provisional_attempt(Some(usize::MAX), legacy, expression, reverse);
+            assert_eq!(controlled, ordinary);
+            assert!(
+                controlled.unwrap().starts_with("Some("),
+                "{expression}, legacy={legacy}"
+            );
+            assert!(count > 5);
+            for allowed in 0..count {
+                assert_eq!(
+                    provisional_attempt(Some(allowed), legacy, expression, reverse).0,
+                    Err(AnalysisCancelled)
+                );
+            }
+            // Retry owns a fresh disposable store; no transient IDs cross sessions.
+            assert_eq!(
+                provisional_attempt(Some(usize::MAX), legacy, expression, reverse).0,
+                ordinary
+            );
+        }
+    }
+}
+
+#[test]
+fn an_ill_typed_provisional_prefix_remains_a_successful_empty_view() {
+    for reverse in [false, true] {
+        let (ordinary, _) = provisional_attempt(None, false, "b.keep(false,", reverse);
+        let (controlled, _) =
+            provisional_attempt(Some(usize::MAX), false, "b.keep(false,", reverse);
+        assert_eq!(ordinary.unwrap(), "None");
+        assert_eq!(controlled.unwrap(), "None");
+    }
+}

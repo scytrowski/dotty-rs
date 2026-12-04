@@ -1,5 +1,6 @@
 //! Provisional signatures for unfinished calls in a disposable editor revision.
 mod constructor;
+mod controlled;
 use constructor::ConstructorCandidate;
 pub use constructor::ProvisionalConstructorSignature;
 use std::{collections::HashMap, sync::Arc};
@@ -150,12 +151,46 @@ impl IncompleteCallIndex {
     pub fn build<'a>(
         providers: &NamedClassSources<'_>,
         unfinished: impl IntoIterator<Item = (&'a str, ParsedSource<SyntaxDiagnostic>)>,
+        store: SemanticStore,
+        defs: Definitions,
+        packages: Packages,
+    ) -> Self {
+        Self::build_with_control(providers, unfinished, store, defs, packages, None)
+            .expect("an uncontrolled candidate build cannot be cancelled")
+    }
+
+    /// Builds the same provisional views as [`Self::build`] with cooperative
+    /// control during recovered-file preparation, signature phases and typing
+    /// probes. Naming/projection of an individual file and iterator callbacks
+    /// must return before the next checkpoint. No scan or parse runs here.
+    ///
+    /// Consumes the same-session disposable store/packages on every outcome.
+    /// Interruption drops all in-progress views and returns no partial index;
+    /// keep checked indexes separately and retry in a fresh semantic session.
+    /// Cancellation is operational control, never an empty candidate success.
+    pub fn build_controlled<'a>(
+        providers: &NamedClassSources<'_>,
+        unfinished: impl IntoIterator<Item = (&'a str, ParsedSource<SyntaxDiagnostic>)>,
+        store: SemanticStore,
+        defs: Definitions,
+        packages: Packages,
+        control: Arc<dyn crate::AnalysisControl>,
+    ) -> Result<Self, crate::AnalysisCancelled> {
+        Self::build_with_control(providers, unfinished, store, defs, packages, Some(control))
+    }
+
+    fn build_with_control<'a>(
+        providers: &NamedClassSources<'_>,
+        unfinished: impl IntoIterator<Item = (&'a str, ParsedSource<SyntaxDiagnostic>)>,
         mut store: SemanticStore,
         defs: Definitions,
         mut packages: Packages,
-    ) -> Self {
+        control: crate::analysis_control::Control,
+    ) -> Result<Self, crate::AnalysisCancelled> {
+        crate::analysis_control::check(control.as_deref())?;
         let mut files = Vec::new();
         for (filename, parsed) in unfinished {
+            crate::analysis_control::check(control.as_deref())?;
             if parsed.diagnostics.is_empty()
                 || parsed
                     .syntax
@@ -178,29 +213,60 @@ impl IncompleteCallIndex {
         }
         let index = Self::default();
         if files.is_empty() {
-            return Self::from_named_sources(providers, store, defs, packages);
+            return Self::capture(
+                providers,
+                providers
+                    .files()
+                    .filter(|f| !f.recovered_bodies().is_empty()),
+                store,
+                defs,
+                packages,
+                control,
+            );
         }
         let Ok(recovered) = NamedClassSources::new(&files, &store) else {
-            return index;
+            crate::analysis_control::check(control.as_deref())?;
+            return Ok(index);
         };
         let mut arena = AstArena::new();
         let mut bindings = ClassHeaderBindings::default();
-        let mut headers = ClassHeaderPhase::prepare(
-            &recovered,
-            &mut store,
-            defs,
-            &packages,
-            &mut arena,
-            &mut bindings,
-        );
-        headers.complete_all();
+        let mut headers = if control.is_some() {
+            ClassHeaderPhase::begin(
+                &recovered,
+                &mut store,
+                defs,
+                &packages,
+                &mut arena,
+                &mut bindings,
+            )
+        } else {
+            ClassHeaderPhase::prepare(
+                &recovered,
+                &mut store,
+                defs,
+                &packages,
+                &mut arena,
+                &mut bindings,
+            )
+        };
+        if let Some(control) = &control {
+            headers.prepare_constructors_controlled(NoResolver, control.clone())?;
+            headers.complete_all_controlled(control.clone())?;
+        } else {
+            headers.complete_all();
+        }
         let ready = headers.finish().ready;
         if let Ok(selection) = recovered.member_signatures(ready, &store) {
-            MemberSignaturePhase::new(&selection, &mut store, defs, &packages)
-                .complete_all(&mut NoResolver);
+            let mut members = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+            if let Some(control) = &control {
+                members.complete_all_controlled(NoResolver, control.clone())?;
+            } else {
+                members.complete_all(NoResolver);
+            }
         }
         let Ok(all) = NamedClassSources::new(providers.files().chain(&files), &store) else {
-            return index;
+            crate::analysis_control::check(control.as_deref())?;
+            return Ok(index);
         };
         let legacy: std::collections::HashSet<_> =
             files.iter().map(NamedClassSource::source).collect();
@@ -212,6 +278,7 @@ impl IncompleteCallIndex {
             store,
             defs,
             packages,
+            control,
         )
     }
 
@@ -237,6 +304,29 @@ impl IncompleteCallIndex {
             store,
             defs,
             packages,
+            None,
+        )
+        .expect("an uncontrolled candidate capture cannot be cancelled")
+    }
+    /// Captures already named recovered calls with [`Self::build_controlled`]'s
+    /// owned/disposable-session cancellation contract. Polls between files and
+    /// unfinished lists and inside lexical-prefix/operand typing. Uses the exact
+    /// original sources without naming them again; semantic rejection continues
+    /// to omit candidates, while cancellation returns `Err`.
+    pub fn from_named_sources_controlled(
+        sources: &NamedClassSources<'_>,
+        store: SemanticStore,
+        defs: Definitions,
+        packages: Packages,
+        control: Arc<dyn crate::AnalysisControl>,
+    ) -> Result<Self, crate::AnalysisCancelled> {
+        Self::capture(
+            sources,
+            sources.files().filter(|f| !f.recovered_bodies().is_empty()),
+            store,
+            defs,
+            packages,
+            Some(control),
         )
     }
 
@@ -246,9 +336,12 @@ impl IncompleteCallIndex {
         mut store: SemanticStore,
         defs: Definitions,
         packages: Packages,
-    ) -> Self {
+        control: crate::analysis_control::Control,
+    ) -> Result<Self, crate::AnalysisCancelled> {
+        crate::analysis_control::check(control.as_deref())?;
         let mut index = Self::default();
         for file in files {
+            crate::analysis_control::check(control.as_deref())?;
             let syntax = &file.named().syntax().call_arguments;
             // Both iterators are in source order. Use the callee token to
             // locate a method even when the closing parenthesis is missing.
@@ -259,7 +352,7 @@ impl IncompleteCallIndex {
                 .flat_map(|c| c.methods())
                 .filter_map(|m| Some((file.ast().get(m.tree).position?.span().range(), m.symbol)))
                 .peekable();
-            let mut typer = SourceTyper::new(
+            let typer = SourceTyper::new(
                 file.ast(),
                 file.source(),
                 file.index(),
@@ -267,6 +360,7 @@ impl IncompleteCallIndex {
                 defs,
                 &packages,
             );
+            let mut typer = controlled::ProbeTyper::new(typer, &control);
             let parent_owners: HashMap<_, _> = file
                 .classes()
                 .iter()
@@ -280,6 +374,7 @@ impl IncompleteCallIndex {
             let mut constructors = HashMap::new();
             let mut matches = HashMap::new();
             for list in syntax.unfinished_lists() {
+                crate::analysis_control::check(control.as_deref())?;
                 if list.constructor.is_some() && !list.regular {
                     continue;
                 }
@@ -374,7 +469,8 @@ impl IncompleteCallIndex {
                 },
             );
         }
-        index
+        crate::analysis_control::check(control.as_deref())?;
+        Ok(index)
     }
 
     /// Looks up the source primary constructor at a UTF-8 insertion point after
