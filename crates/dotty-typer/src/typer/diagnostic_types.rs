@@ -111,7 +111,7 @@ impl TyperError {
 
     /// Stable category for supported source diagnostics. Covers unresolved type
     /// and term names, expression/condition/return/local-initializer mismatches
-    /// or unsupported expected-expression conformance,
+    /// or indecisive argument/expression/condition/return/local-initializer conformance,
     /// ordinary call failures, and unsupported method/constructor type-argument
     /// bound checks, repeated parameter reads/calls and unsupported polymorphic
     /// application shapes. Unsupported checks remain distinct from bound violations.
@@ -131,6 +131,21 @@ impl TyperError {
             Self::LocalValueTypeMismatch { .. } => Some("typer.local_value_type_mismatch"),
             Self::ExpectedExpressionConformanceUnsupported { .. } => {
                 Some("typer.expected_expression_conformance_unsupported")
+            }
+            Self::ApplicationArgumentConformanceUnsupported { .. } => {
+                Some("typer.application_argument_conformance_unsupported")
+            }
+            Self::IfConditionConformanceUnsupported { .. } => {
+                Some("typer.if_condition_conformance_unsupported")
+            }
+            Self::WhileConditionConformanceUnsupported { .. } => {
+                Some("typer.while_condition_conformance_unsupported")
+            }
+            Self::ReturnExpressionConformanceUnsupported { .. } => {
+                Some("typer.return_expression_conformance_unsupported")
+            }
+            Self::LocalValueConformanceUnsupported { .. } => {
+                Some("typer.local_value_conformance_unsupported")
             }
             Self::ExplicitTypeArgumentBoundCheckUnsupported { .. } => {
                 Some("typer.explicit_type_argument_bound_check_unsupported")
@@ -227,6 +242,14 @@ impl TyperError {
 }
 
 impl super::OverloadRejection {
+    /// Borrows this candidate's comparison when its argument was proven not to
+    /// conform. This shares the existing pair with [`Self::mismatched_types`];
+    /// no indecisive relation evidence is invented for unsupported, arity, name
+    /// or bounds rejections, which return `None`. No store access or allocation occurs.
+    pub fn compared_types(&self) -> Option<&TypeComparisonTypes> {
+        self.mismatched_types()
+    }
+
     /// Borrows this candidate's retained argument comparison without consulting
     /// arenas. Arity, name, bounds and other rejections have no pair and return
     /// `None`. Candidate identity and written/formal ordinals stay on the rejection.

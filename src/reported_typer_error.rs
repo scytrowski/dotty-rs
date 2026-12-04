@@ -161,6 +161,16 @@ impl ReportedTyperError {
         self.error().mismatched_types()
     }
 
+    /// Borrows the pre-rollback comparison for a supported proven mismatch or
+    /// indecisive conformance check. The original ADT and relation cause determine
+    /// the outcome; copied types do not prove nonconformance. Projection failures
+    /// remain typed results within the pair. This needs no AST or store and
+    /// performs no allocation, formatting or retry. Whole overload failures have
+    /// no unique pair; inspect [`Self::overload_candidates`] for separate reasons.
+    pub fn compared_types(&self) -> Option<&crate::TypeComparisonTypes> {
+        self.error().compared_types()
+    }
+
     /// Borrows the original ADT, including any context owned by the typer.
     pub fn error(&self) -> &TyperError {
         match &self.failure {
@@ -192,6 +202,114 @@ mod tests {
     use super::*;
     use crate::core::{Definitions, Packages, SemanticStore};
     use crate::typer::SourceTyper;
+
+    #[test]
+    fn indecisive_reports_retain_types_causes_codes_and_only_original_locations() {
+        for (marked, code) in [
+            (
+                "class C { def bad[T](value: T): Int = «value» }",
+                "typer.expected_expression_conformance_unsupported",
+            ),
+            (
+                "class C { def only(left: Int, right: Boolean): Int = left; def bad[T](value: T): Int = only(right = true, left = «value») }",
+                "typer.application_argument_conformance_unsupported",
+            ),
+            (
+                "class C { def bad[T](value: T): Int = if «value» then 1 else 0 }",
+                "typer.if_condition_conformance_unsupported",
+            ),
+            (
+                "class C { def bad[T](value: T): Unit = while «value» do () }",
+                "typer.while_condition_conformance_unsupported",
+            ),
+            (
+                "class C { def bad[T](value: T): Int = return «value» }",
+                "typer.return_expression_conformance_unsupported",
+            ),
+            (
+                "class C { def bad[T](): T = «return» }",
+                "typer.return_expression_conformance_unsupported",
+            ),
+            (
+                "class C { def bad[T](value: T): Int = { val n: Int = «value»; 7 } }",
+                "typer.local_value_conformance_unsupported",
+            ),
+            (
+                "class C { def bad[T](value: T): Int = { var n: Int = «value»; 7 } }",
+                "typer.local_value_conformance_unsupported",
+            ),
+        ] {
+            let (before, tail) = marked.split_once('«').unwrap();
+            let (selected, after) = tail.split_once('»').unwrap();
+            let text = format!("{before}{selected}{after}");
+            for mode in ["original", "foreign", "absent"] {
+                let report = {
+                    let id = SourceId::from_index(42);
+                    let mut store = SemanticStore::new();
+                    let defs = Definitions::bootstrap(&mut store);
+                    let mut packages = Packages::new();
+                    let file = crate::parse_source(id, &text, Default::default())
+                        .unwrap()
+                        .bind(&mut store.names)
+                        .name("C.scala", &mut store, &mut packages)
+                        .unwrap()
+                        .into_classes(&store)
+                        .unwrap();
+                    let class = &file.classes()[0];
+                    let method = class
+                        .methods()
+                        .find(|m| {
+                            store.names.resolve(store.symbols.get(m.symbol).name.text()) == "bad"
+                        })
+                        .unwrap();
+                    let foreign =
+                        crate::parse_source(SourceId::from_index(99), &text, Default::default())
+                            .unwrap()
+                            .bind(&mut store.names);
+                    let mut typer =
+                        SourceTyper::new(file.ast(), id, file.index(), &mut store, defs, &packages);
+                    for symbol in [class.constructor, class.symbol, method.symbol] {
+                        typer.complete_symbol(symbol).unwrap();
+                    }
+                    let error = typer.type_method_definition(method.tree).unwrap_err();
+                    let report = ReportedTyperError::from_class(
+                        error,
+                        class.symbol,
+                        Some(method.symbol),
+                        |_| match mode {
+                            "original" => Some(file.ast()),
+                            "foreign" => Some(&foreign.syntax.ast),
+                            _ => None,
+                        },
+                    );
+                    assert_eq!(report.class(), Some(class.symbol));
+                    assert_eq!(report.member(), Some(method.symbol));
+                    assert_eq!(report.call_identity(&defs), None);
+                    report
+                };
+                assert_eq!(report.source(), Some(SourceId::from_index(42)));
+                assert_eq!(report.code(), Some(code));
+                assert!(report.mismatched_types().is_none());
+                let comparison: &crate::TypeComparisonTypes = report.compared_types().unwrap();
+                let same: &crate::TypeMismatchTypes = comparison;
+                assert!(std::ptr::eq(same, report.error().compared_types().unwrap()));
+                assert!(comparison.actual.is_ok() && comparison.expected.is_ok());
+                assert_eq!(
+                    report.location().map(|position| {
+                        let range = position.span().range();
+                        (range.start() as usize, range.end() as usize)
+                    }),
+                    (mode == "original").then_some((before.len(), before.len() + selected.len()))
+                );
+                let rendered = report.render();
+                assert_eq!(rendered.code, Some(code));
+                assert_eq!(rendered.location, report.location());
+                let owned = comparison.clone();
+                drop(report);
+                assert!(owned.actual.is_ok() && owned.expected.is_ok());
+            }
+        }
+    }
 
     #[test]
     fn specialized_comparisons_keep_codes_types_owners_and_only_original_tree_locations() {
