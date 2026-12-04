@@ -36,6 +36,7 @@ impl SourceTyper<'_> {
         parent_journal: Option<&mut Vec<(SymbolId, SymbolInfo)>>,
         operation: impl FnOnce(&mut Self, &mut Vec<(SymbolId, SymbolInfo)>) -> Result<T, TyperError>,
     ) -> Result<T, TyperError> {
+        self.poll_cancellation()?;
         let outermost_transaction = self.begin_semantic_transaction();
         let diagnostic_checkpoint = self.diagnostics.len();
         let checkpoint = self.store.checkpoint();
@@ -61,6 +62,7 @@ impl SourceTyper<'_> {
         let expression_scope_checkpoint = self.expression_scopes.clone();
         let mut info_journal = Vec::new();
         let result = operation(self, &mut info_journal);
+        let result = self.poll_cancellation().and(result);
         let committed = parent_journal.is_some() && result.is_ok();
         if !committed {
             self.diagnostics.truncate(diagnostic_checkpoint);
@@ -104,6 +106,7 @@ impl SourceTyper<'_> {
             &mut Vec<(SourceId, TreeId<Untyped>)>,
         ) -> Result<T, TyperError>,
     ) -> Result<T, TyperError> {
+        self.poll_cancellation()?;
         let outermost_transaction = self.begin_semantic_transaction();
         let diagnostic_checkpoint = self.diagnostics.len();
         let ast_checkpoint = self.typed_arena.checkpoint();
@@ -129,6 +132,7 @@ impl SourceTyper<'_> {
         let mut info_journal = Vec::new();
         let mut new_mappings = Vec::new();
         let result = operation(self, &mut info_journal, &mut new_mappings);
+        let result = self.poll_cancellation().and(result);
         #[cfg(test)]
         let result = if outermost_transaction
             && self.inject_failure_after_outermost_success
