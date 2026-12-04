@@ -350,7 +350,6 @@ fn typed_match_fallbacks_authenticate_children_bindings_limits_and_reject_other_
             );
         }
         for expression in [
-            format!("x match {{case _:{selector} if flag => this.seed;case _ => value}}"),
             format!("x match {{case {literal} => this.seed;case _:{selector} if flag => value}}"),
             "x match {case _ => value}".to_owned(),
         ] {

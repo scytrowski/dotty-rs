@@ -683,11 +683,6 @@ impl Validator<'_, '_> {
                         tree: typed_match.selector,
                         ty: selector.ty,
                     })?;
-                if selector_type == self.plan.definitions.boolean && typed_match.cases.len() > 2 {
-                    return Err(
-                        self.unsupported(UnsupportedFeature::BodyExpression, Some(method.symbol))
-                    );
-                }
                 let last = typed_match.cases.len() - 1;
                 self.primitive_call_argument_shape(
                     source_match.selector,
@@ -739,7 +734,8 @@ impl Validator<'_, '_> {
                     }
                     let pattern_coverage = match (&source_pattern.kind, &typed_pattern.kind) {
                         (_, TreeKind::Typed(_))
-                            if ordinal == last && typed_case.guard.is_none() =>
+                            if (ordinal == last && typed_case.guard.is_none())
+                                || (ordinal < last && typed_case.guard.is_some()) =>
                         {
                             self.validate_case_pattern(
                                 source_case.pattern,

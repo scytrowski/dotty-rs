@@ -253,8 +253,8 @@ pub fn emit_paired_jvm_tasty_class(
 /// operand evaluation and canonical Int identity, including in conditions. Both arms preserve
 /// the callee's canonical category; widening, boxing, local returns and general
 /// Block/local/nested-call arguments and other Match shapes remain excluded.
-/// Boolean match arguments retain two opposite unguarded literals, or a literal
-/// with an optional guard and final unguarded plain wildcard. Int/Long/Float/Double selectors admit
+/// Boolean match arguments retain opposite unguarded literals, or ordered literal
+/// prefixes with optional guards and a final unguarded plain wildcard. Int/Long/Float/Double selectors admit
 /// ordered exact same-family numeric literal or nested literal-alternative cases with optional Boolean guards,
 /// and a final unguarded plain wildcard. Repeated literals retain source order.
 /// All alternative hits enter one guard/body; a false guard skips the entire case.
@@ -277,15 +277,20 @@ pub fn emit_paired_jvm_tasty_class(
 /// `_: Double` may replace the plain wildcard, including as the only case. Its
 /// selector still evaluates and stores once even when unused. Pattern TYPED and
 /// its genuine source/type-tree/wildcard bindings remain in TASTy; no runtime type
-/// test, cast, boxing or conversion is emitted. Guarded typed cases, typed
-/// alternatives, qualified/aliased pattern types and a lone plain wildcard remain excluded.
+/// test, cast, boxing or conversion is emitted. Guarded same-family typed wildcards
+/// may precede the final case and mix with literal/alternative prefixes. A false
+/// guard continues at the next case; a selected body skips all remaining guards.
+/// Guard-only prefixes have no literal comparison or selector reload. Boolean
+/// coverage counts only unguarded literals. Plain guarded wildcard prefixes,
+/// Boolean/typed/wildcard alternatives, guarded final cases, qualified/aliased
+/// pattern types and a lone plain wildcard remain excluded.
 ///
 /// ```
 /// use dotty::core::SourceId;
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val selector: Float = -0.0f;
-///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _: Float => -0.0d}): Double)}";
+///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _: Float if false => x; case _: Float => -0.0d}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

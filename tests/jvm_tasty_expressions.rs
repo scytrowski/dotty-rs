@@ -485,3 +485,6 @@ mod floating_match_call_arguments;
 
 #[path = "support/typed_match_fallbacks.rs"]
 mod typed_match_fallbacks;
+
+#[path = "support/guarded_typed_match_arguments.rs"]
+mod guarded_typed_match_arguments;

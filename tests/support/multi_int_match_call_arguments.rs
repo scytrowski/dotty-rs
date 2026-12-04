@@ -303,7 +303,6 @@ fn multi_int_match_arguments_reject_malformed_middle_cases_read_only() {
         4,
     ));
     for expression in [
-        "flag match {case true if other => this.seed;case false => value;case _ => value}",
         "x match {case 0 => this.seed;case 1 => value;case 2 => value}",
         "x match {case 0 => this.seed;case _ => value;case 1 => value}",
         "x match {case 0 => this.seed;case 1 => value;case _ if flag => value}",
