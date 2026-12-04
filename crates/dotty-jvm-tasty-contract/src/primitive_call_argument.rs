@@ -172,7 +172,7 @@ impl ArgumentAudit<'_> {
                     .ast
                     .try_get(case.pattern)
                     .ok_or("stale match argument pattern")?;
-                let mut typed_family = None;
+                let mut wildcard_family = None;
                 let values = match &pattern.kind {
                     TreeKind::Literal(literal) => {
                         if !matches!(
@@ -216,16 +216,31 @@ impl ArgumentAudit<'_> {
                         if (cases.len() + 1 == count && case.guard.is_none())
                             || (cases.len() + 1 < count && case.guard.is_some()) =>
                     {
-                        typed_family = Some(self.typed_wildcard_family(case.pattern, depth + 2)?);
+                        wildcard_family =
+                            Some(self.typed_wildcard_family(case.pattern, depth + 2)?);
                         Vec::new()
                     }
                     TreeKind::Ident(ident)
                         if count > 1
-                            && cases.len() + 1 == count
+                            && (cases.len() + 1 == count || case.guard.is_some())
                             && !ident.backquoted
                             && ident.name.is_term()
                             && self.store.names.try_resolve(ident.name.text()) == Some("_") =>
                     {
+                        // The canonical wildcard's type authenticates the selector
+                        // family even when no literal or typed pattern precedes it.
+                        wildcard_family = Some(
+                            match primitive_descriptor(self.definitions, pattern.ty) {
+                                Some("I") => JvmType::Int,
+                                Some("Z") => JvmType::Boolean,
+                                Some("J") => JvmType::Long,
+                                Some("F") => JvmType::Float,
+                                Some("D") => JvmType::Double,
+                                _ => {
+                                    return Err("match wildcard is not a canonical primitive".into());
+                                }
+                            },
+                        );
                         Vec::new()
                     }
                     _ => return Err("match argument has an unsupported pattern".into()),
@@ -233,7 +248,7 @@ impl ArgumentAudit<'_> {
                 if case.guard.is_some() && cases.len() + 1 == count {
                     return Err("match argument has a guarded final case".into());
                 }
-                cases.push((values, case.body, case.guard, typed_family));
+                cases.push((values, case.body, case.guard, wildcard_family));
             }
             let selector_type = if let Some(family) = cases[0].3 {
                 family
@@ -241,7 +256,7 @@ impl ArgumentAudit<'_> {
                 match cases[0]
                     .0
                     .first()
-                    .ok_or("match prefix is not a literal or typed wildcard")?
+                    .ok_or("match prefix is not a literal or wildcard")?
                 {
                     dotty_core::Constant::Int(_) => JvmType::Int,
                     dotty_core::Constant::Boolean(_) => JvmType::Boolean,
@@ -267,7 +282,7 @@ impl ArgumentAudit<'_> {
                         )
                     })
                 {
-                    return Err("match argument differs from its canonical primitive family or guarded typed prefix".into());
+                    return Err("match argument differs from its canonical primitive family or guarded wildcard prefix".into());
                 }
             }
             // A guarded literal promises no coverage. Only the established

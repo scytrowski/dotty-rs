@@ -437,7 +437,6 @@ fn guarded_typed_match_arguments_authenticate_children_bindings_limits_and_rejec
         for expression in [
             format!("x match {{case _:{selector} if flag => this.seed}}"),
             format!("x match {{case _:{selector} => this.seed;case _ => value}}"),
-            "x match {case _ if flag => this.seed;case _ => value}".to_owned(),
             format!("x match {{case n:{selector} if flag => this.seed;case _ => value}}"),
             format!("x match {{case _:scala.{selector} if flag => this.seed;case _ => value}}"),
             format!(

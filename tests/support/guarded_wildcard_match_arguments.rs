@@ -29,6 +29,14 @@ fn guarded_wildcard_match_arguments_preserve_patterns_guards_and_order() {
                 .replace(&format!("target.accept(({SIMPLE}))"), SIMPLE)
                 .replace(",target: Target", ""),
         );
+        // This exact expression was a guarded-typed sprint rejection.
+        emit(&source(
+            selector,
+            "Int",
+            "x match {case _ if flag => this.seed;case _ => value}",
+            false,
+            0,
+        ));
         let output = emit(&text);
         let file =
             TastyFile::parse_and_validate_scala_3_9(output.classes()[1].tasty_bytes()).unwrap();
