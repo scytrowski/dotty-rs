@@ -9,6 +9,9 @@ use super::{
 /// not a different typing failure, and does not erase the other side.
 /// Names and literal values remain readable after rollback and arena release.
 /// IDs still belong only to the original session; discarded slots may be reused.
+/// [`TypeComparisonTypes`] is an outcome-neutral alias for this same type.
+/// Inspect the enclosing error: retained evidence alone does not establish a
+/// mismatch, and an indecisive relation retains its original typed cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeMismatchTypes {
     /// Complete observed type view, or the typed reason it could not be copied.
@@ -75,7 +78,8 @@ impl TypeMismatchTypes {
 
 impl TyperError {
     /// Borrows retained evidence for direct argument, expected-expression, or
-    /// if/while condition, explicit-return or local-initializer mismatches. No arena access, formatting or allocation occurs. An overload
+    /// if/while condition, explicit-return or local-initializer mismatches.
+    /// No arena access, formatting or allocation occurs. An overload
     /// failure has no unique comparison: inspect its candidates and call
     /// [`super::OverloadRejection::mismatched_types`] instead. Other variants
     /// return `None`; projection errors inside the pair remain observable.
@@ -94,7 +98,8 @@ impl TyperError {
     /// Borrows retained actual/expected types without classifying the outcome.
     /// Includes every proven mismatch supported by [`Self::mismatched_types`]
     /// and indecisive argument, expected-expression, if/while condition, return
-    /// and local-initializer comparisons. Inspect the error variant and its typed relation cause; an owned
+    /// and local-initializer comparisons. Inspect the error variant and its
+    /// typed relation cause; an owned
     /// view is not proof of a mismatch or conformance. Other variants return
     /// `None`. No store access, allocation, formatting or retry occurs.
     pub fn compared_types(&self) -> Option<&TypeComparisonTypes> {

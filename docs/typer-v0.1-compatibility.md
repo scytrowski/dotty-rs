@@ -3166,7 +3166,8 @@ own comparisons and existing written/formal ordinals. Candidate reasons are
 captured when retained after the overload set fails. Generic inference moves
 an already captured error pair rather than recapturing discarded type slots.
 Assignment-target failures, branch joins and unsupported-conformance errors
-remain outside this getter's subset. An assignment RHS mismatch already uses
+remain outside `mismatched_types()`'s subset. The broader `compared_types()`
+described below includes the six indecisive relation variants. An assignment RHS mismatch already uses
 `ExpectedExpressionTypeMismatch`. Optional legacy descriptions and library
 default messages stay available; formatting is a compiler/LSP decision.
 
@@ -3236,3 +3237,67 @@ mismatch and accepts its repaired source in both file orders: thirty-six checks.
 This verifies source acceptance independently of Rust's typed-error payloads,
 rollback, ownership, range validation and edit tests. No source-language,
 conformance or JVM lowering rule changes in this increment.
+
+### Owned evidence for indecisive conformance checks
+
+`TypeComparisonTypes` is an outcome-neutral alias for `TypeMismatchTypes`, with
+the same Rust identity, fields, projection limits and debug representation.
+`TyperError::compared_types()` and `ReportedTyperError::compared_types()` borrow
+the existing proven-mismatch pairs and pairs retained by these indecisive errors:
+`ApplicationArgumentConformanceUnsupported`,
+`ExpectedExpressionConformanceUnsupported`, `IfConditionConformanceUnsupported`,
+`WhileConditionConformanceUnsupported`, `ReturnExpressionConformanceUnsupported`
+and `LocalValueConformanceUnsupported`. Their `types` field is now required for
+manual construction. Capture it before rollback, never by rereading discarded
+IDs. The existing narrower `mismatched_types()` returns `None` for each one.
+`OverloadRejection::compared_types()` borrows its existing nonconformance pair;
+unsupported/name/arity/bound reasons and whole overload failures do not acquire
+an invented pair. No conformance or candidate-selection rule changes.
+
+The original error ADT and typed `TypeRelationError` cause distinguish an
+undecidable check from a proven mismatch. Independently typed projection failures
+describe evidence quality, not that relation cause. Capturing supported names,
+parameters and nested structures is read-only and independently bounded to
+64 levels and 256 visited nodes per side. Condition/explicit-return adapters
+move the captured pair; bare returns retain `Unit` versus the declared result;
+local `val`/`var` initializers retain the adapted type and annotation. All paths
+capture before their enclosing transaction rolls back. Copied data survives
+arena release and discarded-slot reuse, but symbol/binder IDs remain tied to
+the originating session. Existing successful work and retry behavior remain.
+
+The six codes follow the `typer.<variant_in_snake_case>` spelling, including
+the existing `typer.expected_expression_conformance_unsupported`. The other
+five categories are newly classified. Codes and copied types require no AST.
+Facade reports retain class/member ownership and validate the original expected
+expression, condition, return value/bare return, or local initializer. Missing,
+inconsistent, unpositioned or wrong-source trees do not produce guessed spans.
+The argument variant additionally requires `argument_tree`, an optional exact
+source value link excluding a named-argument wrapper. Written operands use their
+written index in the current argument list, fixing the previous formal ordinal
+for reordered named arguments. The facade validates that link before reporting
+the value range. Extension receiver failures retain `None` and legacy ordinal
+zero; they remain unlocated instead of pointing at the first written operand.
+Callers must preserve the original same-session AST: same-slot foreign IDs cannot
+be authenticated. These indecisive errors do not acquire a call identity.
+
+Unit regressions force transient type-slot reuse, compare canonical parameter
+symbols and polymorphic binders, retry failures, and distinguish unrelated
+same-named classes and parameters. Facade tests check typed causes, codes,
+ownership and exact source sites with original, foreign or absent ASTs. The
+sole-dependency compiler client covers ten expression shapes in both file orders,
+indecisive-to-proven-to-valid signature edits, retained snapshots after arena
+release, failed-local absence and an independent successful call. LSP protocol
+tests cover the same transitions plus provider edits in both URI orders and
+UTF-8/UTF-16 with CRLF, emoji and an accented local name. Presentation remains
+client policy: the fixture uses `Cannot check whether T conforms to Int` and
+later `Expected Int, found Boolean` from ADTs, with a fallback if projection
+fails. Library default messages remain available and no strings are parsed.
+
+A focused Scala 3.9.0 oracle at revision
+`777528f19a58e794c9954a42f433373472ec57f8`, using manifest-verified compiler
+artifacts and the real standard library, rejects each unsupported generic
+comparison and each concrete mismatch and accepts each repair, in both file
+orders: sixty checks. Scala's acceptance classification is independent of
+Rust's explicitly incomplete conformance engine, typed-error payloads,
+rollback, source-range and revision tests. This API increment adds no
+source-language acceptance or JVM lowering rule.

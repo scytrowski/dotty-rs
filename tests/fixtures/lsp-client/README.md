@@ -474,3 +474,22 @@ consumer edits and repairs, plus provider errors, partial repair, changing a
 `Box[2]` parameter to `Box[1]`, declaration hover and a surviving independent
 call. Both URI orders and UTF-8/UTF-16 include CRLF, emoji and an accented local
 name. Formatting and LSP conversion remain test-client responsibilities.
+
+Indecisive argument, expected-expression, condition, return and local-initializer
+checks use `ReportedTyperError::compared_types()` and the outcome-neutral
+`TypeComparisonTypes` alias. The original error ADT and `TypeRelationError`
+distinguish an unavailable check from a proven mismatch. The fixture chooses
+`Cannot check whether T conforms to Int` (or `B` to `A` for the generic field
+annotation regression) without parsing diagnostic strings or resolving old IDs.
+If either type view is unavailable, its presentation fallback is
+`Cannot check this type comparison`. Library default messages remain optional.
+
+The protocol tests change consumer signatures from unsupported generic relations
+to proven mismatches and then valid code. They cover direct, reordered named
+and later-clause operands, expected bodies, conditions, explicit/bare returns
+and local `val`/`var` initializers. Provider signature edits exercise the same
+transition for return and initializer errors while retaining declaration hover
+and an independent call. All checks use both URI orders, UTF-8/UTF-16, CRLF and
+emoji; provider locals include an accented name. Exact codes and ranges follow
+each revision. These tests consume public library data and add no compiler
+conformance rule or production LSP server.

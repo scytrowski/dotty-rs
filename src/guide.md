@@ -2485,8 +2485,9 @@ For `OverloadApplicationNoApplicable`, inspect each candidate's
 [`typer::OverloadRejection::mismatched_types`] instead. The whole error returns
 `None` because it has no unique comparison. Candidate identity and written/formal
 argument indices stay in their existing ADTs. Other rejection variants,
-assignment-target failures, unsupported-conformance errors and branch joins
-return `None`. A supported mismatch can return `Some` even when one side's
+assignment-target failures and branch joins return `None`. An indecisive relation
+returns `None` from `mismatched_types()`; the broader `compared_types()` below
+retains its evidence. A supported mismatch can return `Some` even when one side's
 projection fails. Each side keeps the existing 64-level/256-node projection
 limits; no partial type view is published.
 
@@ -2552,3 +2553,86 @@ owned evidence or code. Keep the original text revision for interpreting ranges.
 The LSP fixture chooses `Expected Boolean, found Int`, `Expected Int, found Unit`
 and local applied-type messages from these views, including after failed bodies
 and provider/consumer edits. No source-language or conformance rule is added.
+
+## Retaining types when conformance cannot be decided
+
+[`TypeComparisonTypes`] is an outcome-neutral alias for [`TypeMismatchTypes`],
+not an additional representation. [`ReportedTyperError::compared_types`] and
+[`typer::TyperError::compared_types`] borrow the same evidence for the proven
+mismatches above and for the six indecisive variants below. Match the original
+ADT and inspect its [`typer::TypeRelationError`] cause to distinguish these
+outcomes. A successfully copied view does not prove a mismatch or conformance;
+a per-side [`SourceTypeError`] describes only the quality of that projection.
+`mismatched_types()` keeps its narrower meaning and returns `None` for every
+indecisive relation. [`typer::OverloadRejection::compared_types`] borrows its
+existing `ArgumentNonConformance` pair; a whole overload failure has no unique
+comparison. No pair is manufactured for other rejection reasons.
+
+| Indecisive error | Code | Validated source site |
+| --- | --- | --- |
+| `ApplicationArgumentConformanceUnsupported` | `typer.application_argument_conformance_unsupported` | Recorded written argument value |
+| `ExpectedExpressionConformanceUnsupported` | `typer.expected_expression_conformance_unsupported` | Expected expression |
+| `IfConditionConformanceUnsupported` | `typer.if_condition_conformance_unsupported` | Condition |
+| `WhileConditionConformanceUnsupported` | `typer.while_condition_conformance_unsupported` | Condition |
+| `ReturnExpressionConformanceUnsupported` | `typer.return_expression_conformance_unsupported` | Value, or the bare `return` tree |
+| `LocalValueConformanceUnsupported` | `typer.local_value_conformance_unsupported` | Local `val` or `var` initializer |
+
+These errors own evidence captured before rollback with the same independent
+64-level/256-node limits per side. Conditions and explicit returns move an
+already captured pair; bare returns compare `Unit` to the declared result;
+initializers retain the adapted type and annotation. No getter rereads arenas,
+allocates, formats, retries or performs a conformance check. Names and structural
+data remain readable after slot reuse or store release. Original symbols and
+binders still refer only to their originating session, even when a discarded
+slot now contains an unrelated value.
+
+All six variants require a `types` field when constructed manually. Use
+`Box::new(TypeComparisonTypes::capture(&store, actual, expected))` before any
+rollback. The argument variant also requires `argument_tree`, identifying the
+exact original value tree (without a named-argument wrapper). Its index is the
+written index in the current argument list, including reordered named operands.
+The facade checks this link against the original call before publishing a span.
+For an extension receiver, `argument_tree` is `None` and the existing ordinal
+zero does not identify a written argument: no location is guessed from it.
+
+Codes and comparisons remain available without a source tree. With a missing,
+unpositioned, inconsistent or wrong-source AST, reports retain the failure but
+omit its range. Callers must preserve the original same-session AST and source
+revision; same-slot IDs from a foreign arena cannot be authenticated. These
+indecisive errors do not acquire a call identity or become proven call failures.
+
+This example keeps both the typed relation cause and a readable comparison
+without treating the unavailable check as a proven mismatch:
+
+```rust
+use dotty::{parse_source, SourceTypeKind, TypeComparisonTypes};
+use dotty::core::{Definitions, Packages, SemanticStore, SourceId};
+use dotty::typer::{SourceTyper, TyperError};
+
+let retained: TypeComparisonTypes = {
+    let mut store = SemanticStore::new();
+    let definitions = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let source = SourceId::from_index(4);
+    let file = parse_source(source, "class A { def bad[T](value: T): Int = value }", Default::default())?
+        .bind(&mut store.names).name("A.scala", &mut store, &mut packages)?
+        .into_classes(&store)?;
+    let method = file.classes()[0].methods().next().ok_or("missing method")?;
+    let mut typer = SourceTyper::new(file.ast(), source, file.index(),
+        &mut store, definitions, &packages);
+    let error = typer.type_method_definition(method.tree).expect_err("relation is unsupported");
+    assert!(matches!(&error, TyperError::ExpectedExpressionConformanceUnsupported { .. }));
+    assert_eq!(error.diagnostic_code(), Some("typer.expected_expression_conformance_unsupported"));
+    assert!(error.mismatched_types().is_none());
+    error.compared_types().ok_or("missing comparison")?.clone()
+};
+assert!(matches!(retained.actual?.kind, SourceTypeKind::TypeParameter { name, .. } if &*name == "T"));
+assert!(matches!(retained.expected?.kind, SourceTypeKind::Named(named) if &*named.name == "Int"));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The LSP fixture chooses `Cannot check whether T conforms to Int` from these
+ADTs, while a later proven mismatch uses `Expected Int, found Boolean`.
+Formatting and projection-failure fallbacks remain client policy. Consumer and
+provider edits refresh the error category and range, and a repaired source
+clears the marker without losing independent successfully typed members.
