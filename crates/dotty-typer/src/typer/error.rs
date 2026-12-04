@@ -2003,12 +2003,15 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
         /// Underlying typed failure; inspect it for the more specific cause.
         error: Box<TypeRelationError>,
+        /// Owned evidence retained before rollback. The original undecided
+        /// relation stays in `error`; a projection failure does not replace it.
+        types: Box<super::TypeComparisonTypes>,
     },
     /// A branch expression type could not be widened for the minimal join.
     IfBranchTypeCannotBeWidened {
@@ -2065,12 +2068,15 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
         /// Underlying typed failure; inspect it for the more specific cause.
         error: Box<TypeRelationError>,
+        /// Owned evidence retained before rollback. The original undecided
+        /// relation stays in `error`; a projection failure does not replace it.
+        types: Box<super::TypeComparisonTypes>,
     },
     /// A while expression references a missing condition or body tree.
     WhileChildTreeOutsideArena {
@@ -2148,12 +2154,15 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
         /// Underlying typed failure; inspect it for the more specific cause.
         error: Box<TypeRelationError>,
+        /// Owned evidence retained before rollback. The original undecided
+        /// relation stays in `error`; a projection failure does not replace it.
+        types: Box<super::TypeComparisonTypes>,
     },
     /// The owner chain used by a return is cyclic or references a missing owner.
     MalformedReturnOwnerChain {
@@ -2867,12 +2876,15 @@ pub enum TyperError {
         source: SourceId,
         /// Zero-based index of the relevant tree in the original untyped source arena.
         tree_index: u32,
-        /// Observed semantic type identity in the caller’s type arena.
+        /// Observed type at failure; rollback can invalidate or reuse this slot.
         actual: TypeId,
-        /// Required semantic type identity in the caller’s type arena.
+        /// Required type at failure, with the same rollback restrictions as `actual`.
         expected: TypeId,
         /// Underlying typed failure; inspect it for the more specific cause.
         error: Box<TypeRelationError>,
+        /// Owned evidence retained before rollback. The original undecided
+        /// relation stays in `error`; a projection failure does not replace it.
+        types: Box<super::TypeComparisonTypes>,
     },
     /// The semantic type is not yet supported by expression widening.
     ExpressionTypeCannotBeWidened {

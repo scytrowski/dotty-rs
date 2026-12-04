@@ -93,14 +93,18 @@ impl TyperError {
 
     /// Borrows retained actual/expected types without classifying the outcome.
     /// Includes every proven mismatch supported by [`Self::mismatched_types`]
-    /// and direct argument/expected-expression comparisons the relation cannot
-    /// decide. Inspect the error variant and its typed relation cause; an owned
+    /// and indecisive argument, expected-expression, if/while condition, return
+    /// and local-initializer comparisons. Inspect the error variant and its typed relation cause; an owned
     /// view is not proof of a mismatch or conformance. Other variants return
     /// `None`. No store access, allocation, formatting or retry occurs.
     pub fn compared_types(&self) -> Option<&TypeComparisonTypes> {
         match self {
             Self::ApplicationArgumentConformanceUnsupported { types, .. }
-            | Self::ExpectedExpressionConformanceUnsupported { types, .. } => Some(types),
+            | Self::ExpectedExpressionConformanceUnsupported { types, .. }
+            | Self::IfConditionConformanceUnsupported { types, .. }
+            | Self::WhileConditionConformanceUnsupported { types, .. }
+            | Self::ReturnExpressionConformanceUnsupported { types, .. }
+            | Self::LocalValueConformanceUnsupported { types, .. } => Some(types),
             _ => self.mismatched_types(),
         }
     }
