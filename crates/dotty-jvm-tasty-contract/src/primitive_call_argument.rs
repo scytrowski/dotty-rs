@@ -24,8 +24,8 @@ pub(super) struct ArgumentAudit<'a> {
 
 impl ArgumentAudit<'_> {
     // The caller charged the root pattern. Charge each descendant before
-    // following it, and flatten only authenticated numeric literals in source order.
-    fn collect_numeric_alternatives(
+    // following it, and flatten only authenticated primitive literals in source order.
+    fn collect_literal_alternatives(
         &mut self,
         pattern: TreeId<Typed>,
         family: dotty_core::TypeId,
@@ -38,8 +38,10 @@ impl ArgumentAudit<'_> {
         let node = self.ast.try_get(pattern).ok_or("stale match alternative")?;
         match &node.kind {
             TreeKind::Literal(literal)
-                if ((family == self.definitions.int
-                    && matches!(literal.value, dotty_core::Constant::Int(_)))
+                if ((family == self.definitions.boolean
+                    && matches!(literal.value, dotty_core::Constant::Boolean(_)))
+                    || (family == self.definitions.int
+                        && matches!(literal.value, dotty_core::Constant::Int(_)))
                     || (family == self.definitions.long
                         && matches!(literal.value, dotty_core::Constant::Long(_)))
                     || (family == self.definitions.float
@@ -60,12 +62,12 @@ impl ArgumentAudit<'_> {
                         return Err("match alternative exceeds the JVM node budget".into());
                     }
                     self.remaining -= 1;
-                    self.collect_numeric_alternatives(child, family, depth + 1, values)?;
+                    self.collect_literal_alternatives(child, family, depth + 1, values)?;
                 }
             }
             _ => {
                 return Err(
-                    "match argument has an invalid or oversized numeric alternative".into(),
+                    "match argument has an invalid or oversized primitive alternative".into(),
                 );
             }
         }
@@ -192,9 +194,12 @@ impl ArgumentAudit<'_> {
                         }
                         vec![literal.value.clone()]
                     }
-                    TreeKind::Alternative(_) if cases.len() + 1 < count => {
+                    TreeKind::Alternative(_)
+                        if cases.len() + 1 < count || pattern.ty == self.definitions.boolean =>
+                    {
                         let mut values = Vec::new();
                         if ![
+                            self.definitions.boolean,
                             self.definitions.int,
                             self.definitions.long,
                             self.definitions.float,
@@ -202,9 +207,9 @@ impl ArgumentAudit<'_> {
                         ]
                         .contains(&pattern.ty)
                         {
-                            return Err("match alternative is not a numeric family".into());
+                            return Err("match alternative is not a primitive family".into());
                         }
-                        self.collect_numeric_alternatives(
+                        self.collect_literal_alternatives(
                             case.pattern,
                             pattern.ty,
                             depth + 2,
@@ -302,8 +307,8 @@ impl ArgumentAudit<'_> {
                     return Err("match argument requires an unguarded exhaustive final case".into());
                 }
             }
-            if count == 1 && cases[0].3.is_none() {
-                return Err("single-case match argument requires a typed wildcard".into());
+            if count == 1 && cases[0].3.is_none() && selector_type != JvmType::Boolean {
+                return Err("single-case match argument requires a typed wildcard or exhaustive Boolean alternatives".into());
             }
             let selector = self.take(matched.selector, &selector_type, pc, depth + 1)?;
             let slot = self.next_local;

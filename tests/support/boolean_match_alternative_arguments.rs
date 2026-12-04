@@ -19,6 +19,27 @@ fn emit(text: &str) -> dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts 
 #[test]
 fn boolean_alternatives_preserve_nested_structure_order_and_guards() {
     use dotty_tasty::tasty::{ALTERNATIVE_TAG, CASEDEF_TAG, RawTree, TastyFile, TermValue};
+    // Keep the exact four historical negative expressions as positive controls.
+    emit(&super::multi_int_match_call_arguments::source(
+        "Int",
+        "flag match {case true | false if other => this.seed;case _ => value}",
+        false,
+        0,
+    ));
+    for expression in [
+        "flag match {case true | false if other => x;case _ => this.seed}",
+        "flag match {case true | false => x}",
+    ] {
+        emit(&super::if_call_arguments::source(
+            "Int", expression, false, 0,
+        ));
+    }
+    emit(&source(
+        "Int",
+        "x match {case true | false if flag => this.seed;case _ => value}",
+        false,
+        0,
+    ));
     let text = source("Int", SIMPLE, false, 0);
     emit(
         &text
