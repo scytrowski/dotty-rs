@@ -173,7 +173,7 @@ pub fn analyze_with_classpath_controlled(
                 .unfinished_lists()
                 .next()
                 .is_some()
-            && !parsed.supports_call_recovery()
+            && !parsed.supports_call_recovery_controlled(control.as_ref())?
         {
             result.problems.extend(
                 parsed
