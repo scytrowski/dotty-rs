@@ -658,6 +658,18 @@ impl Validator<'_, '_> {
             return Err(PickleError::RepeatedExpression { tree: typed });
         }
         match (&source_node.kind, &typed_node.kind) {
+            (TreeKind::Block(source_block), TreeKind::Block(typed_block))
+                if source_block.stats.is_empty() && typed_block.stats.is_empty() =>
+            {
+                self.primitive_call_argument_shape(
+                    source_block.expr,
+                    typed_block.expr,
+                    method,
+                    value_type,
+                    depth + 1,
+                    seen,
+                )
+            }
             (TreeKind::Match(source_match), TreeKind::Match(typed_match))
                 if !source_match.cases.is_empty()
                     && source_match.cases.len() == typed_match.cases.len() =>
@@ -857,8 +869,8 @@ impl Validator<'_, '_> {
                         }
                     }
                     // The parser preserves a case body as an empty-statements
-                    // Block. Admit that wrapper only here, never general blocks
-                    // or declarations in argument positions.
+                    // Block. Charge this wrapper once before descending; the
+                    // general empty-block arm handles any explicit nested block.
                     let source_body = self.source_tree(source_case.body)?;
                     let typed_body = self.plan.typed_ast.try_get(typed_case.body).ok_or(
                         PickleError::InvalidTypedTree {
@@ -1302,11 +1314,13 @@ impl Validator<'_, '_> {
             let conditional = matches!(typed.kind, TreeKind::If(_));
             let ascribed = matches!(typed.kind, TreeKind::Typed(_));
             let matched = matches!(typed.kind, TreeKind::Match(_));
+            let blocked = matches!(typed.kind, TreeKind::Block(_));
             let ty = if matches!(typed.kind, TreeKind::Apply(_))
                 || boolean_not
                 || conditional
                 || ascribed
                 || matched
+                || blocked
             {
                 let expected = signature
                     .params
@@ -1317,7 +1331,7 @@ impl Validator<'_, '_> {
                     })?
                     .ty;
                 if ![p.definitions.int, p.definitions.boolean].contains(&expected)
-                    && !((conditional || ascribed || matched)
+                    && !((conditional || ascribed || matched || blocked)
                         && [
                             p.definitions.long,
                             p.definitions.float,

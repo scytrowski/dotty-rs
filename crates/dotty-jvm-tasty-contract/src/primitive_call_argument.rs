@@ -155,6 +155,17 @@ impl ArgumentAudit<'_> {
             .ast
             .try_get(argument)
             .ok_or("stale primitive argument")?;
+        if let TreeKind::Block(block) = &node.kind {
+            let result = self.ast.try_get(block.expr).ok_or("stale block result")?;
+            if !block.stats.is_empty() || node.ty != result.ty {
+                return Err(
+                    "primitive argument block has statements or a different result type".into(),
+                );
+            }
+            // This genuine empty block adds no instructions or temporary slots.
+            // The child authenticates its category and complete code sequence.
+            return self.take(block.expr, expected, pc, depth + 1);
+        }
         if let TreeKind::Match(matched) = &node.kind {
             let count = matched.cases.len();
             // Bound allocation before following externally supplied case IDs.
