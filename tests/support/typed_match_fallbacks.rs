@@ -362,9 +362,10 @@ fn typed_match_fallbacks_authenticate_children_bindings_limits_and_reject_other_
                 "{pattern}"
             );
         }
-        for expression in [format!(
-            "x match {{case {literal} => this.seed;case _:{selector} if flag => value}}"
-        )] {
+        {
+            let expression = format!(
+                "x match {{case {literal} => this.seed;case _:{selector} if flag => value}}"
+            );
             assert!(
                 dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
                     &source(selector, "Int", &expression, false, 0),
