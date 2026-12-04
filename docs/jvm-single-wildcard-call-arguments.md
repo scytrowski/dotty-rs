@@ -3,6 +3,10 @@
 Base main: `e399106557c80039b7c7e8e57e3c4f57adc4e940`. Reference Scala 3.9.0
 revision `777528f19a58e794c9954a42f433373472ec57f8`, TASTy 28.9.0, JVM major 65.
 
+Current support also admits transparent parentheses around supported primitive
+patterns; see [the parenthesized pattern contract](jvm-parenthesized-match-patterns.md).
+The unparenthesized restriction below records this increment's historical scope.
+
 ## Increments and scope
 
 1. Reproduce the gap: the standalone single wildcard match works, while the

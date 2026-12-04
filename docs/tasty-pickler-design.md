@@ -1,5 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
+Parenthesized primitive patterns in call arguments follow
+[the parenthesized pattern contract](jvm-parenthesized-match-patterns.md).
+
 Single plain wildcard matches in primitive call arguments follow
 [the single wildcard argument contract](jvm-single-wildcard-call-arguments.md).
 
