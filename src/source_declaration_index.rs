@@ -1,5 +1,8 @@
 //! Symbol lookup across the named classes in a source batch.
 
+#[cfg(test)]
+mod cancellation_tests;
+
 use std::{collections::HashMap, fmt};
 
 use crate::core::{SemanticStore, SourceId, SourceSpan, SymbolId, SymbolKind, SymbolOrigin};
@@ -66,17 +69,56 @@ impl SourceDeclarationIndex {
         store: &SemanticStore,
         classes: impl IntoIterator<Item = &'a SourceClass>,
     ) -> Result<Self, SourceDeclarationIndexError> {
+        Self::collect(store, classes, || Ok(()), std::convert::identity)
+    }
+
+    /// Builds the same index as [`Self::from_classes`] with cooperative checks
+    /// before entering the input iterator, before reading each class, between
+    /// declarations and before returning, including on validation failure.
+    /// Cancellation returns [`crate::AnalysisError::Cancelled`], drops the new
+    /// index and leaves the borrowed classes, store and earlier indexes intact.
+    /// Ordinary validation errors retain their original typed payload in
+    /// [`crate::AnalysisError::Failed`]. Retry with the same unchanged inputs,
+    /// a new iterator and a fresh control; input order remains the caller's choice.
+    /// All IDs must belong to this naming session. Iterator callbacks and
+    /// individual allocation/lookup helpers finish between checks; their side
+    /// effects cannot be undone. No latency bound or stable poll count is promised.
+    pub fn from_classes_controlled<'a>(
+        store: &SemanticStore,
+        classes: impl IntoIterator<Item = &'a SourceClass>,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisError<SourceDeclarationIndexError>> {
+        let result = Self::collect(
+            store,
+            classes,
+            || control.check().map_err(crate::AnalysisError::Cancelled),
+            crate::AnalysisError::Failed,
+        );
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        result
+    }
+
+    fn collect<'a, E>(
+        store: &SemanticStore,
+        classes: impl IntoIterator<Item = &'a SourceClass>,
+        mut check: impl FnMut() -> Result<(), E>,
+        error: impl Fn(SourceDeclarationIndexError) -> E,
+    ) -> Result<Self, E> {
         use SourceDeclarationIndexError::{DuplicateDeclaration, InvalidDeclaration};
 
+        check()?;
+        let mut classes = classes.into_iter();
         let mut declarations = HashMap::new();
-        for class in classes {
+        loop {
+            check()?;
+            let Some(class) = classes.next() else { break };
             let id = class.symbol;
             if !store.symbols.contains(id) {
-                return Err(InvalidDeclaration(id));
+                return Err(error(InvalidDeclaration(id)));
             }
             let class_symbol = store.symbols.get(id);
             let SymbolOrigin::Source(source) = class_symbol.origin else {
-                return Err(InvalidDeclaration(id));
+                return Err(error(InvalidDeclaration(id)));
             };
             let members = class.members.iter().map(|member| match member {
                 ClassMember::Field(d) => (d.symbol, SymbolKind::Field),
@@ -94,15 +136,16 @@ impl SourceDeclarationIndex {
             .chain(fields)
             .chain(members)
             {
+                check()?;
                 if !store.symbols.contains(symbol) {
-                    return Err(InvalidDeclaration(symbol));
+                    return Err(error(InvalidDeclaration(symbol)));
                 }
                 let entry = store.symbols.get(symbol);
                 if entry.kind != kind
                     || entry.origin != class_symbol.origin
                     || (kind != SymbolKind::Class && entry.owner != Some(id))
                 {
-                    return Err(InvalidDeclaration(symbol));
+                    return Err(error(InvalidDeclaration(symbol)));
                 }
                 let declaration = SourceDeclaration {
                     source,
@@ -110,7 +153,7 @@ impl SourceDeclarationIndex {
                     kind,
                 };
                 if declarations.insert(symbol, declaration).is_some() {
-                    return Err(DuplicateDeclaration(symbol));
+                    return Err(error(DuplicateDeclaration(symbol)));
                 }
             }
         }

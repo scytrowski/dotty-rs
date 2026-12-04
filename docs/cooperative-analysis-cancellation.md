@@ -107,6 +107,8 @@ Control is cooperative. Blocking resolver IO and caller callbacks must return
 before cancellation can be observed. Source scanning/parsing now have controlled
 entries as well; see [their contract and measurements](source-parsing-cancellation.md).
 Binding and naming now have [controlled preparation entries](source-preparation-cancellation.md).
+Already named files and classes have [controlled collection/index builders](source-indexing-cancellation.md)
+that leave their inputs and old indexes intact on interruption.
 Backend emission, individual naming/remapping/sorting helpers and post-commit
 projection still complete between checks. Caller-provided iterators/callbacks must also return
 before the next check. Cancellation

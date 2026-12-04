@@ -548,6 +548,14 @@ back its transaction; prior named units remain valid. Successful naming commits
 before read-only projection, which completes without another check. Both the
 worker's interruption handling and the existing revision publication guard stay
 necessary. A deterministic worker test derives budgets from the actual file,
-interrupts binding and the final naming check, then publishes only the current
+interrupts binding, the final naming check, declaration indexing and the final
+source-collection check, then publishes only the current
 revision's symbol data. This fixture remains a protocol integration test, not a
 production server shipped as part of the library.
+
+`NamedClassSources::new_controlled` receives the same revision token before
+header/member/body work. Its original validation failures remain typed
+`Problem::Sources` findings; operational interruption aborts that revision.
+Legacy unfinished-call analysis also uses controlled source collections.
+Already named files and prior indexes remain unchanged by interrupted indexing;
+the fixture still discards obsolete sessions and checks revision publication.
