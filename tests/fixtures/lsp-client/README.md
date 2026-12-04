@@ -493,3 +493,19 @@ and an independent call. All checks use both URI orders, UTF-8/UTF-16, CRLF and
 emoji; provider locals include an accented name. Exact codes and ranges follow
 each revision. These tests consume public library data and add no compiler
 conformance rule or production LSP server.
+
+The analysis worker now consumes `AnalysisControl` through the public constructor,
+header/member phase and class-body APIs. Each accepted revision receives a fresh
+shared token. A later edit/close or shutdown cancels earlier work; interrupted
+results never enter diagnostic/navigation publication. Completed old results
+still face the revision check. Individual `$/cancelRequest` notifications affect
+the request only. The client keeps its existing bound of one queued rebuild.
+
+Deterministic worker tests interrupt two analyses and inspect the third revision's
+selected signature. A stdio regression sends rapid provider edits and checks the
+latest parameter name, diagnostic cleanup and definition target in both URI
+orders and UTF-8/UTF-16 with CRLF and emoji. Parser and recovered-call indexing
+have checks around their work; blocking resolver IO and callbacks must return
+before the next cooperative checkpoint. Project scheduling and publication
+remain in this fixture, outside the compiler library. See
+[the cancellation contract and measurements](../../../docs/cooperative-analysis-cancellation.md).

@@ -205,6 +205,8 @@ pub fn type_class_body_with_resolver(
 #[derive(Debug)]
 pub struct ClassBodyCheck {
     /// A complete body, or the errors that prevented it from being fully typed.
+    /// Inside `InterruptedClassBody::partial`, `Err` may be empty: interruption
+    /// withholds a complete body without manufacturing a source error.
     pub body: Result<TypedClassBody, Vec<ClassBodyError>>,
     /// Diagnostics emitted by committed typing operations, with their source file.
     /// Their ranges are byte offsets into that file, in emission order. Match

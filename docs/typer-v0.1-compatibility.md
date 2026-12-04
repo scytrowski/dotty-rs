@@ -3309,3 +3309,30 @@ view. Its verifier accepts only this exact measured diagnostic extension in
 both passes, preserving the original cause, source site, result and all other
 root fields. Negative tests reject changed symbols, names, types, causes,
 results and divergent passes; this does not count as additional typed acceptance.
+
+### Cooperative cancellation of signature and body work
+
+`SourceTyper::controlled` separates `AnalysisError::Cancelled` from the original
+typed language/structural error. Shared control types live in `dotty-core` and
+are re-exported by the facade. Polls cover recursive signature completion,
+source type syntax, expression traversal and transaction entry/commit. Existing
+rollback restores store/resolver state, local/scope caches, warnings and typed
+roots/mappings. Earlier commits remain available. Controlled signature mapping
+publication additionally restores its destination if cancellation follows merge.
+Uncontrolled APIs keep their existing results. The documented internal
+`TyperError::AnalysisCancelled` carrier receives no diagnostic code or source site.
+
+Facade phases retain their waits and failure cache on cancellation. A fresh
+control can continue unready signatures; cancellation never marks a provider
+failed. Interrupted body checks retain earlier members in a typed partial result
+that cannot be used as a complete backend plan. Tests force each observed
+checkpoint, retry with retained work, preserve a cross-file waiter and compare
+fresh/retried class bytes and JVM output. A real classpath loading test verifies
+resolver/store rollback and same-session retry. LSP protocol/worker tests cover
+obsolete revisions and rapid edits in both encodings and URI orders.
+
+These contracts add no source-language acceptance, conformance or emission rule.
+Cooperative checks do not preempt blocking resolver/caller code or promise a
+wall-clock bound. Detailed guarantees, partial-result obligations and measured
+control overhead are recorded in
+[cooperative-analysis-cancellation.md](cooperative-analysis-cancellation.md).

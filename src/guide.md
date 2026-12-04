@@ -9,6 +9,7 @@ general source compiler, compiler session/driver, or source-compilation CLI.
 
 | Task | Public API |
 | --- | --- |
+| Cooperatively stop signature/body work while keeping typed failures separate | [`AnalysisControl`], [`CancellationToken`], [`AnalysisError`], [`typer::SourceTyper::controlled`] |
 | Parse a source and collect typed lexer/parser diagnostics | [`parse_source`], [`DetachedSource::bind`], [`ParsedSource`], [`SyntaxDiagnostic`] |
 | Control scanning and parsing separately | [`lexer::ContextualScanner`], [`parser::parse_compilation_unit`], [`parser::DetachedParse`] |
 | Prepare one bound file and retain typed diagnostics | [`ParsedSource::prepare_classes`], [`ClassPreparation`], [`PreparationDiagnostic`] |
@@ -2636,3 +2637,82 @@ ADTs, while a later proven mismatch uses `Expected Int, found Boolean`.
 Formatting and projection-failure fallbacks remain client policy. Consumer and
 provider edits refresh the error category and range, and a repaired source
 clears the marker without losing independent successfully typed members.
+
+## Cooperatively cancel an obsolete analysis
+
+Share one [`CancellationToken`] through `Arc` for one analysis and call `cancel()`
+when its inputs become obsolete. [`AnalysisControl`] accepts a nonblocking
+custom policy too. Cancellation is monotonic; create a fresh control for retry.
+The caller owns document revisions, scheduling and publication of results.
+
+[`ClassHeaderPhase::begin`] separates phase creation from cancellable constructor
+preparation. [`ClassHeaderPhase::prepare_constructors_controlled`] and the two
+phases' `complete_all_controlled` methods return [`AnalysisCancelled`] while
+retaining the phase. Individual `attempt_controlled` methods distinguish
+[`AnalysisError::Cancelled`] from a borrowed original failure. A cancelled attempt
+restores its transaction without entering a failure cache or marking a provider
+failed. Existing waits and earlier commits remain valid. Repeating with a fresh
+control revisits unready roots and released waiters in input order.
+
+```rust
+use std::sync::Arc;
+use dotty::{parse_source, AnalysisCancelled, CancellationToken, CheckedClassBodies,
+    ClassHeaderBindings, ClassHeaderPhase, MemberSignaturePhase, NamedClassSources};
+use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
+let mut store = SemanticStore::new();
+let defs = Definitions::bootstrap(&mut store);
+let mut packages = Packages::new();
+let file = parse_source(SourceId::from_index(1),
+    "class C { def value(): Int = 40 }", Default::default())?
+    .bind(&mut store.names).name("C.scala", &mut store, &mut packages)?
+    .into_classes(&store)?;
+let sources = NamedClassSources::new([&file], &store)?;
+let mut arena = AstArena::new();
+let mut bindings = ClassHeaderBindings::default();
+let token = Arc::new(CancellationToken::new());
+let mut headers = ClassHeaderPhase::begin(&sources, &mut store, defs,
+    &packages, &mut arena, &mut bindings);
+headers.prepare_constructors_controlled(NoResolver, token.clone())?;
+headers.complete_all_controlled(token.clone())?;
+let selection = sources.member_signatures(headers.finish().ready, &store)?;
+let mut signatures = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+token.cancel();
+assert_eq!(signatures.complete_all_controlled(NoResolver, token), Err(AnalysisCancelled));
+let retry = Arc::new(CancellationToken::new());
+signatures.complete_all_controlled(NoResolver, retry.clone())?;
+let (report, work) = signatures.finish_with_body_work();
+assert!(report.failures.is_empty());
+let check = work.check_controlled(file.classes()[0].symbol, &mut store,
+    defs, &packages, &mut arena, NoResolver, retry)?;
+let (body, report) = check.into_parts();
+assert!(report.errors.is_empty());
+let mut bodies = CheckedClassBodies::default();
+bodies.record(body)?;
+assert!(bodies.complete(file.classes()[0].symbol).is_ok());
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+[`ClassBodyWork::check_controlled`] returns [`InterruptedClassBody`] on
+interruption. Its boxed `partial` retains earlier committed members, warnings
+and ordinary errors, while the interrupted member rolls back. Its mappings
+refer to the supplied arena, which is returned on every outcome. This partial
+result cannot supply a complete body for backend planning. A new class check
+starts a new body pass and may allocate new local/typed identities; keep one
+selected result per class rather than mixing mappings from two passes.
+
+Lower-level clients can wrap a [`typer::SourceTyper`] with `controlled`.
+Operations return `AnalysisError::Cancelled` or `AnalysisError::Failed` with the
+original typer ADT. They restore store/resolver state, diagnostics, local state
+and typed bindings for an interrupted transaction. Read committed state through
+`state()`, or use `into_uncontrolled()` to install a fresh control for retry.
+All IDs keep their original session/arena obligations.
+
+Checkpoints cover recursive signature work, type syntax, expression traversal
+and transaction entry/commit. Controlled signature publication snapshots its
+binding destination and restores it even when cancellation is observed after
+merging; the ordinary API keeps its existing publication path. Checks cannot
+preempt a blocking resolver or caller callback and provide no wall-clock
+deadline or stable poll count. The LSP fixture also checks between source files
+and around recovered-call indexing. Parser internals and backend emission are
+separate operations. No incremental invalidation or cross-session identity is
+implied by cancellation support.
