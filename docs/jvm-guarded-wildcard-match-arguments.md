@@ -109,3 +109,7 @@ producer receipts and original artifact hashes match their recorded expectations
 The later [Boolean literal alternative increment](jvm-boolean-match-alternative-arguments.md)
 adds Boolean alternatives in argument positions; earlier Boolean-alternative
 exclusions above record this document's original sprint scope.
+
+The later [single plain wildcard increment](jvm-single-wildcard-call-arguments.md)
+adds a sole `case _ => body` in primitive argument matches; earlier lone-wildcard
+exclusions above record this document's original sprint scope.

@@ -991,8 +991,15 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// a single exhaustive case. The selector still evaluates/stores once; proved
 /// closing alternatives add no pattern comparisons or match-branch frames. Numeric
 /// alternatives retain their final-fallback rule.
+/// A single unguarded plain wildcard also works for the five primitive selector
+/// families. Its original IDENT pattern, canonical type and genuine bindings are
+/// authenticated; no TYPED wrapper or binder is manufactured. The selector still
+/// evaluates/stores once, preserving exceptions and argument order even when
+/// unused. The match adds no test, conversion or branch frame; its children keep
+/// their own control flow/frames. Parenthesized plain patterns and guarded sole
+/// cases remain excluded.
 /// Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded final
-/// cases, qualified/aliased types and a lone plain wildcard remain excluded;
+/// cases and qualified/aliased types remain excluded;
 /// other patterns and selector families retain their restrictions.
 /// Preserve
 /// actual order and distinct source/typed

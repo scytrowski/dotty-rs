@@ -398,8 +398,19 @@ alternative adds no pattern comparison, and a sole exhaustive alternative needs
 no branch frames of its own; the audit uses its actual stack peak. Numeric alternatives keep
 their final-fallback requirement. See the Boolean alternative argument contract.
 
+A single unguarded plain wildcard also works: `selector match { case _ => value }`.
+Authenticate its exact canonical Int/Boolean/Long/Float/Double pattern type and
+original source/typed bindings. Evaluate and store the selector once even when
+unused, preserving exceptions and argument order before the callee invocation.
+It adds no pattern test, conversion or match-branch frame; composed selectors and
+bodies keep their own control flow/frames. The actual stack peak, one/two-slot
+temporary and sibling-slot reuse match the existing same-family typed case. TASTy
+keeps the original IDENT wildcard, with no manufactured TYPED wrapper or binder.
+Parenthesized plain patterns and guarded sole/final cases remain excluded. See
+the single wildcard argument contract in the repository docs.
+
 Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded
-final cases, qualified/aliased types and a lone plain wildcard remain excluded.
+final cases and qualified/aliased types remain excluded.
 See the guarded typed/wildcard match argument contracts in the repository docs.
 
 Literal values and singleton types are authenticated against the original source,

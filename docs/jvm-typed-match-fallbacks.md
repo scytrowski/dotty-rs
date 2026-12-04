@@ -86,3 +86,7 @@ producer receipts and original artifact hashes match their recorded expectations
 
 Guarded same-family typed prefixes and ordered Boolean case composition were
 subsequently added by the [guarded typed match contract](jvm-guarded-typed-match-arguments.md).
+
+The later [single plain wildcard increment](jvm-single-wildcard-call-arguments.md)
+adds a sole `case _ => body` in primitive argument matches; earlier lone-wildcard
+exclusions above record this document's original sprint scope.
