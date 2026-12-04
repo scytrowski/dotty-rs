@@ -1202,15 +1202,20 @@ mod tests {
     }
     #[test]
     fn guarded_typed_prefix_audit_uses_no_literal_comparison_and_reuses_slots() {
-        guard_only_prefix_audit(false);
+        irrefutable_pattern_audit(false, false);
     }
 
     #[test]
     fn guarded_plain_wildcard_audit_uses_no_comparison_and_reuses_slots() {
-        guard_only_prefix_audit(true);
+        irrefutable_pattern_audit(true, false);
     }
 
-    fn guard_only_prefix_audit(plain: bool) {
+    #[test]
+    fn single_plain_wildcard_audit_preserves_selector_stack_peak_and_reuses_slots() {
+        irrefutable_pattern_audit(true, true);
+    }
+
+    fn irrefutable_pattern_audit(plain: bool, single: bool) {
         use dotty_core::ast::{CaseDef, Ident, Literal, Match, Tree, TypeTree, TypedExpr};
         use dotty_core::names::{Name, Namespace};
         for (constant, kind, selector_opcode, store_opcode, width) in [
@@ -1307,42 +1312,49 @@ mod tests {
                 position: None,
                 ty: family,
             });
-            let cases = [(pattern, Some(guard), first), (fallback, None, last)].map(
-                |(pattern, guard, body)| {
-                    ast.alloc(Tree {
-                        kind: TreeKind::CaseDef(CaseDef {
-                            pattern,
-                            guard,
-                            body,
-                        }),
-                        position: None,
-                        ty: definitions.int,
-                    })
-                },
-            );
+            let cases = if single {
+                vec![(pattern, None, last)]
+            } else {
+                vec![(pattern, Some(guard), first), (fallback, None, last)]
+            }
+            .into_iter()
+            .map(|(pattern, guard, body)| {
+                ast.alloc(Tree {
+                    kind: TreeKind::CaseDef(CaseDef {
+                        pattern,
+                        guard,
+                        body,
+                    }),
+                    position: None,
+                    ty: definitions.int,
+                })
+            })
+            .collect();
             let matched = ast.alloc(Tree {
-                kind: TreeKind::Match(Match {
-                    selector,
-                    cases: cases.to_vec(),
-                }),
+                kind: TreeKind::Match(Match { selector, cases }),
                 position: None,
                 ty: definitions.int,
             });
             let pool = ConstantPool::from_entries(vec![]);
-            let code = [
-                selector_opcode,
-                store_opcode,
-                0x03,
-                0x99,
-                0,
-                7,
-                0x04,
-                0xa7,
-                0,
-                4,
-                0x03,
-            ]
-            .repeat(2);
+            let code = if single {
+                vec![selector_opcode, store_opcode, 0x03]
+            } else {
+                vec![
+                    selector_opcode,
+                    store_opcode,
+                    0x03,
+                    0x99,
+                    0,
+                    7,
+                    0x04,
+                    0xa7,
+                    0,
+                    4,
+                    0x03,
+                ]
+            };
+            let step = code.len();
+            let code = code.repeat(2);
             let before = store.checkpoint();
             let mut audit = ArgumentAudit {
                 pool: &pool,
@@ -1359,7 +1371,7 @@ mod tests {
                 max_locals: 1,
             };
             let mut pc = 0;
-            for expected in [11, 22] {
+            for expected in [step, 2 * step] {
                 assert_eq!(audit.take(matched, &JvmType::Int, &mut pc, 0), Ok(width));
                 assert_eq!(pc, expected);
                 assert_eq!(audit.next_local, 1);

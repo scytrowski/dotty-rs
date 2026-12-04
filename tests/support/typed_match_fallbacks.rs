@@ -112,6 +112,20 @@ fn typed_match_fallbacks_compose_and_preserve_existing_prefix_code_and_frames() 
 
 #[test]
 fn single_typed_fallbacks_have_exact_slots_code_bounds_and_no_type_test_or_frames() {
+    authenticate_single_case_code(
+        |selector| format!("x match {{case _:{selector} => value}}"),
+        SOURCE_ID,
+        "TypedMatchFallbacks.scala",
+    );
+}
+
+// A plain and a same-family typed irrefutable case share the same JVM sequence.
+// Keep independent expectations while testing each original source/TASTy shape.
+pub(super) fn authenticate_single_case_code(
+    expression: impl Fn(&str) -> String,
+    source_id: SourceId,
+    file_name: &str,
+) {
     use dotty::classfile::{Attribute, ClassFile, Reader};
     use dotty_classfile::constant_pool::{ConstantPoolEntry, ConstantPoolIndex};
     use dotty_jvm_tasty_contract::*;
@@ -125,14 +139,13 @@ fn single_typed_fallbacks_have_exact_slots_code_bounds_and_no_type_test_or_frame
     ] {
         for (ty, descriptor, width) in super::if_call_arguments::TYPES {
             for injected in [false, true] {
-                let text = source(
-                    selector,
-                    ty,
-                    &format!("x match {{case _:{selector} => value}}"),
-                    injected,
-                    0,
+                let text = source(selector, ty, &expression(selector), injected, 0);
+                let artifacts = super::binary_sibling_calls::owned_artifacts(
+                    &dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+                        &text, file_name, source_id,
+                    )
+                    .unwrap(),
                 );
-                let artifacts = super::binary_sibling_calls::owned_artifacts(&emit(&text));
                 let bytes = &artifacts.classfiles[1].classfile_bytes;
                 let file = ClassFile::decode(&mut Reader::new(bytes)).unwrap();
                 let method = file
@@ -226,8 +239,8 @@ fn single_typed_fallbacks_have_exact_slots_code_bounds_and_no_type_test_or_frame
                 let offset = code.code.as_ptr() as usize - bytes.as_ptr() as usize;
                 dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan(
                     &text,
-                    "TypedMatchFallbacks.scala",
-                    SOURCE_ID,
+                    file_name,
+                    source_id,
                     |batch| {
                         let plans: Vec<_> = batch.classes.iter().map(|p| p.tasty_plan).collect();
                         let proof = validate_jvm_tasty_batch(batch.jvm_unit, &plans).unwrap();
@@ -258,7 +271,7 @@ fn single_typed_fallbacks_have_exact_slots_code_bounds_and_no_type_test_or_frame
             }
         }
     }
-    println!("Rejected {corruptions} single typed-fallback byte/bound corruptions");
+    println!("Rejected {corruptions} single irrefutable-case byte/bound corruptions");
 }
 
 #[test]
