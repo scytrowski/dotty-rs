@@ -146,9 +146,13 @@ fn found(
         |tree| {
             result.insert(tree);
         },
-    );
+        || Some(()),
+    )
+    .unwrap();
     result
 }
+
+mod cancellation;
 
 #[test]
 fn ownership_keeps_targets_found_before_malformed_nodes_or_exhausted_work() {

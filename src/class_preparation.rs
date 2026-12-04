@@ -113,8 +113,9 @@ pub enum ClassPreparation {
 
 impl ParsedSource<SyntaxDiagnostic> {
     /// Prepares bounded recovered calls with the naming cancellation contract
-    /// of [`Self::prepare_classes_controlled`]. Recovery classification and
-    /// post-commit class projection/recovery-record construction run to
+    /// of [`Self::prepare_classes_controlled`]. Recovery classification checks
+    /// control before naming, leaving the store unchanged on interruption.
+    /// Post-commit class projection/recovery-record construction runs to
     /// completion between checks. Original syntax findings remain typed and in
     /// phase order on normal rejection; interruption returns no findings/view.
     pub fn prepare_classes_recovering_calls_controlled(
@@ -155,7 +156,11 @@ impl ParsedSource<SyntaxDiagnostic> {
         if self.diagnostics.is_empty() {
             return self.prepare_with_control(filename, store, packages, control);
         }
-        let Some(recovery) = self.call_body_recovery() else {
+        let recovery = match control {
+            Some(control) => self.call_body_recovery_controlled(control)?,
+            None => self.call_body_recovery(),
+        };
+        let Some(recovery) = recovery else {
             return self.prepare_with_control(filename, store, packages, control);
         };
         let source = self.syntax.call_names.source();

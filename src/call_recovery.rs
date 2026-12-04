@@ -38,27 +38,79 @@ impl ParsedSource<SyntaxDiagnostic> {
         !self.diagnostics.is_empty() && self.call_body_recovery().is_some()
     }
 
+    /// Checks the same bounded admission as [`Self::supports_call_recovery`]
+    /// with cooperative control through diagnostic provenance, call-list and
+    /// method ownership traversal. `Ok(false)` is an ordinary ineligible parse;
+    /// interruption is [`crate::AnalysisCancelled`], never a syntax finding.
+    /// Checks include entry and final classification, even for empty/ineligible
+    /// input. This borrows the original bound parse read-only, leaves all trees,
+    /// metadata and diagnostic payloads intact, and performs no naming or typing.
+    /// Retry this same unmodified parse with a fresh control. Sorting, allocation
+    /// and individual equality helpers finish between checks; no stable poll count
+    /// or latency bound is promised. The 64-level/4096-node body limits remain.
+    pub fn supports_call_recovery_controlled(
+        &self,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<bool, crate::AnalysisCancelled> {
+        control.check()?;
+        if self.diagnostics.is_empty() {
+            control.check()?;
+            return Ok(false);
+        }
+        self.call_body_recovery_controlled(control)
+            .map(|result| result.is_some())
+    }
+
     pub(crate) fn call_body_recovery(&self) -> Option<Vec<BodyRecovery>> {
+        self.classify(|| Some(()))
+    }
+
+    pub(crate) fn call_body_recovery_controlled(
+        &self,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Option<Vec<BodyRecovery>>, crate::AnalysisCancelled> {
+        control.check()?;
+        let mut cancelled = false;
+        let result = self.classify(|| match control.check() {
+            Ok(()) => Some(()),
+            Err(_) => {
+                cancelled = true;
+                None
+            }
+        });
+        if cancelled {
+            return Err(crate::AnalysisCancelled);
+        }
+        control.check()?;
+        Ok(result)
+    }
+
+    fn classify(&self, mut check: impl FnMut() -> Option<()>) -> Option<Vec<BodyRecovery>> {
+        check()?;
         let parser = &self.syntax;
-        if self.diagnostics.len() != parser.diagnostics.len()
-            || self
-                .diagnostics
-                .iter()
-                .any(|d| !matches!(d, SyntaxDiagnostic::Parser(_)))
-        {
+        if self.diagnostics.len() != parser.diagnostics.len() {
             return None;
+        }
+        for diagnostic in &self.diagnostics {
+            check()?;
+            if !matches!(diagnostic, SyntaxDiagnostic::Parser(_)) {
+                return None;
+            }
         }
         // Binding preserves the parser's list; the facade sorts its combined
         // findings by span. Compare multisets without changing provenance indices.
-        let mut original: Vec<_> = parser.diagnostics.iter().collect();
+        let mut original = Vec::new();
+        for diagnostic in &parser.diagnostics {
+            check()?;
+            original.push(diagnostic);
+        }
         original.sort_by_key(|d| d.span().start());
-        if !self
-            .diagnostics
-            .iter()
-            .zip(original)
-            .all(|(a, b)| matches!(a, SyntaxDiagnostic::Parser(d) if d==b))
-        {
-            return None;
+        check()?;
+        for (a, b) in self.diagnostics.iter().zip(original) {
+            check()?;
+            if !matches!(a, SyntaxDiagnostic::Parser(d) if d==b) {
+                return None;
+            }
         }
         let source = parser.call_names.source();
         // Index provenance once. First-list precedence matches recovery_owner;
@@ -66,10 +118,12 @@ impl ParsedSource<SyntaxDiagnostic> {
         let mut diagnostic_owners = vec![None; parser.diagnostics.len()];
         let mut unfinished = HashSet::new();
         for list in parser.call_arguments.iter() {
+            check()?;
             if list.unfinished == Some(list.application) {
                 unfinished.insert(list.application);
             }
             for &diagnostic in &list.recovery_diagnostics {
+                check()?;
                 if let Some(owner) = diagnostic_owners.get_mut(diagnostic) {
                     owner.get_or_insert(list.application);
                 }
@@ -77,6 +131,7 @@ impl ParsedSource<SyntaxDiagnostic> {
         }
         let mut targets = HashSet::new();
         for owner in &diagnostic_owners {
+            check()?;
             let application = (*owner)?;
             if !unfinished.contains(&application) {
                 return None;
@@ -86,17 +141,19 @@ impl ParsedSource<SyntaxDiagnostic> {
         if targets.is_empty() {
             return Some(Vec::new());
         }
-        let members: HashSet<_> = parser
-            .ast
-            .iter()
-            .filter_map(|(_, node)| match &node.kind {
-                TreeKind::Template(t) => Some(t.body.iter().copied()),
-                _ => None,
-            })
-            .flatten()
-            .collect();
+        let mut members = HashSet::new();
+        for (_, node) in parser.ast.iter() {
+            check()?;
+            if let TreeKind::Template(template) = &node.kind {
+                for &member in &template.body {
+                    check()?;
+                    members.insert(member);
+                }
+            }
+        }
         let mut owners = HashMap::new();
         for (method, node) in parser.ast.iter() {
+            check()?;
             let TreeKind::DefDef(def) = &node.kind else {
                 continue;
             };
@@ -104,16 +161,24 @@ impl ParsedSource<SyntaxDiagnostic> {
                 continue;
             }
             let Some(rhs) = def.rhs else { continue };
-            visit_targets(&parser.ast, source, rhs, &targets, |application| {
-                owners
-                    .entry(application)
-                    .and_modify(|owner| *owner = None)
-                    .or_insert(Some(method));
-            });
+            visit_targets(
+                &parser.ast,
+                source,
+                rhs,
+                &targets,
+                |application| {
+                    owners
+                        .entry(application)
+                        .and_modify(|owner| *owner = None)
+                        .or_insert(Some(method));
+                },
+                &mut check,
+            )?;
         }
         let mut methods = HashMap::new();
         let mut applications_seen = HashSet::new();
         for (i, owner) in diagnostic_owners.into_iter().enumerate() {
+            check()?;
             let application = owner?;
             let method = (*owners.get(&application)?)?;
             let entry = methods.entry(method).or_insert_with(|| BodyRecovery {
@@ -126,7 +191,11 @@ impl ParsedSource<SyntaxDiagnostic> {
             }
             entry.diagnostics.push(i);
         }
-        let mut result: Vec<_> = methods.into_values().collect();
+        let mut result = Vec::new();
+        for body in methods.into_values() {
+            check()?;
+            result.push(body);
+        }
         result.sort_by_key(|r| {
             parser
                 .ast
@@ -138,9 +207,11 @@ impl ParsedSource<SyntaxDiagnostic> {
                 .start()
         });
         for body in &mut result {
+            check()?;
             body.applications
                 .sort_by_key(|&id| parser.ast.get(id).position.unwrap().span().range().start());
         }
+        check()?;
         Some(result)
     }
 }
@@ -155,49 +226,53 @@ fn visit_targets(
     root: TreeId<Untyped>,
     targets: &HashSet<TreeId<Untyped>>,
     mut found: impl FnMut(TreeId<Untyped>),
-) {
+    mut check: impl FnMut() -> Option<()>,
+) -> Option<()> {
     let mut work = vec![(root, 0)];
     let mut visited = HashSet::new();
     while let Some((tree, depth)) = work.pop() {
+        check()?;
         if depth > 64 || visited.len() == 4096 {
-            return;
+            return Some(());
         }
         if !visited.insert(tree) {
             continue;
         }
         let Some(node) = arena.try_get(tree) else {
-            return;
+            return Some(());
         };
         if node.position.is_none_or(|p| p.source() != source) {
-            return;
+            return Some(());
         }
         if targets.contains(&tree) {
             found(tree);
         }
         let mut exhausted = false;
         let mut add = |tree| {
+            check()?;
             if work.len() < 4096 {
                 work.push((tree, depth + 1));
             } else {
                 exhausted = true;
             }
+            Some(())
         };
         match &node.kind {
             TreeKind::Apply(a) => {
-                add(a.function);
+                add(a.function)?;
                 for &a in &a.args {
-                    add(a);
+                    add(a)?;
                 }
             }
-            TreeKind::TypeApply(a) => add(a.function),
-            TreeKind::Select(s) => add(s.qualifier),
-            TreeKind::NamedArg(a) => add(a.arg),
-            TreeKind::PhaseSpecific(UntypedNode::Parens(p)) => add(p.inner),
+            TreeKind::TypeApply(a) => add(a.function)?,
+            TreeKind::Select(s) => add(s.qualifier)?,
+            TreeKind::NamedArg(a) => add(a.arg)?,
+            TreeKind::PhaseSpecific(UntypedNode::Parens(p)) => add(p.inner)?,
             TreeKind::Block(b) => {
                 for &s in &b.stats {
-                    add(s);
+                    add(s)?;
                 }
-                add(b.expr);
+                add(b.expr)?;
             }
             TreeKind::ValDef(v)
                 if matches!(
@@ -206,15 +281,16 @@ fn visit_targets(
                 ) =>
             {
                 if let Some(rhs) = v.rhs {
-                    add(rhs);
+                    add(rhs)?;
                 }
             }
             _ => {}
         }
         if exhausted {
-            return;
+            return Some(());
         }
     }
+    Some(())
 }
 
 #[cfg(test)]
