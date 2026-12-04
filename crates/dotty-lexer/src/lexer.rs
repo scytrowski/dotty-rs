@@ -115,6 +115,7 @@ impl<'source> RawLexer<'source> {
         self
     }
 
+    #[inline]
     fn poll_cancellation(&self, force: bool) -> Result<(), RawLexerError> {
         self.analysis_control.as_ref().map_or(Ok(()), |control| {
             control.check(self.cursor.position(), force)
@@ -129,21 +130,25 @@ impl<'source> RawLexer<'source> {
     /// Emits the next raw token or trivia item.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<RawItem>, RawLexerError> {
+        if self.analysis_control.is_none() {
+            return self.next_item();
+        }
         self.poll_cancellation(true)?;
-        let result = (|| {
-            if let Some(item) = self.pending.take() {
-                return Ok(Some(item));
-            }
-
-            match self.modes.last().cloned() {
-                Some(LexMode::Normal) => self.next_normal(),
-                Some(LexMode::InterpolatedString(_)) => self.next_string_part(),
-                Some(LexMode::InterpolationExpression { .. }) => self.next_expression(),
-                Some(LexMode::SimpleSplice) => self.next_simple_splice(),
-                None => Ok(None),
-            }
-        })();
+        let result = self.next_item();
         self.poll_cancellation(true).and(result)
+    }
+
+    fn next_item(&mut self) -> Result<Option<RawItem>, RawLexerError> {
+        if let Some(item) = self.pending.take() {
+            return Ok(Some(item));
+        }
+        match self.modes.last().cloned() {
+            Some(LexMode::Normal) => self.next_normal(),
+            Some(LexMode::InterpolatedString(_)) => self.next_string_part(),
+            Some(LexMode::InterpolationExpression { .. }) => self.next_expression(),
+            Some(LexMode::SimpleSplice) => self.next_simple_splice(),
+            None => Ok(None),
+        }
     }
 
     fn next_normal(&mut self) -> Result<Option<RawItem>, RawLexerError> {
