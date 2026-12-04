@@ -1343,6 +1343,112 @@ mod cancellation_tests {
     }
 
     #[test]
+    fn worker_discards_revisions_interrupted_during_binding_and_final_naming_commit() {
+        let text = format!(
+            "class C {{ {} }}",
+            (0..64)
+                .map(|i| format!("def old{i}(x: Int): Int = x; "))
+                .collect::<String>()
+        );
+        let probe = Arc::new(Budget {
+            allowed: usize::MAX,
+            calls: AtomicUsize::new(0),
+        });
+        let mut store = dotty::core::SemanticStore::new();
+        dotty::core::Definitions::bootstrap(&mut store);
+        let parsed = dotty::parse_source_controlled(
+            dotty::core::SourceId::from_index(0),
+            &text,
+            Default::default(),
+            probe.clone(),
+        )
+        .unwrap();
+        let parse_count = probe.calls.load(Ordering::Relaxed);
+        let parsed = parsed
+            .bind_controlled(&mut store.names, probe.as_ref())
+            .unwrap();
+        let bound_count = probe.calls.load(Ordering::Relaxed);
+        let dotty::ClassPreparation::Prepared { diagnostics, .. } = parsed
+            .prepare_classes_recovering_calls_controlled(
+                "C.scala",
+                &mut store,
+                &mut dotty::core::Packages::new(),
+                probe.as_ref(),
+            )
+            .unwrap()
+        else {
+            panic!("the checkpoint probe must prepare a complete class")
+        };
+        assert!(diagnostics.is_empty());
+        let named_count = probe.calls.load(Ordering::Relaxed);
+        assert!(parse_count < bound_count && bound_count < named_count);
+        let old: Documents = [(
+            "file:///C.scala".into(),
+            Document {
+                version: 1,
+                text: Arc::new(DocumentText::new(text).unwrap()),
+            },
+        )]
+        .into();
+        let latest: Documents = [(
+            "file:///C.scala".into(),
+            Document {
+                version: 3,
+                text: Arc::new(
+                    DocumentText::new("class C { def current(): Int = 40 }".into()).unwrap(),
+                ),
+            },
+        )]
+        .into();
+        let (send, jobs) = unbounded();
+        let (done, completed) = unbounded();
+        let handle = thread::spawn(move || worker(jobs, done, None));
+        let budgets: Vec<_> = [
+            2 + parse_count + (bound_count - parse_count) / 2,
+            2 + named_count - 1,
+        ]
+        .into_iter()
+        .map(|allowed| {
+            Arc::new(Budget {
+                allowed,
+                calls: AtomicUsize::new(0),
+            })
+        })
+        .collect();
+        // Two checks precede the first parse in analyze_with_classpath_controlled.
+        // Derived budgets stop within binding and at naming's final check.
+        for (i, budget) in budgets.iter().enumerate() {
+            send.send((
+                i as u64 + 1,
+                old.clone(),
+                budget.clone() as Arc<dyn AnalysisControl>,
+            ))
+            .unwrap();
+        }
+        send.send((
+            3,
+            latest,
+            Arc::new(dotty::CancellationToken::new()) as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        drop(send);
+        handle.join().unwrap();
+        assert!(
+            budgets
+                .iter()
+                .all(|b| b.calls.load(Ordering::Relaxed) > b.allowed)
+        );
+        let results: Vec<_> = completed.try_iter().collect();
+        let [(3, current)] = &results[..] else {
+            panic!("interrupted preparation must never publish")
+        };
+        assert!(current.files.values().all(|f| f.problems.is_empty()));
+        let source = current.source("file:///C.scala").unwrap();
+        let info = current.members.symbol_info_at(source, 14).unwrap();
+        assert_eq!(&*info.1.name, "current");
+    }
+
+    #[test]
     fn accepted_document_changes_cancel_active_analysis_but_ignored_versions_do_not() {
         let mut ws = Workspace::default();
         let enc = PositionEncoding::Utf16;

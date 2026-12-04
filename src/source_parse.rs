@@ -107,6 +107,41 @@ pub fn parse_source_controlled(
 }
 
 impl DetachedSource {
+    /// Binds syntax and typed reports with cooperative control. Checks run
+    /// while binding names and wrapping reports, and before returning after
+    /// stable diagnostic sorting. Each remapping/allocation/sort helper runs
+    /// to completion between checks; no latency bound is promised.
+    /// On cancellation this input and all partial reports are dropped. Already
+    /// interned spellings remain valid, as in
+    /// [`DetachedParse::into_session_controlled`]. No symbols are entered.
+    /// Reparse the original text to retry with a fresh control; bind completed
+    /// files in stable input order in the same session used for naming.
+    pub fn bind_controlled(
+        self,
+        names: &mut NameInterner,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<ParsedSource<SyntaxDiagnostic>, crate::AnalysisCancelled> {
+        let syntax = self.syntax.into_session_controlled(names, control)?;
+        let mut diagnostics = Vec::new();
+        for diagnostic in self.lexer_diagnostics {
+            control.check()?;
+            diagnostics.push(SyntaxDiagnostic::Lexer {
+                source: self.source,
+                diagnostic,
+            });
+        }
+        for diagnostic in &syntax.diagnostics {
+            control.check()?;
+            diagnostics.push(SyntaxDiagnostic::Parser(diagnostic.clone()));
+        }
+        diagnostics.sort_by_key(|d| d.location().span().range().start());
+        control.check()?;
+        Ok(ParsedSource {
+            syntax,
+            diagnostics,
+        })
+    }
+
     /// Binds syntax and structured diagnostics without formatting messages.
     /// Bind files in input order for reproducible name IDs.
     pub fn bind(self, names: &mut NameInterner) -> ParsedSource<SyntaxDiagnostic> {
@@ -146,6 +181,10 @@ impl DetachedSource {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "source_parse/binding_tests.rs"]
+mod binding_tests;
 
 #[cfg(test)]
 mod tests {

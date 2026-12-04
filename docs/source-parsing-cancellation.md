@@ -30,8 +30,9 @@ the last real consumed end. This preserves spans cached by grammar productions.
 All trees, diagnostics and local names from that unwind are discarded.
 
 Lookahead/feedback, line-index creation, allocation/copying, final sorting and
-later name binding run to completion between checks. Per-file naming, backend
-emission and blocking caller/resolver operations have their existing boundaries.
+individual name-remapping helpers run to completion between checks. Binding and
+naming now have separate [controlled preparation entries](source-preparation-cancellation.md).
+Backend emission and blocking caller/resolver operations retain their existing boundaries.
 There is no stable check count, preemption or wall-clock cancellation deadline.
 Cancellation does not implement incremental invalidation or cross-session ID
 identity. Worker-local parsing can run in parallel; the session owner still

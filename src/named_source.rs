@@ -54,6 +54,38 @@ impl std::error::Error for NameSourceError {
 }
 
 impl ParsedSource<SyntaxDiagnostic> {
+    /// Names this bound file with cooperative control and typed failures.
+    /// Cancellation returns `AnalysisError::Cancelled` and restores the naming
+    /// transaction, preserving earlier units and all interned names. Other
+    /// errors are `AnalysisError::Failed` with the original [`NameSourceError`].
+    /// This consumes the parse on every outcome; reparse/rebind to retry in the
+    /// same session with a fresh control. All IDs, store and packages must belong
+    /// to the binding session. The last check precedes naming commit; a later
+    /// cancellation does not undo a successful result. Projection is separate.
+    /// See [`crate::namer::name_compilation_unit_with_diagnostics_controlled`]
+    /// for checkpoint granularity and helpers that complete between checks.
+    pub fn name_controlled(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<NamedSource, crate::AnalysisError<NameSourceError>> {
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        if !self.diagnostics.is_empty() {
+            return Err(crate::AnalysisError::Failed(NameSourceError::Syntax(
+                Box::new(self),
+            )));
+        }
+        self.name_with_status_controlled(
+            filename,
+            store,
+            packages,
+            SourceParseStatus::Clean,
+            control,
+        )
+    }
+
     /// Names the intact result of [`crate::DetachedSource::bind`] in the store
     /// whose interner was used for binding. Supply the original file name
     /// including its extension. A file with syntax diagnostics keeps its AST
@@ -80,7 +112,7 @@ impl ParsedSource<SyntaxDiagnostic> {
     ) -> Result<NamedSource, NameSourceError> {
         let syntax = self.syntax;
         let source = syntax.call_names.source();
-        match name_compilation_unit_with_diagnostics(
+        let outcome = name_compilation_unit_with_diagnostics(
             &syntax.ast,
             syntax.root,
             source,
@@ -88,17 +120,52 @@ impl ParsedSource<SyntaxDiagnostic> {
             status,
             store,
             packages,
-        ) {
-            Ok(NamingOutcome::Named { index, diagnostics }) => Ok(NamedSource {
-                syntax: Arc::new(syntax),
-                index,
-                diagnostics,
-            }),
-            Ok(NamingOutcome::Rejected { diagnostics }) => {
-                Err(NameSourceError::Rejected(diagnostics))
+        )
+        .map_err(|error| NameSourceError::Namer { source, error })?;
+        finish_naming(syntax, outcome)
+    }
+
+    pub(crate) fn name_with_status_controlled(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+        status: SourceParseStatus,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<NamedSource, crate::AnalysisError<NameSourceError>> {
+        let syntax = self.syntax;
+        let source = syntax.call_names.source();
+        let outcome = crate::namer::name_compilation_unit_with_diagnostics_controlled(
+            &syntax.ast,
+            syntax.root,
+            source,
+            filename,
+            status,
+            store,
+            packages,
+            control,
+        )
+        .map_err(|error| match error {
+            crate::AnalysisError::Cancelled(error) => crate::AnalysisError::Cancelled(error),
+            crate::AnalysisError::Failed(error) => {
+                crate::AnalysisError::Failed(NameSourceError::Namer { source, error })
             }
-            Err(error) => Err(NameSourceError::Namer { source, error }),
-        }
+        })?;
+        finish_naming(syntax, outcome).map_err(crate::AnalysisError::Failed)
+    }
+}
+
+fn finish_naming(
+    syntax: ParseResult,
+    outcome: NamingOutcome,
+) -> Result<NamedSource, NameSourceError> {
+    match outcome {
+        NamingOutcome::Named { index, diagnostics } => Ok(NamedSource {
+            syntax: Arc::new(syntax),
+            index,
+            diagnostics,
+        }),
+        NamingOutcome::Rejected { diagnostics } => Err(NameSourceError::Rejected(diagnostics)),
     }
 }
 

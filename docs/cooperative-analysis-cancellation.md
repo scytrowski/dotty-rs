@@ -106,8 +106,9 @@ UTF-8/UTF-16 with CRLF and non-BMP text.
 Control is cooperative. Blocking resolver IO and caller callbacks must return
 before cancellation can be observed. Source scanning/parsing now have controlled
 entries as well; see [their contract and measurements](source-parsing-cancellation.md).
-Backend emission and individual naming/projection/sorting helpers still run to
-completion between checks. Caller-provided iterators/callbacks must also return
+Binding and naming now have [controlled preparation entries](source-preparation-cancellation.md).
+Backend emission, individual naming/remapping/sorting helpers and post-commit
+projection still complete between checks. Caller-provided iterators/callbacks must also return
 before the next check. Cancellation
 does not implement incremental invalidation, stable identities across sessions,
 a compiler driver or production LSP server. Existing fuel/recursion limits stay

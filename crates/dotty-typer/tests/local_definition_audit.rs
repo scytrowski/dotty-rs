@@ -20373,6 +20373,8 @@ fn type_tree_shape_label(
 
 fn classify_namer_error(error: &NamerError) -> FailureClassification {
     let bucket = match error {
+        // Ordinary naming used by this audit never emits the control carrier.
+        NamerError::AnalysisCancelled => "NamerError::AnalysisCancelled",
         NamerError::RootIsNotPackage { .. } => "NamerError::RootIsNotPackage",
         NamerError::DuplicateSourceTreeSymbol { .. } => "NamerError::DuplicateSourceTreeSymbol",
         NamerError::DuplicateDerivedSourceTreeSymbol { .. } => {

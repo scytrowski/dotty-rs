@@ -23,6 +23,10 @@ use crate::{NamerDiagnostic, NamerIssue, VisibilityAccess};
 /// Internal structural error encountered while indexing a source tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NamerError {
+    /// Internal propagation of operational cancellation. Controlled entry points
+    /// return `AnalysisError::Cancelled` instead of exposing this as a source or
+    /// structural failure. Ordinary entry points never generate this variant.
+    AnalysisCancelled,
     /// A compilation-unit root must be a package definition.
     RootIsNotPackage {
         /// Zero-based index of the relevant tree in the original untyped source arena.
@@ -144,6 +148,7 @@ pub enum NamerError {
 impl fmt::Display for NamerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AnalysisCancelled => dotty_core::AnalysisCancelled.fmt(f),
             Self::RootIsNotPackage { tree_index } => {
                 write!(
                     f,
@@ -485,6 +490,7 @@ pub fn name_compilation_unit(
         SourceParseStatus::Recovered,
         store,
         packages,
+        None,
     )
     .map(|(index, _)| index)
     .map_err(|(error, _)| error)
@@ -513,6 +519,7 @@ pub fn name_compilation_unit_with_diagnostics(
         parse_status,
         store,
         packages,
+        None,
     ) {
         Ok((index, diagnostics)) => Ok(NamingOutcome::Named {
             index: Box::new(index),
@@ -525,6 +532,54 @@ pub fn name_compilation_unit_with_diagnostics(
     }
 }
 
+/// Names one unit with cooperative checks and the same typed outcomes as
+/// [`name_compilation_unit_with_diagnostics`]. Cancellation is operational
+/// `AnalysisError::Cancelled`, never a source diagnostic or partial index.
+/// Cancellation and failures roll back this call's allocations, package
+/// registrations, insertions into existing scopes and companion links. Earlier
+/// successful units remain usable; interned names remain valid and are retained.
+/// The caller must exclusively own mutations to the same AST/session/packages
+/// while naming and must not retain IDs allocated by a failed call.
+/// Checks cover entry, AST validation, declaration/parameter traversal and final
+/// commit. Individual package entry, synthesis, shape/comparison and rollback
+/// helpers complete between checks; no latency bound or stable poll count is
+/// promised. Successful naming commits; projection is a separate operation.
+#[allow(clippy::too_many_arguments)]
+pub fn name_compilation_unit_with_diagnostics_controlled(
+    arena: &AstArena<Untyped>,
+    root: TreeId<Untyped>,
+    source: SourceId,
+    source_file_name: &str,
+    parse_status: SourceParseStatus,
+    store: &mut SemanticStore,
+    packages: &mut Packages,
+    control: &dyn dotty_core::AnalysisControl,
+) -> Result<NamingOutcome, dotty_core::AnalysisError<NamerError>> {
+    match run_name_compilation_unit(
+        arena,
+        root,
+        source,
+        source_file_name,
+        parse_status,
+        store,
+        packages,
+        Some(control),
+    ) {
+        Ok((index, diagnostics)) => Ok(NamingOutcome::Named {
+            index: Box::new(index),
+            diagnostics,
+        }),
+        Err((NamerError::AnalysisCancelled, _)) => Err(dotty_core::AnalysisError::Cancelled(
+            dotty_core::AnalysisCancelled,
+        )),
+        Err((_, Some(diagnostic))) => Ok(NamingOutcome::Rejected {
+            diagnostics: vec![diagnostic],
+        }),
+        Err((error, None)) => Err(dotty_core::AnalysisError::Failed(error)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_name_compilation_unit(
     arena: &AstArena<Untyped>,
     root: TreeId<Untyped>,
@@ -533,14 +588,22 @@ fn run_name_compilation_unit(
     parse_status: SourceParseStatus,
     store: &mut SemanticStore,
     packages: &mut Packages,
+    control: Option<&dyn dotty_core::AnalysisControl>,
 ) -> Result<(SourceSemanticIndex, Vec<NamerDiagnostic>), (NamerError, Option<NamerDiagnostic>)> {
+    check_control(control).map_err(|error| (error, None))?;
     let checkpoint = store.checkpoint();
     let package_mark = packages.mark();
-    let source_diagnostics_allowed = parse_status == SourceParseStatus::Clean
-        && !arena
-            .iter()
-            .any(|(_, tree)| matches!(tree.kind, TreeKind::PhaseSpecific(UntypedNode::Error(_))));
-    let (result, scope_insertions, source_diagnostic) = {
+    let mut source_diagnostics_allowed = parse_status == SourceParseStatus::Clean;
+    if source_diagnostics_allowed {
+        for (_, tree) in arena.iter() {
+            check_control(control).map_err(|error| (error, None))?;
+            if matches!(tree.kind, TreeKind::PhaseSpecific(UntypedNode::Error(_))) {
+                source_diagnostics_allowed = false;
+                break;
+            }
+        }
+    }
+    let (result, scope_insertions, companion_updates, source_diagnostic) = {
         let mut namer = Namer {
             arena,
             source,
@@ -557,13 +620,29 @@ fn run_name_compilation_unit(
             wrapped_type_names: HashMap::new(),
             source_diagnostics_allowed,
             source_diagnostic: None,
+            control,
+            companion_updates: Vec::new(),
         };
-        let result = namer.index().map(|()| namer.index);
-        (result, namer.scope_insertions, namer.source_diagnostic)
+        let mut result = namer.index();
+        // This is the transaction's final check, including source rejections.
+        // No check may happen after a successful result is published.
+        if let Err(error) = namer.check() {
+            result = Err(error);
+        }
+        let result = result.map(|()| namer.index);
+        (
+            result,
+            namer.scope_insertions,
+            namer.companion_updates,
+            namer.source_diagnostic,
+        )
     };
     match result {
         Ok(index) => Ok((index, Vec::new())),
         Err(error) => {
+            for (symbol, previous) in companion_updates.into_iter().rev() {
+                store.symbols.get_mut(symbol).links.companion = previous;
+            }
             for (scope, symbol) in scope_insertions.into_iter().rev() {
                 store.scopes.get_mut(scope).remove(symbol);
             }
@@ -572,6 +651,13 @@ fn run_name_compilation_unit(
             Err((error, source_diagnostic))
         }
     }
+}
+
+fn check_control(control: Option<&dyn dotty_core::AnalysisControl>) -> Result<(), NamerError> {
+    if let Some(control) = control {
+        control.check().map_err(|_| NamerError::AnalysisCancelled)?;
+    }
+    Ok(())
 }
 
 struct Namer<'a> {
@@ -590,9 +676,14 @@ struct Namer<'a> {
     wrapped_type_names: HashMap<Vec<String>, HashSet<TypeName>>,
     source_diagnostics_allowed: bool,
     source_diagnostic: Option<NamerDiagnostic>,
+    control: Option<&'a dyn dotty_core::AnalysisControl>,
+    companion_updates: Vec<(SymbolId, Option<SymbolId>)>,
 }
 
 impl Namer<'_> {
+    fn check(&self) -> Result<(), NamerError> {
+        check_control(self.control)
+    }
     fn record_export_site(
         &mut self,
         tree: TreeId<Untyped>,
@@ -617,6 +708,7 @@ impl Namer<'_> {
         self.collect_wrapped_type_names()?;
         let mut pending = vec![(root, None)];
         while let Some((header, boundary)) = pending.pop() {
+            self.check()?;
             self.package_private_boundary = boundary;
             let children = self.scan_entered_header(header)?;
             // Descendants inherit a wrapper's access boundary. Siblings
@@ -636,11 +728,12 @@ impl Namer<'_> {
         &mut self,
         stats: &[TreeId<Untyped>],
         context: &NamingContext,
-    ) -> PackageStatPartition {
+    ) -> Result<PackageStatPartition, NamerError> {
         let mut top_stats = Vec::new();
         let mut wrapped_stats = Vec::new();
         let mut active_context = context.source_context;
         for tree in stats {
+            self.check()?;
             if matches!(self.arena.get(*tree).kind, TreeKind::Import(_)) {
                 active_context = self.context_after_import(active_context, *tree);
                 continue;
@@ -677,10 +770,10 @@ impl Namer<'_> {
                 top_stats.push(stat);
             }
         }
-        PackageStatPartition {
+        Ok(PackageStatPartition {
             top_stats,
             wrapped_stats,
-        }
+        })
     }
 
     fn context_after_import(
@@ -726,6 +819,7 @@ impl Namer<'_> {
         let mut pending = vec![(self.root, Vec::new())];
         let mut seen = HashSet::new();
         while let Some((tree, mut path)) = pending.pop() {
+            self.check()?;
             if !seen.insert(tree) {
                 return Err(NamerError::DuplicateSourceTreeSymbol {
                     source: self.source,
@@ -739,6 +833,7 @@ impl Namer<'_> {
                 path.extend(self.flatten_package_name(package.name)?);
             }
             for stat in package.stats.iter().rev() {
+                self.check()?;
                 match &self.arena.get(*stat).kind {
                     TreeKind::PackageDef(_) => pending.push((*stat, path.clone())),
                     TreeKind::TypeDef(definition) if self.is_wrapped_type(definition) => {
@@ -841,6 +936,7 @@ impl Namer<'_> {
         self.package_private_boundary = Some((context.owner, package_symbol));
         let mut headers = Vec::new();
         for stat in stats {
+            self.check()?;
             headers.extend(self.enter_wrapped_stat_headers(*stat, context)?);
         }
         Ok(headers)
@@ -953,6 +1049,7 @@ impl Namer<'_> {
         let mut names = HashSet::new();
         let mut pending = Vec::new();
         for &root in patterns {
+            self.check()?;
             // Shared subtrees contribute their bindings once per root. Track
             // the active path separately so a cycle remains an error.
             let mut active = HashSet::new();
@@ -965,6 +1062,7 @@ impl Namer<'_> {
             };
             pending.push(Task::Visit(root));
             while let Some(task) = pending.pop() {
+                self.check()?;
                 let tree = match task {
                     Task::Finish(tree) => {
                         active.remove(&tree);
@@ -1061,6 +1159,7 @@ impl Namer<'_> {
             self.source_symbol_spec(patdef_tree, &definition.modifiers, owner, SymbolKind::Field)?;
         let mut headers = Vec::new();
         for (binding_tree, binding_name) in bindings {
+            self.check()?;
             let name = *dotty_core::TermName::new(binding_name.text()).as_name();
             let symbol = self.enter_symbol(binding_tree, name, owner, scope, spec)?;
             self.index
@@ -1142,6 +1241,7 @@ impl Namer<'_> {
         };
         let constructor = constructor.clone();
         for parameter in &constructor.type_params {
+            self.check()?;
             let TreeKind::TypeDef(_) = &self.arena.get(*parameter).kind else {
                 return Err(NamerError::MalformedAstShape {
                     tree_index: parameter.index(),
@@ -1150,7 +1250,9 @@ impl Namer<'_> {
             };
         }
         for clause in &constructor.value_param_clauses {
+            self.check()?;
             for parameter in clause {
+                self.check()?;
                 let TreeKind::ValDef(parameter_def) = &self.arena.get(*parameter).kind else {
                     return Err(NamerError::MalformedAstShape {
                         tree_index: parameter.index(),
@@ -1334,9 +1436,10 @@ impl Namer<'_> {
                     return Ok(Vec::new());
                 };
                 let stats = package.stats.clone();
-                let partition = self.partition_package_stats(&stats, &context);
+                let partition = self.partition_package_stats(&stats, &context)?;
                 let mut headers = Vec::new();
                 for stat in partition.top_stats {
+                    self.check()?;
                     let mut stat_context = context.clone();
                     stat_context.source_context = stat.source_context;
                     match self.arena.get(stat.tree).kind {
@@ -1507,6 +1610,7 @@ impl Namer<'_> {
     fn link_companions(&mut self) -> Result<(), NamerError> {
         let mut pairs = Vec::new();
         for link in &self.companion_links {
+            self.check()?;
             let name = self.store.symbols.get(link.object).name;
             if self.source_companion_class(name, link.scope) == Some(link.class)
                 && self.unique_companion_candidate(link.scope, name, |entry| {
@@ -1522,6 +1626,13 @@ impl Namer<'_> {
             }
         }
         for (class, object) in pairs {
+            self.check()?;
+            if self.control.is_some() {
+                self.companion_updates
+                    .push((class, self.store.symbols.get(class).links.companion));
+                self.companion_updates
+                    .push((object, self.store.symbols.get(object).links.companion));
+            }
             self.store.symbols.get_mut(class).links.companion = Some(object);
             self.store.symbols.get_mut(object).links.companion = Some(class);
         }
@@ -2612,6 +2723,7 @@ impl Namer<'_> {
         self.index.record_declaration_context(factory, context)?;
 
         for parameter_tree in type_parameters {
+            self.check()?;
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                 return Err(NamerError::MalformedAstShape {
                     tree_index: parameter_tree.index(),
@@ -2633,6 +2745,7 @@ impl Namer<'_> {
         }
         let mut anonymous = 0;
         for parameter_tree in value_parameters {
+            self.check()?;
             let (name, flags) = match (&self.arena.get(parameter_tree).kind, witness_flag) {
                 (TreeKind::ValDef(parameter), flags) => (
                     parameter.name,
@@ -2895,6 +3008,7 @@ impl Namer<'_> {
             (constructor.value_param_clauses.len() == 1).then_some(RequiredPrimaryClause::Plain);
         let mut class_parameters = Vec::with_capacity(constructor.type_params.len());
         for parameter_tree in &constructor.type_params {
+            self.check()?;
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                 return Err(NamerError::MalformedAstShape {
                     tree_index: parameter_tree.index(),
@@ -2943,7 +3057,9 @@ impl Namer<'_> {
                 })?;
         }
         for clause in &constructor.value_param_clauses {
+            self.check()?;
             for parameter_tree in clause {
+                self.check()?;
                 let TreeKind::ValDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                     return Err(NamerError::MalformedAstShape {
                         tree_index: parameter_tree.index(),
@@ -3062,12 +3178,14 @@ impl Namer<'_> {
             Some(class_source_context),
         );
         for parameter in private_local_parameters {
+            self.check()?;
             self.index
                 .record_declaration_context(parameter, constructor_context)?;
         }
 
         let mut constructor_type_parameters = Vec::new();
         for parameter_tree in &constructor.type_params {
+            self.check()?;
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                 return Err(NamerError::MalformedAstShape {
                     tree_index: parameter_tree.index(),
@@ -3109,7 +3227,9 @@ impl Namer<'_> {
                 })?;
         }
         for clause in &constructor.value_param_clauses {
+            self.check()?;
             for parameter_tree in clause {
+                self.check()?;
                 let TreeKind::ValDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                     return Err(NamerError::MalformedAstShape {
                         tree_index: parameter_tree.index(),
@@ -3168,10 +3288,12 @@ impl Namer<'_> {
             let witness_flag = self.context_bound_flag(&constructor);
             let mut anonymous = 0;
             for parameter in &constructor.type_params {
+                self.check()?;
                 let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter).kind else {
                     continue;
                 };
                 for (bound, name) in self.context_bound_witnesses(parameter, &mut anonymous)? {
+                    self.check()?;
                     let spec = SymbolSpec {
                         kind: SymbolKind::Field,
                         flags: witness_flag,
@@ -3182,6 +3304,7 @@ impl Namer<'_> {
                         .record_declaration_context(field, class_source_context)?;
                     let ctor = (constructor_symbol, constructor_scope, constructor_context);
                     for (owner, scope, context) in std::iter::once(ctor).chain(factory) {
+                        self.check()?;
                         let copy = self.enter_derived_symbol(
                             bound,
                             *name.as_name(),
@@ -3207,6 +3330,7 @@ impl Namer<'_> {
             .flags
             .contains(SymbolFlags::ENUM);
         for member in &template.body {
+            self.check()?;
             if *member == template.constructor {
                 continue;
             }
@@ -3543,6 +3667,7 @@ impl Namer<'_> {
         declaration_context: SourceContextId,
     ) -> Result<EnteredHeader, NamerError> {
         for parameter in &definition.type_params {
+            self.check()?;
             let TreeKind::TypeDef(_) = &self.arena.get(*parameter).kind else {
                 return Err(NamerError::MalformedAstShape {
                     tree_index: parameter.index(),
@@ -3552,7 +3677,9 @@ impl Namer<'_> {
         }
 
         for clause in &definition.value_param_clauses {
+            self.check()?;
             for parameter in clause {
+                self.check()?;
                 let TreeKind::ValDef(parameter_definition) = &self.arena.get(*parameter).kind
                 else {
                     return Err(NamerError::MalformedAstShape {
@@ -3615,8 +3742,10 @@ impl Namer<'_> {
                         )
                 });
             for (clause_index, clause) in clauses.iter().enumerate() {
+                self.check()?;
                 let mut contextual_clause = false;
                 for &parameter_tree in clause {
+                    self.check()?;
                     ordinal += 1;
                     if matches!(
                         self.arena.get(parameter_tree).kind,
@@ -3687,6 +3816,7 @@ impl Namer<'_> {
     ) -> Result<Vec<EnteredHeader>, NamerError> {
         let mut headers = Vec::new();
         for method in &extension.methods {
+            self.check()?;
             match &self.arena.get(*method).kind {
                 TreeKind::DefDef(definition) => headers.push(self.enter_method_header(
                     *method,
@@ -3718,7 +3848,9 @@ impl Namer<'_> {
         method_context: SourceContextId,
     ) -> Result<(), NamerError> {
         for clause in clauses {
+            self.check()?;
             for parameter_tree in clause {
+                self.check()?;
                 match &self.arena.get(*parameter_tree).kind {
                     TreeKind::TypeDef(parameter) => {
                         let spec = self.source_symbol_spec(
@@ -3782,7 +3914,9 @@ impl Namer<'_> {
         declaration_context: SourceContextId,
     ) -> Result<EnteredHeader, NamerError> {
         for clause in &definition.value_param_clauses {
+            self.check()?;
             for parameter in clause {
+                self.check()?;
                 let TreeKind::ValDef(_) = &self.arena.get(*parameter).kind else {
                     return Err(NamerError::MalformedAstShape {
                         tree_index: parameter.index(),
@@ -3824,6 +3958,7 @@ impl Namer<'_> {
                 })?;
         if let TreeKind::PhaseSpecific(UntypedNode::ContextBounds(bounds)) = &bounds_tree.kind {
             for &tree in &bounds.context_bounds {
+                self.check()?;
                 let Some(TreeKind::PhaseSpecific(UntypedNode::ContextBoundTypeTree(bound))) =
                     self.arena.try_get(tree).map(|node| &node.kind)
                 else {
@@ -3872,6 +4007,7 @@ impl Namer<'_> {
         let witness_flag = self.context_bound_flag(definition);
         let mut anonymous_witnesses = 0;
         for parameter_tree in &definition.type_params {
+            self.check()?;
             let TreeKind::TypeDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                 return Err(NamerError::MalformedAstShape {
                     tree_index: parameter_tree.index(),
@@ -3894,6 +4030,7 @@ impl Namer<'_> {
             self.index
                 .record_declaration_context(parameter_symbol, method_context)?;
             for (tree, name) in self.context_bound_witnesses(parameter, &mut anonymous_witnesses)? {
+                self.check()?;
                 let witness = self.enter_symbol(
                     tree,
                     *name.as_name(),
@@ -3911,6 +4048,7 @@ impl Namer<'_> {
         }
         let clauses = definition.context_bound_clauses(self.arena, &self.store.names);
         for (ordinal, parameter_tree) in clauses.iter().flatten().enumerate() {
+            self.check()?;
             if matches!(
                 self.arena.get(*parameter_tree).kind,
                 TreeKind::PhaseSpecific(UntypedNode::ContextBoundTypeTree(_))
@@ -3974,7 +4112,9 @@ impl Namer<'_> {
             return Ok(());
         };
         for clause in &definition.value_param_clauses {
+            self.check()?;
             for parameter_tree in clause {
+                self.check()?;
                 let TreeKind::ValDef(parameter) = &self.arena.get(*parameter_tree).kind else {
                     return Err(NamerError::MalformedAstShape {
                         tree_index: parameter_tree.index(),
@@ -4043,6 +4183,7 @@ impl Namer<'_> {
         owner: SymbolId,
         spec: SymbolSpec,
     ) -> Result<SymbolId, NamerError> {
+        self.check()?;
         let symbol = self.allocate_source_symbol(tree, name, owner, spec);
         self.index.record_symbol(self.source, tree, symbol)?;
         Ok(symbol)
@@ -4077,6 +4218,7 @@ impl Namer<'_> {
         scope: ScopeId,
         spec: SymbolSpec,
     ) -> Result<SymbolId, NamerError> {
+        self.check()?;
         let symbol = self.allocate_source_symbol(tree, name, owner, spec);
         self.enter_in_scope(scope, name, symbol);
         self.index
@@ -4346,6 +4488,7 @@ impl Namer<'_> {
         let mut segments = Vec::new();
         let mut seen = HashSet::new();
         loop {
+            self.check()?;
             if !seen.insert(tree) {
                 return Err(NamerError::MalformedAstShape {
                     tree_index: tree.index(),
