@@ -155,6 +155,25 @@ fn compile(
         assert!(report.errors.is_empty());
         bodies.record(body).unwrap();
     }
+    let index = ResolvedMemberIndex::build_with_headers_controlled(
+        &sources,
+        &bodies,
+        &bindings,
+        &arena,
+        &store,
+        fresh().as_ref(),
+    )
+    .unwrap();
+    for file in &files {
+        let text = inputs[file.source().index() as usize].1;
+        let at = text.find("value()").unwrap() as u32;
+        let site = index.symbol_at(file.source(), at).unwrap();
+        assert_eq!(site.target.source, file.source());
+        assert_eq!(
+            &*index.symbol_info_at(file.source(), at).unwrap().1.name,
+            "value"
+        );
+    }
     let classes = sources
         .classes()
         .map(|(file, class)| {
