@@ -327,7 +327,6 @@ fn boolean_match_arguments_preserve_call_results_determinism_and_explicit_exclus
         "flag match {case true if other => x;case false => this.seed}",
         "flag match {case true => x;case false if other => this.seed}",
         "flag match {case n @ true => x;case false => this.seed}",
-        "flag match {case true | false => x}",
         "flag match {case true => {val saved:Int=x;saved};case false => this.seed}",
         "flag match {case true => return x;case false => this.seed}",
         "flag match {case true => target.accept(x);case false => this.seed}",

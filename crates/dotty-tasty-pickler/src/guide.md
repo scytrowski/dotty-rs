@@ -387,7 +387,18 @@ The wildcard must carry the selector's canonical primitive type, with its origin
 source binding; it adds no literal comparison or selector reload. Its guard
 contributes no exhaustiveness coverage. It may mix with existing literal/typed
 prefixes and end in a plain/typed fallback or proved exhaustive Boolean literals.
-Binders, unguarded wildcard prefixes, Boolean/typed/wildcard alternatives, guarded
+Boolean `true`/`false` literal alternatives also work in argument matches,
+including nested/parenthesized groups, duplicates and optional guards. Preserve
+original ALTERNATIVE structure and bindings; test literals in source order and
+enter the shared guard/body once per case. False guards skip the whole case.
+Only unguarded literals contribute to Boolean coverage. A final unguarded
+alternative may close proved coverage; a single alternative covering both values
+is also supported. The selector still evaluates/stores once. A proved closing
+alternative adds no pattern comparison, and a sole exhaustive alternative needs
+no branch frames of its own; the audit uses its actual stack peak. Numeric alternatives keep
+their final-fallback requirement. See the Boolean alternative argument contract.
+
+Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded
 final cases, qualified/aliased types and a lone plain wildcard remain excluded.
 See the guarded typed/wildcard match argument contracts in the repository docs.
 

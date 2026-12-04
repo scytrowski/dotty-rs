@@ -984,7 +984,14 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// prefixes `case _ if condition => body` also work for the five primitive selector
 /// families, preserving canonical pattern types and source bindings. Their guards
 /// promise no coverage and add no selector reload or literal comparison.
-/// Binders, unguarded wildcard prefixes, Boolean/typed/wildcard alternatives, guarded final
+/// Boolean literal alternatives also work, preserving nested groups, duplicates,
+/// optional guards and genuine source bindings. Hits enter one shared guard/body;
+/// false guards skip the whole case. Only unguarded literals count towards coverage.
+/// A final unguarded alternative may close proved Boolean coverage, including as
+/// a single exhaustive case. The selector still evaluates/stores once; proved
+/// closing alternatives add no pattern comparisons or match-branch frames. Numeric
+/// alternatives retain their final-fallback rule.
+/// Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded final
 /// cases, qualified/aliased types and a lone plain wildcard remain excluded;
 /// other patterns and selector families retain their restrictions.
 /// Preserve
