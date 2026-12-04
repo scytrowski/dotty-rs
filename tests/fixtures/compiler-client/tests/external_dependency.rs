@@ -194,3 +194,117 @@ fn a_method_can_be_the_first_use_of_the_external_type_in_a_session() {
         }
     }
 }
+
+#[test]
+fn cancellation_after_binary_loading_restores_the_resolver_and_allows_same_session_retry() {
+    use dotty::core::{
+        MemberRequest, ResolutionError, ResolverCheckpoint, SymbolId, SymbolResolver,
+    };
+    use dotty::{AnalysisCancelled, AnalysisError, CancellationToken};
+    use std::sync::Arc;
+    struct CancelAfterLoad<R> {
+        inner: R,
+        token: Arc<CancellationToken>,
+        observed: bool,
+    }
+    impl<R: SymbolResolver> SymbolResolver for CancelAfterLoad<R> {
+        fn checkpoint(&self) -> ResolverCheckpoint {
+            self.inner.checkpoint()
+        }
+        fn rollback_to(&mut self, store: &mut SemanticStore, checkpoint: ResolverCheckpoint) {
+            self.inner.rollback_to(store, checkpoint);
+        }
+        fn resolve_package(
+            &mut self,
+            store: &mut SemanticStore,
+            path: &[&str],
+        ) -> Result<Option<SymbolId>, ResolutionError> {
+            self.inner.resolve_package(store, path)
+        }
+        fn resolve_member(
+            &mut self,
+            store: &mut SemanticStore,
+            request: &MemberRequest,
+        ) -> Result<Option<SymbolId>, ResolutionError> {
+            let result = self.inner.resolve_member(store, request)?;
+            if let Some(symbol) = result {
+                let entry = store.symbols.get(symbol);
+                if store.names.resolve(entry.name.text()) == "External" {
+                    assert!(matches!(entry.origin, SymbolOrigin::Classfile(_)));
+                    self.observed = true;
+                    self.token.cancel();
+                }
+            }
+            Ok(result)
+        }
+        fn complete_class(
+            &mut self,
+            store: &mut SemanticStore,
+            symbol: SymbolId,
+        ) -> Result<bool, ResolutionError> {
+            self.inner.complete_class(store, symbol)
+        }
+    }
+    let fixture = fixture::ExternalDependency::compile();
+    let path = fixture.classpath();
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let file = dotty::parse_source(SourceId::from_index(7), TEXT, Default::default())
+        .unwrap()
+        .bind(&mut store.names)
+        .name("Holder.scala", &mut store, &mut packages)
+        .unwrap()
+        .into_classes(&store)
+        .unwrap();
+    let holder = &file.classes()[0];
+    let sources = NamedClassSources::new([&file], &store).unwrap();
+    let token = Arc::new(CancellationToken::new());
+    let mut resolver = CancelAfterLoad {
+        inner: ClasspathSymbolResolver::new(
+            &path,
+            defs,
+            LoadingSession::with_packages(packages.snapshot()),
+        ),
+        token: token.clone(),
+        observed: false,
+    };
+    let before_store = store.checkpoint();
+    let before_resolver = resolver.checkpoint();
+    let result = sources.complete_constructor_signature_controlled(
+        holder.symbol,
+        &mut store,
+        defs,
+        &packages,
+        &mut resolver,
+        token,
+    );
+    assert!(matches!(
+        result,
+        Err(AnalysisError::Cancelled(AnalysisCancelled))
+    ));
+    assert!(
+        resolver.observed,
+        "cancel only after materializing the binary class"
+    );
+    assert_eq!(store.checkpoint(), before_store);
+    assert_eq!(resolver.checkpoint(), before_resolver);
+    assert!(matches!(
+        store.symbols.info(holder.constructor),
+        SymbolInfo::Missing
+    ));
+    sources
+        .complete_constructor_signature_controlled(
+            holder.symbol,
+            &mut store,
+            defs,
+            &packages,
+            &mut resolver.inner,
+            Arc::new(CancellationToken::new()),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.symbols.info(holder.constructor),
+        SymbolInfo::Complete(_)
+    ));
+}

@@ -1,0 +1,205 @@
+//! Cancellation is consumed exclusively through the public dotty dependency.
+use dotty::core::{AstArena, Definitions, NoResolver, Packages, SemanticStore, SourceId};
+use dotty::jvm::{GeneratedClass, JvmCompilationUnit};
+use dotty::jvm_class_plan::JvmClassPlanner;
+use dotty::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+struct Checkpoints {
+    allowed: usize,
+    calls: AtomicUsize,
+}
+impl Checkpoints {
+    fn new(allowed: usize) -> Self {
+        Self {
+            allowed,
+            calls: AtomicUsize::new(0),
+        }
+    }
+}
+impl AnalysisControl for Checkpoints {
+    fn check(&self) -> Result<(), AnalysisCancelled> {
+        if self.calls.fetch_add(1, Ordering::Relaxed) < self.allowed {
+            Ok(())
+        } else {
+            Err(AnalysisCancelled)
+        }
+    }
+}
+fn fresh() -> Arc<dyn AnalysisControl> {
+    Arc::new(CancellationToken::new())
+}
+
+fn compile(
+    reverse: bool,
+    cancel_body: Option<usize>,
+    cancel_signature: bool,
+) -> (Vec<GeneratedClass>, usize) {
+    let mut store = SemanticStore::new();
+    let defs = Definitions::bootstrap(&mut store);
+    let mut packages = Packages::new();
+    let mut inputs = [
+        (
+            "A.scala",
+            "package demo\nclass A { def good(): Int = 7; def value(): Int = { val n = 40; n } }",
+        ),
+        ("B.scala", "package demo\nclass B { def value(): Int = 7 }"),
+    ];
+    if reverse {
+        inputs.reverse();
+    }
+    let files: Vec<_> = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, (filename, text))| {
+            parse_source(SourceId::from_index(i as u32), text, Default::default())
+                .unwrap()
+                .bind(&mut store.names)
+                .name(filename, &mut store, &mut packages)
+                .unwrap()
+                .into_classes(&store)
+                .unwrap()
+        })
+        .collect();
+    let sources = NamedClassSources::new(&files, &store).unwrap();
+    let mut arena = AstArena::new();
+    let mut bindings = ClassHeaderBindings::default();
+    let mut headers = ClassHeaderPhase::begin(
+        &sources,
+        &mut store,
+        defs,
+        &packages,
+        &mut arena,
+        &mut bindings,
+    );
+    headers
+        .prepare_constructors_controlled(NoResolver, fresh())
+        .unwrap();
+    headers.complete_all_controlled(fresh()).unwrap();
+    let headers = headers.finish();
+    assert!(headers.failures.is_empty());
+    let selection = sources.member_signatures(headers.ready, &store).unwrap();
+    let mut signatures = MemberSignaturePhase::new(&selection, &mut store, defs, &packages);
+    if cancel_signature {
+        let member = selection.members()[0];
+        assert!(matches!(
+            signatures.attempt_controlled(member, NoResolver, Arc::new(Checkpoints::new(3))),
+            Err(AnalysisError::Cancelled(AnalysisCancelled))
+        ));
+        assert!(!signatures.is_ready(member));
+        assert!(signatures.dependencies().blockage(member).is_none());
+    }
+    signatures
+        .complete_all_controlled(NoResolver, fresh())
+        .unwrap();
+    let (report, work) = signatures.finish_with_body_work();
+    assert!(report.failures.is_empty());
+    let mut bodies = CheckedClassBodies::default();
+    let mut measured = 0;
+    for (file, class) in sources.classes() {
+        let is_a = inputs[file.source().index() as usize].0 == "A.scala";
+        let control = Arc::new(Checkpoints::new(if is_a {
+            cancel_body.unwrap_or(usize::MAX)
+        } else {
+            usize::MAX
+        }));
+        let first = work.check_controlled(
+            class.symbol,
+            &mut store,
+            defs,
+            &packages,
+            &mut arena,
+            NoResolver,
+            control.clone(),
+        );
+        if is_a {
+            measured = control.calls.load(Ordering::Relaxed);
+        }
+        let check = if is_a && cancel_body.is_some() {
+            let interrupted = first.unwrap_err();
+            assert!(interrupted.partial.body.as_ref().unwrap_err().is_empty());
+            let (partial, reports) = interrupted.partial.into_parts();
+            assert!(reports.errors.is_empty());
+            let good = class.methods().next().unwrap();
+            let CheckedClassBody::Partial(ref partial_data) = partial else {
+                panic!("retained earlier good member")
+            };
+            let root = partial_data
+                .bindings()
+                .get(file.source(), good.tree)
+                .unwrap();
+            assert!(arena.try_get(root).is_some());
+            let mut retained = CheckedClassBodies::default();
+            retained.record(partial).unwrap();
+            assert!(matches!(
+                retained.complete(class.symbol),
+                Err(CheckedBodyError::Partial(_))
+            ));
+            work.check_controlled(
+                class.symbol,
+                &mut store,
+                defs,
+                &packages,
+                &mut arena,
+                NoResolver,
+                fresh(),
+            )
+            .unwrap()
+        } else {
+            first.unwrap()
+        };
+        let (body, report) = check.into_parts();
+        assert!(report.errors.is_empty());
+        bodies.record(body).unwrap();
+    }
+    let classes = sources
+        .classes()
+        .map(|(file, class)| {
+            JvmClassPlanner::new(&store, file.ast(), file.index())
+                .with_header_bindings(&arena, &bindings)
+                .plan_typed_class(class, &arena, bodies.complete(class.symbol).unwrap())
+                .unwrap()
+        })
+        .collect();
+    let plan = JvmCompilationUnit {
+        store: &store,
+        typed_ast: &arena,
+        classes,
+    };
+    let prepared = plan.prepare_emission(&defs).unwrap();
+    let (mut artifacts, _) = super::emit_batch(&prepared, &plan.classes, 1);
+    artifacts.sort_by(|a, b| a.internal_name().cmp(b.internal_name()));
+    (artifacts, measured)
+}
+
+#[test]
+fn controlled_compilation_retries_match_fresh_artifacts_and_execute_on_jvm_in_both_orders() {
+    for reverse in [false, true] {
+        let (fresh, checkpoints) = compile(reverse, None, false);
+        assert!(checkpoints > 5);
+        let (retry, _) = compile(reverse, Some(checkpoints - 1), true);
+        assert_eq!(
+            fresh
+                .iter()
+                .map(|a| (a.internal_name(), a.bytes()))
+                .collect::<Vec<_>>(),
+            retry
+                .iter()
+                .map(|a| (a.internal_name(), a.bytes()))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            super::run_java_client(
+                &format!("cancel-retry-{reverse}"),
+                "CancellationClient",
+                &retry
+            )
+            .lines()
+            .collect::<Vec<_>>(),
+            ["40", "7"]
+        );
+    }
+}

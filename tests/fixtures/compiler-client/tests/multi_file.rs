@@ -1,4 +1,6 @@
 //! The consumer owns phase ordering, plans and output for classes with a no-arg constructor.
+#[path = "support/cancellation.rs"]
+mod cancellation;
 #[path = "support/class_planning.rs"]
 mod class_planning;
 #[path = "support/parsing.rs"]
