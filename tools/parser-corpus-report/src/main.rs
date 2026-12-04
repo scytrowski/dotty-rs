@@ -2094,6 +2094,8 @@ fn validate_enum_singleton_case(
 
 fn namer_error_kind(error: &dotty_namer::NamerError) -> String {
     match error {
+        // This reporter uses ordinary naming, which never emits the carrier.
+        dotty_namer::NamerError::AnalysisCancelled => "AnalysisCancelled",
         dotty_namer::NamerError::RootIsNotPackage { .. } => "RootIsNotPackage",
         dotty_namer::NamerError::DuplicateSourceTreeSymbol { .. } => "DuplicateSourceTreeSymbol",
         dotty_namer::NamerError::DuplicateDerivedSourceTreeSymbol { .. } => {
