@@ -280,11 +280,12 @@ fn boolean_block_wrappers_authenticate_every_alias_and_reject_malformed_plans_re
                 }
             }
             let id=raw.source_ast.iter().find_map(|(id,node)|(raw.typed_bindings.typed_at(SOURCE_ID,id)==Some(branch.cond) && matches!(node.kind,TreeKind::Block(_))).then_some(id)).unwrap();
-            for cycle in [false,true] {
+            let alternate=raw.source_ast.iter().find_map(|(other,node)|(other!=id && raw.typed_bindings.typed_at(SOURCE_ID,other)==Some(branch.cond) && matches!(node.kind,TreeKind::Block(_))).then_some(other)).unwrap();
+            for mutation in 0..3 {
                 let mut ast=AstArena::<Untyped>::new();for (_,node) in raw.source_ast.iter(){ast.alloc(node.clone());}
-                let TreeKind::Block(b)=&mut ast.get_mut(id).kind else {panic!()};if cycle {b.expr=id;} else {b.stats.push(b.expr);}
+                let TreeKind::Block(b)=&mut ast.get_mut(id).kind else {panic!()};match mutation {0=>b.stats.push(b.expr),1=>b.expr=id,2=>b.expr=alternate,_=>unreachable!()}
                 let candidate=ClassStatePicklePlan{source_ast:&ast,source:raw.source.clone(),constructor:raw.constructor.clone(),..*raw};let error=candidate.validate().and_then(|p|p.validate_method_bodies()).unwrap_err();
-                if cycle {assert!(matches!(error,PickleError::LimitExceeded{kind:LimitKind::ExpressionDepth,..}));} else {assert!(matches!(error,PickleError::Unsupported{..}));}assert_eq!(before,raw.store.checkpoint());
+                if mutation==2 {assert!(matches!(error,PickleError::LimitExceeded{kind:LimitKind::ExpressionDepth,..}));} else {assert!(matches!(error,PickleError::Unsupported{..}));}assert_eq!(before,raw.store.checkpoint());
             }
             let mut ast=AstArena::<Untyped>::new();for (_,node) in raw.source_ast.iter(){ast.alloc(node.clone());}
             let foreign=SourceId::from_index(2546);let span=ast.get(id).position.unwrap().span();ast.get_mut(id).position=Some(dotty::core::SourceSpan::new(foreign,span));

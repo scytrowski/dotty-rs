@@ -657,6 +657,7 @@ impl Validator<'_, '_> {
         if value_type == self.plan.definitions.boolean
             && let TreeKind::Block(block) = &source_node.kind
             && block.stats.is_empty()
+            && block.expr != source
             && (!matches!(typed_node.kind, TreeKind::Block(_))
                 || self
                     .plan
@@ -1914,6 +1915,7 @@ impl Validator<'_, '_> {
             .ok_or(PickleError::InvalidTypedTree { tree: typed_id })?;
         if let TreeKind::Block(block) = &source.kind
             && block.stats.is_empty()
+            && block.expr != source_id
             && (!matches!(typed.kind, TreeKind::Block(_))
                 || self
                     .plan
