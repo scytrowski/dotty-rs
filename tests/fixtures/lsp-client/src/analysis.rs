@@ -128,6 +128,18 @@ pub fn analyze_with_classpath(
     docs: &Documents,
     classpath: Option<&CompositeClassPath>,
 ) -> Analysis {
+    analyze_with_classpath_controlled(docs, classpath, Arc::new(dotty::CancellationToken::new()))
+        .expect("a private fresh token is never cancelled")
+}
+
+/// Checks one disposable revision using the shared cooperative control.
+/// Interruption drops that revision without publishing partial diagnostics or indexes.
+pub fn analyze_with_classpath_controlled(
+    docs: &Documents,
+    classpath: Option<&CompositeClassPath>,
+    control: Arc<dyn dotty::AnalysisControl>,
+) -> Result<Analysis, dotty::AnalysisCancelled> {
+    control.check()?;
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
     let mut packages = Packages::new();
@@ -136,6 +148,7 @@ pub fn analyze_with_classpath(
     let mut units = Vec::new();
     let mut unfinished = Vec::new();
     for (i, (uri, doc)) in docs.iter().enumerate() {
+        control.check()?;
         let source = SourceId::from_index(i as u32);
         uris.push(uri.clone());
         let result: &mut FileResult = results.entry(source).or_default();
@@ -195,7 +208,9 @@ pub fn analyze_with_classpath(
                 &packages,
                 &mut results,
                 resolver,
-            );
+                control.clone(),
+            )?;
+            control.check()?;
             let pending =
                 dotty::IncompleteCallIndex::build(&sources, unfinished, store, defs, packages);
             (members, pending)
@@ -211,12 +226,13 @@ pub fn analyze_with_classpath(
         .into_iter()
         .map(|(id, file)| (uris[id.index() as usize].clone(), file))
         .collect();
-    Analysis {
+    control.check()?;
+    Ok(Analysis {
         files,
         members,
         unfinished,
         uris,
-    }
+    })
 }
 
 fn analyze_sources(
@@ -226,19 +242,14 @@ fn analyze_sources(
     packages: &Packages,
     results: &mut HashMap<SourceId, FileResult>,
     resolver: &mut dyn SymbolResolver,
-) -> ResolvedMemberIndex {
+    control: Arc<dyn dotty::AnalysisControl>,
+) -> Result<ResolvedMemberIndex, dotty::AnalysisCancelled> {
     let mut arena = AstArena::<Typed>::new();
     let mut bindings = ClassHeaderBindings::default();
-    let mut phase = ClassHeaderPhase::prepare_with_constructor_resolver(
-        sources,
-        store,
-        defs,
-        packages,
-        &mut arena,
-        &mut bindings,
-        &mut *resolver,
-    );
-    phase.complete_all();
+    let mut phase =
+        ClassHeaderPhase::begin(sources, store, defs, packages, &mut arena, &mut bindings);
+    phase.prepare_constructors_controlled(&mut *resolver, control.clone())?;
+    phase.complete_all_controlled(control.clone())?;
     let headers = phase.finish();
     let blocked = headers.blockage_report(sources.declarations(), store);
     for failure in headers.failures {
@@ -249,7 +260,7 @@ fn analyze_sources(
         .member_signatures(headers.ready.iter().copied(), store)
         .expect("classes from this session's header report");
     let mut signatures = MemberSignaturePhase::new(&selection, store, defs, packages);
-    signatures.complete_all(&mut *resolver);
+    signatures.complete_all_controlled(&mut *resolver, control.clone())?;
     let (signatures, work) = signatures.finish_with_body_work();
     let blocked = signatures.blockage_report(sources.declarations(), store);
     for failure in signatures.failures {
@@ -258,7 +269,18 @@ fn analyze_sources(
     report_blockages(blocked, results);
     let mut bodies = CheckedClassBodies::default();
     for symbol in headers.ready {
-        let (body, report) = work.check(symbol, store, defs, packages, &mut arena, &mut *resolver);
+        let check = work
+            .check_controlled(
+                symbol,
+                store,
+                defs,
+                packages,
+                &mut arena,
+                &mut *resolver,
+                control.clone(),
+            )
+            .map_err(|_| dotty::AnalysisCancelled)?;
+        let (body, report) = check.into_parts();
         for diagnostic in report.into_semantic_diagnostics(sources) {
             record_semantic(results, diagnostic);
         }
@@ -274,7 +296,8 @@ fn analyze_sources(
                 *diagnostic,
             )));
     }
-    index
+    control.check()?;
+    Ok(index)
 }
 
 #[cfg(test)]

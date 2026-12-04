@@ -6512,3 +6512,84 @@ fn indecisive_provider_comparisons_refresh_after_signature_edits_without_hiding_
         }
     }
 }
+
+#[test]
+fn rapid_provider_edits_publish_the_latest_signature_and_diagnostics_in_both_encodings() {
+    for enc in ["utf-8", "utf-16"] {
+        for (provider, consumer) in [
+            ("file:///first/Ops.scala", "file:///second/Use.scala"),
+            ("file:///second/Ops.scala", "file:///first/Use.scala"),
+        ] {
+            let mut client = Client::start(enc, vec![provider, consumer]);
+            let model = "package demo\r\nclass Ops { /* 😀 */ def take(n: Int): Int = n }";
+            let caller = "package demo\r\nclass Use { /* 😀 */ def run(o: Ops): Int = o.take(1) }";
+            client.open(provider, model);
+            client.open(consumer, caller);
+            let at = token_column(enc, caller.split("\r\n").nth(1).unwrap(), "o.take(1)") + 2;
+            assert_eq!(
+                client.hover(consumer, 1, at)["contents"]["value"],
+                "def take(n: Int): Int"
+            );
+            let wrong = model
+                .replace("n: Int", "n: Boolean")
+                .replace("= n }", "= 7 }");
+            let latest = model
+                .replace("n: Int", "latest: Int")
+                .replace("= n }", "= latest }");
+            for (version, text) in [(2, wrong), (3, latest)] {
+                client.notify("textDocument/didChange",json!({"textDocument":{"uri":provider,"version":version},"contentChanges":[{"text":text}]}));
+            }
+            let id = lsp_server::RequestId::from(client.next_id);
+            client.next_id += 1;
+            client.send(Request::new(
+                id.clone(),
+                "textDocument/hover".into(),
+                json!({"textDocument":{"uri":consumer},"position":{"line":1,"character":at}}),
+            ));
+            let mut reports = std::collections::BTreeMap::new();
+            let mut saw_latest = false;
+            let mut reply = None;
+            while reply.is_none() || !saw_latest {
+                match client
+                    .incoming
+                    .recv_timeout(TIMEOUT)
+                    .expect("latest LSP result")
+                {
+                    Message::Notification(n) if n.method == "textDocument/publishDiagnostics" => {
+                        let uri = n.params["uri"].as_str().unwrap().to_owned();
+                        if uri == provider {
+                            let version = n.params["version"].as_i64().unwrap();
+                            assert!(
+                                !saw_latest || version == 3,
+                                "a stale provider result followed version 3"
+                            );
+                            saw_latest |= version == 3;
+                        }
+                        if saw_latest {
+                            assert_eq!(n.params["diagnostics"], json!([]));
+                        }
+                        reports.insert(uri, n.params["diagnostics"].clone());
+                    }
+                    Message::Response(r) => {
+                        assert_eq!(r.id, id);
+                        assert!(r.error.is_none(), "{:?}", r.error);
+                        reply = r.result;
+                    }
+                    other => panic!("unexpected message: {other:?}"),
+                }
+            }
+            assert_eq!(
+                reply.unwrap()["contents"]["value"],
+                "def take(latest: Int): Int"
+            );
+            assert_eq!(reports[provider], json!([]));
+            assert_eq!(reports[consumer], json!([]));
+            let definition = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":consumer},"position":{"line":1,"character":at}}),
+            );
+            assert_eq!(definition[0]["targetUri"], provider);
+            client.shutdown();
+        }
+    }
+}
