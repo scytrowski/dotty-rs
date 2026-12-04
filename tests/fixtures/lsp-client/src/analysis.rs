@@ -211,8 +211,14 @@ pub fn analyze_with_classpath_controlled(
                 control.clone(),
             )?;
             control.check()?;
-            let pending =
-                dotty::IncompleteCallIndex::build(&sources, unfinished, store, defs, packages);
+            let pending = dotty::IncompleteCallIndex::build_controlled(
+                &sources,
+                unfinished,
+                store,
+                defs,
+                packages,
+                control.clone(),
+            )?;
             (members, pending)
         }
         Err(error) => {
@@ -286,7 +292,14 @@ fn analyze_sources(
         }
         bodies.record(body).expect("one check per ready class");
     }
-    let index = ResolvedMemberIndex::build_with_headers(sources, &bodies, &bindings, &arena, store);
+    let index = ResolvedMemberIndex::build_with_headers_controlled(
+        sources,
+        &bodies,
+        &bindings,
+        &arena,
+        store,
+        control.as_ref(),
+    )?;
     for diagnostic in index.diagnostics() {
         results
             .get_mut(&diagnostic.error.source_id())

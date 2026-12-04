@@ -18,6 +18,22 @@ type Analysis = (
     String,
 );
 fn analyze(expression: &str, receiver: &str, reverse: bool) -> Analysis {
+    analyze_controlled(
+        expression,
+        receiver,
+        reverse,
+        &dotty::CancellationToken::new(),
+        std::sync::Arc::new(dotty::CancellationToken::new()),
+    )
+    .unwrap()
+}
+fn analyze_controlled(
+    expression: &str,
+    receiver: &str,
+    reverse: bool,
+    checked_control: &dyn dotty::AnalysisControl,
+    pending_control: std::sync::Arc<dyn dotty::AnalysisControl>,
+) -> Result<Analysis, dotty::AnalysisCancelled> {
     let caller = format!("class Use {{ {GOOD}; def run(b: {receiver}): Any = {expression}\n}}");
     let mut store = SemanticStore::new();
     let defs = Definitions::bootstrap(&mut store);
@@ -69,10 +85,22 @@ fn analyze(expression: &str, receiver: &str, reverse: bool) -> Analysis {
         diagnostics.extend(report.into_semantic_diagnostics(&sources));
         bodies.record(body).unwrap();
     }
-    let checked =
-        ResolvedMemberIndex::build_with_headers(&sources, &bodies, &bindings, &arena, &store);
-    let pending = IncompleteCallIndex::from_named_sources(&sources, store, defs, packages);
-    (checked, pending, diagnostics, preparation, caller)
+    let checked = ResolvedMemberIndex::build_with_headers_controlled(
+        &sources,
+        &bodies,
+        &bindings,
+        &arena,
+        &store,
+        checked_control,
+    )?;
+    let pending = IncompleteCallIndex::from_named_sources_controlled(
+        &sources,
+        store,
+        defs,
+        packages,
+        pending_control,
+    )?;
+    Ok((checked, pending, diagnostics, preparation, caller))
 }
 fn cursor(text: &str, expression: &str) -> u32 {
     (text.rfind(expression).unwrap() + expression.len()) as u32
@@ -303,5 +331,107 @@ fn closing_an_invalid_call_preserves_the_original_typed_error_and_exact_location
             let (_, _, diagnostics, preparation, _) = analyze(repair, "Box[Int]", reverse);
             assert!(diagnostics.is_empty() && preparation.is_empty());
         }
+    }
+}
+
+struct Budget {
+    calls: std::sync::atomic::AtomicUsize,
+    allowed: usize,
+}
+impl Budget {
+    fn new(allowed: usize) -> Self {
+        Self {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            allowed,
+        }
+    }
+    fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+impl dotty::AnalysisControl for Budget {
+    fn check(&self) -> Result<(), dotty::AnalysisCancelled> {
+        if self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            < self.allowed
+        {
+            Ok(())
+        } else {
+            Err(dotty::AnalysisCancelled)
+        }
+    }
+}
+
+#[test]
+fn cancelled_index_builds_retry_with_owned_signatures_and_surviving_checked_views() {
+    use std::sync::Arc;
+    for reverse in [false, true] {
+        let checked = Budget::new(usize::MAX);
+        let pending = Arc::new(Budget::new(usize::MAX));
+        let (previous, previous_help, errors, _, text) = analyze_controlled(
+            "b.pick(7,1,",
+            "Box[Int]",
+            reverse,
+            &checked,
+            pending.clone(),
+        )
+        .unwrap();
+        assert!(errors.is_empty());
+        let at = cursor(&text, "b.pick(7,1,");
+        let view = previous_help.at(USE, at).unwrap();
+        assert_eq!(view.candidates.len(), 2);
+        assert!(
+            view.candidates
+                .iter()
+                .all(|c| c.parameters.len() == 4 && named(&c.result) == "Int")
+        );
+        let good = text.find("keep(7,1)").unwrap() as u32;
+        let previous_symbol = previous.symbol_at(USE, good).unwrap();
+        for checked_phase in [true, false] {
+            let count = if checked_phase {
+                checked.calls()
+            } else {
+                pending.calls()
+            };
+            assert!(count > 5);
+            for allowed in [0, count / 2, count - 1] {
+                let left = Budget::new(if checked_phase { allowed } else { usize::MAX });
+                let right = Arc::new(Budget::new(if checked_phase {
+                    usize::MAX
+                } else {
+                    allowed
+                }));
+                assert!(matches!(
+                    analyze_controlled("b.pick(7,1,", "Box[Int]", reverse, &left, right),
+                    Err(dotty::AnalysisCancelled)
+                ));
+                assert_eq!(previous.symbol_at(USE, good).unwrap(), previous_symbol);
+                assert_eq!(previous_help.at(USE, at).unwrap().candidates.len(), 2);
+            }
+        }
+        // New revision: the third operand selects the Boolean-third overload,
+        // while a receiver edit changes its concrete result type.
+        let (next, help, errors, _, text) =
+            analyze("b.pick(true,1,false,", "Box[Boolean]", reverse);
+        assert!(errors.is_empty());
+        let candidates = help.at(USE, cursor(&text, "b.pick(true,1,false,")).unwrap();
+        let [candidate] = candidates.candidates.as_slice() else {
+            panic!()
+        };
+        assert_eq!(candidate.active_parameter, Some(3));
+        assert_eq!(named(&candidate.result), "Boolean");
+        assert_eq!(named(&candidate.parameters[2].ty), "Boolean");
+        assert_eq!(named(&candidate.parameters[3].ty), "Int");
+        assert_eq!(candidate.target.source, OPS);
+        assert!(
+            next.symbol_at(USE, text.rfind("pick").unwrap() as u32)
+                .is_none()
+        );
+        assert_eq!(previous.symbol_at(USE, good).unwrap(), previous_symbol);
+        assert_eq!(
+            named(&previous_help.at(USE, at).unwrap().candidates[0].result),
+            "Int"
+        );
     }
 }

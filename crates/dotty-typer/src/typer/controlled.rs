@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 /// A typer whose operations cooperatively observe one caller-owned control.
 ///
-/// Failed and cancelled attempts restore the existing transaction checkpoints,
-/// including resolver state, diagnostics and source-to-typed bindings. Earlier
-/// committed operations remain available. Cancellation is sticky for this driver;
+/// Signature, body and expression operations restore interrupted transaction
+/// checkpoints, including resolver state, diagnostics and source-to-typed bindings.
+/// Inspection methods retain earlier successful prefix/callback operations; see
+/// their disposable-session contract. Earlier committed operations remain available. Cancellation is sticky for this driver;
 /// call [`Self::into_uncontrolled`] and install a fresh control for a retry.
 /// Polls occur during signature completion, expression traversal and immediately
 /// before transaction commit. External resolvers/callbacks must return before a
@@ -157,6 +158,41 @@ impl<'a> ControlledSourceTyper<'a> {
         expected: TypeId,
     ) -> Result<TreeId<Typed>, AnalysisError<TyperError>> {
         self.run(|typer| typer.type_expression_expected(tree, context, expected))
+    }
+
+    /// Inspects a method expression using the same lexical subset as
+    /// [`SourceTyper::inspect_method_expression`]. The temporary driver inherits
+    /// this control for prefix typing and callback operations. Cancellation is
+    /// reported even if the callback handles a nested typing error.
+    ///
+    /// Each internal typing operation keeps its rollback contract. Earlier
+    /// successful prefix/callback operations can retain semantic allocations;
+    /// the whole inspection is not an atomic transaction. Use a disposable
+    /// revision and discard its output on interruption. Callback contexts and
+    /// typed trees are temporary; copy owned presentation data before returning.
+    /// Callbacks must return before cancellation can be observed.
+    pub fn inspect_method_expression<T>(
+        &mut self,
+        owner: SymbolId,
+        target: TreeId<Untyped>,
+        inspect: impl FnOnce(&mut SourceTyper<'_>, ExpressionContext) -> T,
+    ) -> Result<Option<T>, AnalysisError<TyperError>> {
+        self.run(|typer| typer.inspect_method_expression(owner, target, inspect))
+    }
+
+    /// Inspects primary parent operands in the original uninitialized receiver
+    /// context, inheriting control through constructor completion and callback
+    /// typing. Uses [`SourceTyper::inspect_parent_arguments`]'s identity/subset
+    /// checks and the same per-operation allocation contract as
+    /// [`Self::inspect_method_expression`]. Discard the disposable revision on
+    /// interruption; no callback value is returned after observed cancellation.
+    pub fn inspect_parent_arguments<T>(
+        &mut self,
+        class: SymbolId,
+        parent: TreeId<Untyped>,
+        inspect: impl FnOnce(&mut SourceTyper<'_>, ExpressionContext) -> T,
+    ) -> Result<Option<T>, AnalysisError<TyperError>> {
+        self.run(|typer| typer.inspect_parent_arguments(class, parent, inspect))
     }
 
     /// Borrows committed state for queries; does not expose uncontrolled mutation.

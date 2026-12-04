@@ -181,12 +181,64 @@ impl ResolvedMemberIndex {
         typed_ast: &AstArena<Typed>,
         store: &SemanticStore,
     ) -> Self {
+        Self::build_with_control(sources, bodies, headers, typed_ast, store, None)
+            .expect("an uncontrolled index build cannot be cancelled")
+    }
+
+    /// Builds the same owned views as [`Self::build`], observing cancellation
+    /// between files, declarations and indexed uses, and before publication.
+    /// All input stores/arenas must belong to one unmodified session. Inputs
+    /// are borrowed read-only; interruption drops the unfinished index, leaves
+    /// earlier indexes and inputs intact, and returns no partial views.
+    /// Poll counts and latency are not stable guarantees; individual
+    /// projection/sorting helpers run to completion. Retry with a fresh control.
+    pub fn build_controlled(
+        sources: &NamedClassSources<'_>,
+        bodies: &CheckedClassBodies,
+        typed_ast: &AstArena<Typed>,
+        store: &SemanticStore,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisCancelled> {
+        Self::build_with_headers_controlled(
+            sources,
+            bodies,
+            &crate::ClassHeaderBindings::default(),
+            typed_ast,
+            store,
+            control,
+        )
+    }
+
+    /// Includes committed parent uses with [`Self::build_controlled`]'s
+    /// cancellation and read-only input contract. Successful query results,
+    /// diagnostics and reference ordering match [`Self::build_with_headers`].
+    pub fn build_with_headers_controlled(
+        sources: &NamedClassSources<'_>,
+        bodies: &CheckedClassBodies,
+        headers: &crate::ClassHeaderBindings,
+        typed_ast: &AstArena<Typed>,
+        store: &SemanticStore,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisCancelled> {
+        Self::build_with_control(sources, bodies, headers, typed_ast, store, Some(control))
+    }
+
+    fn build_with_control(
+        sources: &NamedClassSources<'_>,
+        bodies: &CheckedClassBodies,
+        headers: &crate::ClassHeaderBindings,
+        typed_ast: &AstArena<Typed>,
+        store: &SemanticStore,
+        control: Option<&dyn crate::AnalysisControl>,
+    ) -> Result<Self, crate::AnalysisCancelled> {
+        crate::analysis_control::check(control)?;
         let headers = (!headers.index.is_empty()).then_some(headers);
         let mut index = Self::default();
         let mut targets = HashMap::new();
         let mut method_formals: HashMap<SymbolId, Vec<SourceMethodParameter>> = HashMap::new();
         let mut valid_files = Vec::new();
         for file in sources.files() {
+            crate::analysis_control::check(control)?;
             let navigation = match file.navigation() {
                 Ok(navigation) => navigation,
                 Err(error) => {
@@ -197,6 +249,7 @@ impl ResolvedMemberIndex {
             let mut class_declarations = Vec::new();
             let mut field_declarations = Vec::new();
             for class in file.classes() {
+                crate::analysis_control::check(control)?;
                 if let Some(name) = file.named().syntax().member_names.class_name(class.tree) {
                     // The navigation index has validated this canonical tree and its class range.
                     let declaration = file.ast().get(class.tree).position.unwrap().span().range();
@@ -222,6 +275,7 @@ impl ResolvedMemberIndex {
                     .copied()
                     .chain(class.fields().map(|f| f.symbol))
                 {
+                    crate::analysis_control::check(control)?;
                     match crate::source_field_access::field_target(
                         file,
                         navigation,
@@ -242,6 +296,7 @@ impl ResolvedMemberIndex {
             let parameters =
                 crate::source_parameters::declarations(file, store, &mut index.diagnostics);
             for p in &parameters {
+                crate::analysis_control::check(control)?;
                 if let ParameterDeclaration::Method(formal) = p {
                     method_formals
                         .entry(formal.method)
@@ -265,6 +320,7 @@ impl ResolvedMemberIndex {
         }
         let mut type_parameters = crate::source_type_parameters::TypeParameters::default();
         for (file, ..) in &valid_files {
+            crate::analysis_control::check(control)?;
             type_parameters.record(file, store);
         }
         targets.extend(
@@ -274,6 +330,7 @@ impl ResolvedMemberIndex {
                 .map(|(&id, &target)| (id, target)),
         );
         for (file, navigation, class_declarations, field_declarations, parameters) in valid_files {
+            crate::analysis_control::check(control)?;
             let mut type_references = crate::source_type_references::signature_references(
                 file,
                 &targets,
@@ -404,6 +461,7 @@ impl ResolvedMemberIndex {
             let parent_sites = parents.iter().map(|s| (s.parent, s.origin));
             let construction_sites = constructions.iter().map(|s| (s.class, s.origin));
             for (class, span) in merge_sites(parent_sites, construction_sites) {
+                crate::analysis_control::check(control)?;
                 index.references.entry(class).or_default().push(span);
             }
             let mut calls = Vec::new();
@@ -416,6 +474,7 @@ impl ResolvedMemberIndex {
                 .calls_in_file(file, navigation, bodies, typed_ast, store)
                 .flatten()
             {
+                crate::analysis_control::check(control)?;
                 let call = site.call;
                 base_calls.insert(site.tree, call);
                 index
@@ -426,6 +485,7 @@ impl ResolvedMemberIndex {
                 calls.push(call);
             }
             for (tree, node) in file.ast().iter() {
+                crate::analysis_control::check(control)?;
                 if !matches!(node.kind, crate::core::TreeKind::Apply(_)) {
                     continue;
                 }
@@ -520,6 +580,7 @@ impl ResolvedMemberIndex {
                 .chain(locals.iter().enumerate().map(|(i, (id, _))| (*id, i)))
                 .collect();
             for (slot, declaration) in parameters.iter().enumerate() {
+                crate::analysis_control::check(control)?;
                 if let ParameterDeclaration::Constructor(p) = declaration {
                     slots.insert(p.formal, slot);
                 }
@@ -527,6 +588,7 @@ impl ResolvedMemberIndex {
             let mut fields = Vec::new();
             let mut parameter_uses = Vec::new();
             for name in file.named().syntax().member_names.term_names() {
+                crate::analysis_control::check(control)?;
                 let Some(access) = crate::source_field_access::term_binding(
                     file, navigation, name, bodies, headers, typed_ast, store,
                 ) else {
@@ -571,6 +633,7 @@ impl ResolvedMemberIndex {
                 .collect();
             let mut member_types = HashMap::new();
             for name in file.named().syntax().member_names.term_names() {
+                crate::analysis_control::check(control)?;
                 let Some(&member) = member_sites.get(&name.name.start()) else {
                     continue;
                 };
@@ -606,6 +669,7 @@ impl ResolvedMemberIndex {
             let labels = argument_labels.iter().map(|(span, p)| (p.symbol(), *span));
             let accesses = fields.iter().map(|access| (access.field, access.origin));
             for (symbol, span) in merge_sites(merge_sites(reads, accesses), labels) {
+                crate::analysis_control::check(control)?;
                 index.references.entry(symbol).or_default().push(span);
             }
             let method_declarations = navigation.method_targets();
@@ -667,6 +731,7 @@ impl ResolvedMemberIndex {
             type_references.sort_unstable_by_key(|r| r.origin.span().range().start());
             let mut touched = std::collections::HashSet::new();
             for reference in &type_references {
+                crate::analysis_control::check(control)?;
                 touched.insert(reference.symbol);
                 index
                     .references
@@ -675,6 +740,7 @@ impl ResolvedMemberIndex {
                     .push(reference.origin);
             }
             for symbol in touched {
+                crate::analysis_control::check(control)?;
                 let sites = index.references.get_mut(&symbol).unwrap();
                 // Previous files form a prefix, regardless of their numeric IDs.
                 // Sort/deduplicate only this file, not the growing project index.
@@ -716,7 +782,8 @@ impl ResolvedMemberIndex {
             );
         }
         index.type_parameters = type_parameters.declarations;
-        index
+        crate::analysis_control::check(control)?;
+        Ok(index)
     }
 
     /// File indexing and declaration errors in input file order.

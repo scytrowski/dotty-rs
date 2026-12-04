@@ -2,8 +2,9 @@
 
 This contract covers signature completion and source body typing through the
 public `dotty` library. Project revisions, scheduling and artifact/diagnostic
-publication remain compiler/LSP responsibilities. Production behavior was
-measured at `758ad3e670` with the distinct-method-name harness in the measurement correction commit.
+publication remain compiler/LSP responsibilities. The source-typing measurement
+below records `758ad3e670` with the distinct-method-name harness in its correction
+commit; it predates controlled index construction and does not measure its cost.
 
 ## Public control and state guarantees
 
@@ -62,6 +63,37 @@ compares class bytes against a fresh run and executes `40` and `7` on JDK 21 in
 both source orders. A separate test requests cancellation after real binary
 class loading, checks store/resolver rollback, then retries in that same session.
 
+`ResolvedMemberIndex::build_controlled` and `build_with_headers_controlled` borrow
+sources, bodies, headers, arena and store read-only. They poll between files,
+declarations, trees and uses and before returning. Cancellation drops the new
+index without changing those inputs or previous owned indexes. Retry uses the
+same inputs and a fresh control. Successful results retain ordinary query and
+reference ordering, including earlier partial body evidence.
+
+`IncompleteCallIndex::build_controlled` and `from_named_sources_controlled` consume
+the disposable semantic store/packages on success or interruption. They poll in
+recovered-file preparation and signature phases, between files/lists, and within
+method/parent probes. Their `Arc` control is inherited by temporary drivers for
+lexical prefixes and callback typing. A handled nested carrier still makes the
+outer inspection return `AnalysisError::Cancelled`. Each internal typing operation
+keeps its existing rollback contract, but successful earlier operations may retain
+allocations. Whole inspection is not atomic. Callback contexts and typed trees
+remain temporary. Interruption returns no candidates or partial index; a retry
+starts with a fresh disposable semantic session. Checked indexes built before
+this consuming step remain readable. Ordinary ill-typed/unsupported prefixes
+continue to give empty provisional views; they are distinct from cancellation.
+
+Tests interrupt every observed representative checked/provisional index checkpoint,
+including empty input and final publication, in both source orders. They cover
+generic receivers, four-slot overloads differing at the third formal, allocations,
+legacy parent recovery, rejected prefixes, surviving old indexes and fresh retry.
+The compiler fixture consumes the same public APIs with its single `dotty`
+dependency and retains the JVM artifact/runtime comparison. A deterministic LSP
+worker test cancels two revisions at the provisional index's last check and
+publishes the third. Stdio tests edit complete calls through two unfinished
+receiver/overload revisions and repair, with both URI orders, UTF-8/UTF-16, CRLF
+and emoji. These prove typed views/publication behavior, not a latency bound.
+
 The LSP fixture shares one token per document revision, cancels it after accepted
 changes/close or shutdown, and keeps at most one waiting rebuild. Interrupted
 analyses are never sent for publication; completed obsolete results still face
@@ -73,8 +105,9 @@ UTF-8/UTF-16 with CRLF and non-BMP text.
 
 Control is cooperative. Blocking resolver IO and caller callbacks must return
 before cancellation can be observed. Parser internals, backend emission and
-recovered-call index construction have no new internal checkpoints in this
-increment; the fixture checks before/after their surrounding work. Cancellation
+individual naming/projection/sorting helpers have no internal checkpoints;
+the fixture checks around their work. Index builders themselves now cooperate.
+Caller-provided iterators/callbacks must also return before the next check. Cancellation
 does not implement incremental invalidation, stable identities across sessions,
 a compiler driver or production LSP server. Existing fuel/recursion limits stay
 in effect. No Scala acceptance, JVM lowering or historical corpus baseline changes.

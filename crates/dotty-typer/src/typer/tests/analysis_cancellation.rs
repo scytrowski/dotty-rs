@@ -156,3 +156,139 @@ fn controlled_errors_keep_the_original_adt_and_precancelled_operations_do_not_st
     assert_eq!(typer.state().store().checkpoint(), checkpoint);
     assert_eq!(TyperError::AnalysisCancelled.diagnostic_code(), None);
 }
+
+fn inspection_attempt(allowed: usize, parent: bool) -> usize {
+    let (parsed, mut store, packages, defs, index, source) = parse_and_name(
+        "class Base(n: Int); class C(n: Int) extends Base(n + 1) { def good(): Int = 7; def run(x: Int): Int = { val saved = x + 1; if saved > 0 then saved else 0 } }",
+    );
+    let (good, _) = method_definition_and_rhs(&parsed, &store, &index, source, "good");
+    let (owner, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let SourceDefinition::Canonical {
+        tree: good_tree, ..
+    } = index.definition_of(good).unwrap()
+    else {
+        panic!()
+    };
+    let TreeKind::Block(block) = &parsed.ast.get(rhs).kind else {
+        panic!()
+    };
+    let target = block.expr;
+    let (class, parent_tree, argument) = parsed
+        .ast
+        .iter()
+        .find_map(|(tree, node)| {
+            let TreeKind::TypeDef(def) = &node.kind else {
+                return None;
+            };
+            if store.names.resolve(def.name.as_name().text()) != "C" {
+                return None;
+            }
+            let TreeKind::Template(template) = &parsed.ast.get(def.rhs).kind else {
+                return None;
+            };
+            let parent = template.parents[0];
+            let TreeKind::Apply(call) = &parsed.ast.get(parent).kind else {
+                return None;
+            };
+            Some((index.symbol_at(source, tree).unwrap(), parent, call.args[0]))
+        })
+        .unwrap();
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    let good_root = typer.type_method_definition(good_tree).unwrap();
+    typer.complete_symbol(owner).unwrap();
+    typer.complete_symbol(class).unwrap();
+    let arena = typer.typed_ast().checkpoint();
+    let control = Arc::new(Checkpoints::new(allowed));
+    let mut typer = typer.controlled(control.clone());
+    let result = if parent {
+        typer.inspect_parent_arguments(class, parent_tree, |probe, context| {
+            // Deliberately swallow the internal carrier: the outer boundary
+            // must still report operational cancellation.
+            probe.type_expression(argument, context).is_ok()
+        })
+    } else {
+        typer.inspect_method_expression(owner, target, |probe, context| {
+            probe.type_expression(target, context).is_ok()
+        })
+    };
+    if allowed == usize::MAX {
+        assert_eq!(result.unwrap(), Some(true));
+    } else {
+        assert!(
+            matches!(result, Err(AnalysisError::Cancelled(AnalysisCancelled))),
+            "{result:?} at {allowed}, parent={parent}"
+        );
+        let mut retry = typer
+            .into_uncontrolled()
+            .controlled(Arc::new(CancellationToken::new()));
+        let result = if parent {
+            retry.inspect_parent_arguments(class, parent_tree, |probe, context| {
+                probe.type_expression(argument, context).is_ok()
+            })
+        } else {
+            retry.inspect_method_expression(owner, target, |probe, context| {
+                probe.type_expression(target, context).is_ok()
+            })
+        };
+        assert_eq!(result.unwrap(), Some(true));
+        typer = retry;
+    }
+    assert_eq!(typer.state().typed_ast().checkpoint(), arena);
+    assert_eq!(
+        typer.state().source_typed_index().get(source, good_tree),
+        Some(good_root)
+    );
+    control.calls.load(Ordering::Relaxed)
+}
+
+#[test]
+fn inspection_probes_inherit_control_and_do_not_hide_swallowed_cancellation() {
+    for parent in [false, true] {
+        let count = inspection_attempt(usize::MAX, parent);
+        assert!(count > 5);
+        for allowed in 0..count {
+            inspection_attempt(allowed, parent);
+        }
+    }
+}
+
+#[test]
+fn a_callback_request_is_observed_before_its_value_can_escape() {
+    let (parsed, mut store, packages, defs, index, source) =
+        parse_and_name("class C { def run(): Int = 7 }");
+    let (owner, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let token = Arc::new(CancellationToken::new());
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages)
+        .controlled(token.clone());
+    assert!(matches!(
+        typer.inspect_method_expression(owner, rhs, |_, _| {
+            token.cancel();
+            42
+        }),
+        Err(AnalysisError::Cancelled(AnalysisCancelled))
+    ));
+}
+
+#[test]
+fn a_rejected_inspection_prefix_keeps_its_typed_error_and_rolls_back() {
+    let (parsed, mut store, packages, defs, index, source) =
+        parse_and_name("class C { def run(): Int = { val saved: Int = false; saved } }");
+    let (owner, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let TreeKind::Block(block) = &parsed.ast.get(rhs).kind else {
+        panic!()
+    };
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    typer.complete_symbol(owner).unwrap();
+    let before = typer.store().checkpoint();
+    let mut typer = typer.controlled(Arc::new(CancellationToken::new()));
+    let result = typer.inspect_method_expression(owner, block.expr, |_, _| {
+        panic!("a bad prefix must withhold its callback")
+    });
+    assert!(matches!(
+        result,
+        Err(AnalysisError::Failed(
+            TyperError::LocalValueTypeMismatch { .. }
+        ))
+    ));
+    assert_eq!(typer.state().store().checkpoint(), before);
+}
