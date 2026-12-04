@@ -1003,6 +1003,14 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// TASTy keeps the underlying pattern; no JVM instruction, temporary or frame is
 /// introduced. Existing typed/alternative wrappers retain their rules, including
 /// guards, source order and exhaustiveness.
+/// Empty-statements block values also work, including nested genuine wrappers
+/// around existing primitive operands. Preserve original BLOCK/result edges and
+/// exact source/typed bindings; the wrapper adds no instruction, temporary or
+/// frame. Its child retains evaluation order, exceptions, stack/local bounds and
+/// control flow. Every wrapper consumes node/depth budget, including in TASTy
+/// projection. Statements, declarations, assignments, returns and new nested calls
+/// remain excluded. Source-only blocks elided in Boolean conditions retain their
+/// unsupported shape; no typed block is manufactured.
 /// Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded final
 /// cases and qualified/aliased types remain excluded;
 /// other patterns and selector families retain their restrictions.

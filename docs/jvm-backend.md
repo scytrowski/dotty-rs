@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Empty-statements primitive block arguments follow
+[the empty block argument contract](jvm-empty-block-call-arguments.md).
+
 Parenthesized primitive patterns in call arguments follow
 [the parenthesized pattern contract](jvm-parenthesized-match-patterns.md).
 

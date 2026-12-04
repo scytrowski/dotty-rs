@@ -416,6 +416,16 @@ or frame is introduced. Existing typed wildcard/alternative wrappers keep their
 rules; guards and exhaustiveness are unchanged. See the parenthesized match
 pattern contract in the repository docs.
 
+Empty-statements block values also work in primitive call arguments, including
+nested genuine blocks around existing operands. Preserve each original BLOCK and
+result edge, source/typed bindings and canonical result type. A block adds no JVM
+instruction, temporary or frame; its child retains its evaluation, exceptions,
+stack peak, local high-water mark and control flow. Every wrapper consumes node
+and depth budgets, including during TASTy projection. Statements, declarations,
+assignments, local returns and new nested calls remain excluded. Source-only
+blocks elided by Boolean-condition completion retain their unsupported shape;
+no typed block is manufactured. See the empty block argument contract.
+
 Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded
 final cases and qualified/aliased types remain excluded.
 See the guarded typed/wildcard match argument contracts in the repository docs.
