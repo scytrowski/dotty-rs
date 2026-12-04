@@ -133,6 +133,32 @@ fn an_empty_checked_index_observes_cancellation_before_publishing() {
     ));
 }
 
+// Cross-session retries compare copied presentation structure, not semantic IDs.
+fn copied_type(ty: &SourceType) -> String {
+    match &ty.kind {
+        SourceTypeKind::Named(named) => named.name.to_string(),
+        SourceTypeKind::Applied {
+            constructor,
+            arguments,
+        } => format!(
+            "{}[{}]",
+            copied_type(constructor),
+            arguments
+                .iter()
+                .map(copied_type)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        other => panic!("unexpected fixture type: {other:?}"),
+    }
+}
+fn copied_parameters(parameters: &[SourceSignatureParameter]) -> Vec<(String, String)> {
+    parameters
+        .iter()
+        .map(|p| (p.name.to_string(), copied_type(&p.ty)))
+        .collect()
+}
+
 fn provisional_attempt(
     allowed: Option<usize>,
     legacy: bool,
@@ -221,12 +247,37 @@ fn provisional_attempt(
     (
         pending.map(|index| {
             if legacy || expression.starts_with("new ") {
-                format!(
-                    "{:?}",
-                    index.primary_constructor_at(SourceId::from_index(2), at)
-                )
+                index
+                    .primary_constructor_at(SourceId::from_index(2), at)
+                    .map(|view| {
+                        format!(
+                            "Some({:?})",
+                            (
+                                view.active_parameter,
+                                copied_type(view.instance),
+                                copied_parameters(view.parameters)
+                            )
+                        )
+                    })
+                    .unwrap_or_else(|| "None".into())
             } else {
-                format!("{:?}", index.at(SourceId::from_index(2), at))
+                index
+                    .at(SourceId::from_index(2), at)
+                    .map(|view| {
+                        format!(
+                            "Some({:?})",
+                            view.candidates
+                                .iter()
+                                .map(|c| (
+                                    c.name.to_string(),
+                                    c.active_parameter,
+                                    copied_parameters(c.parameters),
+                                    copied_type(&c.result)
+                                ))
+                                .collect::<Vec<_>>()
+                        )
+                    })
+                    .unwrap_or_else(|| "None".into())
             }
         }),
         budget.calls.load(Ordering::Relaxed),

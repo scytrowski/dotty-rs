@@ -509,3 +509,20 @@ have checks around their work; blocking resolver IO and callbacks must return
 before the next cooperative checkpoint. Project scheduling and publication
 remain in this fixture, outside the compiler library. See
 [the cancellation contract and measurements](../../../docs/cooperative-analysis-cancellation.md).
+
+
+Checked navigation and provisional signature-help indexes now use the same
+revision control internally. The fixture uses
+`ResolvedMemberIndex::build_with_headers_controlled` and
+`IncompleteCallIndex::build_controlled`; interrupted builders publish no partial
+index. Probes inherit control while typing lexical prefixes, method operands
+and parent arguments. Successful earlier probe operations may retain allocations
+in the disposable session, which is dropped on interruption.
+
+A deterministic worker test interrupts two revisions at the final provisional
+index check, then reads fourth-parameter Boolean help from the completed third
+revision. The stdio regression sends rapid unfinished receiver/overload edits,
+checks current syntax diagnostics and signature help, and repairs the call to
+restore checked hover/definition. Both URI orders and encodings include CRLF
+and emoji. Parser internals and individual naming/projection helpers still run
+to completion between checks; no cancellation deadline is implied.

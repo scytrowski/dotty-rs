@@ -169,6 +169,10 @@ fn inspection_attempt(allowed: usize, parent: bool) -> usize {
     else {
         panic!()
     };
+    let TreeKind::Block(block) = &parsed.ast.get(rhs).kind else {
+        panic!()
+    };
+    let target = block.expr;
     let (class, parent_tree, argument) = parsed
         .ast
         .iter()
@@ -203,8 +207,8 @@ fn inspection_attempt(allowed: usize, parent: bool) -> usize {
             probe.type_expression(argument, context).is_ok()
         })
     } else {
-        typer.inspect_method_expression(owner, rhs, |probe, context| {
-            probe.type_expression(rhs, context).is_ok()
+        typer.inspect_method_expression(owner, target, |probe, context| {
+            probe.type_expression(target, context).is_ok()
         })
     };
     if allowed == usize::MAX {
@@ -222,8 +226,8 @@ fn inspection_attempt(allowed: usize, parent: bool) -> usize {
                 probe.type_expression(argument, context).is_ok()
             })
         } else {
-            retry.inspect_method_expression(owner, rhs, |probe, context| {
-                probe.type_expression(rhs, context).is_ok()
+            retry.inspect_method_expression(owner, target, |probe, context| {
+                probe.type_expression(target, context).is_ok()
             })
         };
         assert_eq!(result.unwrap(), Some(true));
@@ -263,4 +267,28 @@ fn a_callback_request_is_observed_before_its_value_can_escape() {
         }),
         Err(AnalysisError::Cancelled(AnalysisCancelled))
     ));
+}
+
+#[test]
+fn a_rejected_inspection_prefix_keeps_its_typed_error_and_rolls_back() {
+    let (parsed, mut store, packages, defs, index, source) =
+        parse_and_name("class C { def run(): Int = { val saved: Int = false; saved } }");
+    let (owner, rhs) = method_definition_and_rhs(&parsed, &store, &index, source, "run");
+    let TreeKind::Block(block) = &parsed.ast.get(rhs).kind else {
+        panic!()
+    };
+    let mut typer = SourceTyper::new(&parsed.ast, source, &index, &mut store, defs, &packages);
+    typer.complete_symbol(owner).unwrap();
+    let before = typer.store().checkpoint();
+    let mut typer = typer.controlled(Arc::new(CancellationToken::new()));
+    let result = typer.inspect_method_expression(owner, block.expr, |_, _| {
+        panic!("a bad prefix must withhold its callback")
+    });
+    assert!(matches!(
+        result,
+        Err(AnalysisError::Failed(
+            TyperError::LocalValueTypeMismatch { .. }
+        ))
+    ));
+    assert_eq!(typer.state().store().checkpoint(), before);
 }

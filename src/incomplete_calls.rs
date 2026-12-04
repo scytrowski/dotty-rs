@@ -308,6 +308,7 @@ impl IncompleteCallIndex {
         )
         .expect("an uncontrolled candidate capture cannot be cancelled")
     }
+
     /// Captures already named recovered calls with [`Self::build_controlled`]'s
     /// owned/disposable-session cancellation contract. Polls between files and
     /// unfinished lists and inside lexical-prefix/operand typing. Uses the exact

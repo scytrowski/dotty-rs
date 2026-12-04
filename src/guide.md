@@ -2683,12 +2683,26 @@ signatures.complete_all_controlled(NoResolver, retry.clone())?;
 let (report, work) = signatures.finish_with_body_work();
 assert!(report.failures.is_empty());
 let check = work.check_controlled(file.classes()[0].symbol, &mut store,
-    defs, &packages, &mut arena, NoResolver, retry)?;
+    defs, &packages, &mut arena, NoResolver, retry.clone())?;
 let (body, report) = check.into_parts();
 assert!(report.errors.is_empty());
 let mut bodies = CheckedClassBodies::default();
 bodies.record(body)?;
 assert!(bodies.complete(file.classes()[0].symbol).is_ok());
+let previous = dotty::ResolvedMemberIndex::build_with_headers_controlled(
+    &sources, &bodies, &bindings, &arena, &store, retry.as_ref())?;
+let stopped = CancellationToken::new();
+stopped.cancel();
+assert!(matches!(dotty::ResolvedMemberIndex::build_with_headers_controlled(
+    &sources, &bodies, &bindings, &arena, &store, &stopped), Err(AnalysisCancelled)));
+// Provisional capture consumes the disposable semantic session. Checked views
+// remain owned and readable after its stores have been released.
+let unfinished = dotty::IncompleteCallIndex::from_named_sources_controlled(
+    &sources, store, defs, packages, retry)?;
+let at = "class C { def value(): Int = 40 }".find("value").unwrap() as u32;
+assert_eq!(&*previous.symbol_info_at(SourceId::from_index(1), at).unwrap().1.name,
+    "value");
+assert!(unfinished.at(SourceId::from_index(1), at).is_none());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -2712,7 +2726,26 @@ and transaction entry/commit. Controlled signature publication snapshots its
 binding destination and restores it even when cancellation is observed after
 merging; the ordinary API keeps its existing publication path. Checks cannot
 preempt a blocking resolver or caller callback and provide no wall-clock
-deadline or stable poll count. The LSP fixture also checks between source files
-and around recovered-call indexing. Parser internals and backend emission are
-separate operations. No incremental invalidation or cross-session identity is
+deadline or stable poll count.
+
+[`ResolvedMemberIndex::build_controlled`] and
+[`ResolvedMemberIndex::build_with_headers_controlled`] borrow the canonical
+inputs read-only and discard an interrupted index, preserving older owned
+views. Their control is borrowed for synchronous projection.
+[`IncompleteCallIndex::build_controlled`] and
+[`IncompleteCallIndex::from_named_sources_controlled`] consume the disposable
+store/packages and share an `Arc` control with temporary typing drivers.
+Interruption returns no partial index; retry uses a fresh semantic session.
+Both paths keep the ordinary builders' result ordering and supported subsets.
+
+The controlled typer's inspection methods inherit control in lexical prefixes,
+parent constructor contexts and callback typing. They report interruption even
+if a callback handles a nested typing error. Each internal operation retains
+its transaction behavior; a successful earlier prefix or callback operation can
+leave allocations in the disposable session. Whole inspection is not atomic.
+Only copy owned data out of its temporary contexts/trees, and discard that
+revision after interruption. The LSP fixture uses controlled checked/provisional
+index construction and publishes only completed current revisions.
+Parser internals, per-file naming, projection helpers and backend emission run
+to completion between their surrounding checks. No incremental invalidation or cross-session identity is
 implied by cancellation support.

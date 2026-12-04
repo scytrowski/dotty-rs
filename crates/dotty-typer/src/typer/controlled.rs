@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 /// A typer whose operations cooperatively observe one caller-owned control.
 ///
-/// Failed and cancelled attempts restore the existing transaction checkpoints,
-/// including resolver state, diagnostics and source-to-typed bindings. Earlier
-/// committed operations remain available. Cancellation is sticky for this driver;
+/// Signature, body and expression operations restore interrupted transaction
+/// checkpoints, including resolver state, diagnostics and source-to-typed bindings.
+/// Inspection methods retain earlier successful prefix/callback operations; see
+/// their disposable-session contract. Earlier committed operations remain available. Cancellation is sticky for this driver;
 /// call [`Self::into_uncontrolled`] and install a fresh control for a retry.
 /// Polls occur during signature completion, expression traversal and immediately
 /// before transaction commit. External resolvers/callbacks must return before a

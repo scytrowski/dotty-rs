@@ -190,7 +190,7 @@ impl ResolvedMemberIndex {
     /// All input stores/arenas must belong to one unmodified session. Inputs
     /// are borrowed read-only; interruption drops the unfinished index, leaves
     /// earlier indexes and inputs intact, and returns no partial views.
-    /// Poll counts and latency are not stable guarantees; individual bounded
+    /// Poll counts and latency are not stable guarantees; individual
     /// projection/sorting helpers run to completion. Retry with a fresh control.
     pub fn build_controlled(
         sources: &NamedClassSources<'_>,
