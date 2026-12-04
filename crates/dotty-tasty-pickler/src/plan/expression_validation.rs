@@ -1329,6 +1329,32 @@ impl Validator<'_, '_> {
                     .ok_or(PickleError::InvalidTypedTree {
                         tree: typed_argument,
                     })?;
+            let mut source_argument = source_argument;
+            let mut depth = depth;
+            // Parentheses are source-only. Authenticate each wrapper before
+            // dispatching an existing literal, caller-formal or current-this field
+            // leaf; computed operands retain their existing validator paths.
+            if matches!(source.kind, TreeKind::PhaseSpecific(UntypedNode::Parens(_)))
+                && (matches!(typed.kind, TreeKind::Ident(_) | TreeKind::Literal(_))
+                    || (matches!(typed.kind, TreeKind::Select(_))
+                        && matches!(self.ty(typed.ty)?, Type::TermRef {target:TermRefTarget::Symbol(field),..}
+                            if self.symbol(*field)?.kind == SymbolKind::Field)))
+            {
+                loop {
+                    let limit = self.limits.expression_depth_limit();
+                    if depth > limit {
+                        return Err(PickleError::LimitExceeded {kind:LimitKind::ExpressionDepth,limit});
+                    }
+                    let node = self.source_tree(source_argument)?;
+                    let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) = &node.kind else {break;};
+                    self.source_typed_binding(source_argument, typed_argument)?;
+                    self.span(node.position)?;
+                    self.charge(1)?;
+                    source_argument = parens.inner;
+                    depth += 1;
+                }
+            }
+            let source = self.source_tree(source_argument)?;
             let boolean_not = matches!(typed.kind, TreeKind::Select(_))
                 && (matches!(
                     source.kind,
