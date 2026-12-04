@@ -33,6 +33,12 @@ session interner. Bind sources in stable input order and retain their source
 identity. Keep parser features and effective language-import policy with the
 parse result when reproducing dialect-dependent behavior.
 
+[`DetachedParse::into_session_controlled`] checks while interning spellings and
+remapping arena nodes and parser diagnostics. Interruption drops that parse;
+already interned spellings remain valid in the session. Reparse to retry with
+a fresh control. Each remapping helper completes between checks, and binding
+still runs in caller-selected input order.
+
 
 For navigation, `ParseResult::member_names` exposes half-open UTF-8 name
 tokens for bare expression identifiers, explicit selections and simple value

@@ -75,6 +75,54 @@ fn controlled_parses_keep_exact_ast_diagnostics_and_ranges_or_discard_every_part
     }
 }
 
+#[test]
+fn binding_interruptions_keep_old_names_and_retry_produces_the_exact_parse() {
+    for text in [
+        "",
+        "import a.{b as c}; class Café[T](private val x: T) { def f = s\"😀 $x\" }",
+        "class Broken { val hidden: Int 1; def bad( = ; }",
+    ] {
+        let detached = || parse(text, &CancellationToken::new()).unwrap();
+        let seeded = || {
+            let mut names = NameInterner::new();
+            names.intern("already in the session");
+            names
+        };
+        let mut expected_names = seeded();
+        let expected = format!("{:?}", detached().into_session(&mut expected_names));
+        let probe = Budget::new(usize::MAX);
+        let mut names = seeded();
+        let complete = detached()
+            .into_session_controlled(&mut names, &probe)
+            .unwrap();
+        assert_eq!(format!("{complete:?}"), expected);
+        for allowed in 0..probe.calls.load(Ordering::Relaxed) {
+            let mut names = seeded();
+            let old = names.get("already in the session").unwrap();
+            assert!(matches!(
+                detached().into_session_controlled(&mut names, &Budget::new(allowed)),
+                Err(AnalysisCancelled)
+            ));
+            assert_eq!(names.resolve(old), "already in the session");
+            let retained = names.spellings().collect::<Vec<_>>();
+            assert!(
+                expected_names
+                    .spellings()
+                    .collect::<Vec<_>>()
+                    .starts_with(&retained)
+            );
+            let retry = detached()
+                .into_session_controlled(&mut names, &CancellationToken::new())
+                .unwrap();
+            assert_eq!(format!("{retry:?}"), expected, "budget={allowed}");
+            assert_eq!(
+                names.spellings().collect::<Vec<_>>(),
+                expected_names.spellings().collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
 struct RecordingSource {
     token: Token,
     calls: Cell<usize>,

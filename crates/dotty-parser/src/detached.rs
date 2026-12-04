@@ -71,6 +71,39 @@ impl DetachedParse {
         }
         self.result
     }
+
+    /// Binds names like [`Self::into_session`], checking before each spelling,
+    /// arena node and diagnostic, and before returning the completed parse.
+    /// Cancellation consumes this detached input and drops the partially remapped
+    /// tree and diagnostics. Spellings already interned in `session` remain:
+    /// existing IDs stay valid, and no symbols or other semantic state change.
+    /// Retry by parsing the original source again with a fresh control. Binding
+    /// in input order remains the caller's responsibility. Individual interning
+    /// and node/diagnostic remapping helpers run to completion between checks;
+    /// no latency bound or stable checkpoint count is promised.
+    pub fn into_session_controlled(
+        mut self,
+        session: &mut NameInterner,
+        control: &dyn dotty_core::AnalysisControl,
+    ) -> Result<ParseResult, dotty_core::AnalysisCancelled> {
+        control.check()?;
+        let mut ids = Vec::new();
+        for spelling in self.names.spellings() {
+            control.check()?;
+            ids.push(session.intern(spelling));
+        }
+        let names = SessionNames(ids);
+        for node in self.result.ast.iter_mut() {
+            control.check()?;
+            names.remap_tree(&mut node.kind);
+        }
+        for diagnostic in &mut self.result.diagnostics {
+            control.check()?;
+            diagnostic.remap_names(|name| names.name(name));
+        }
+        control.check()?;
+        Ok(self.result)
+    }
 }
 
 struct SessionNames(Vec<NameId>);
