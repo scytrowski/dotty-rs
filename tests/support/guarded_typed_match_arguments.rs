@@ -122,6 +122,12 @@ fn guarded_typed_match_arguments_compose_across_families_results_receivers_and_s
         false,
         0,
     ));
+    emit(&super::multi_int_match_call_arguments::source(
+        "Int",
+        "flag match {case true if other => this.seed;case false => value;case _ => value}",
+        false,
+        0,
+    ));
 }
 
 #[test]
