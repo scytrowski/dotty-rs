@@ -503,3 +503,87 @@ fn boolean_alternatives_authenticate_children_bindings_coverage_and_limits() {
         .is_err()
     );
 }
+
+// Derive thirteen methods from the frozen source; keep its eight clients unchanged.
+fn fixture_source() -> String {
+    let mut holder = false;
+    let mut changed = 0;
+    let lines=include_str!("../fixtures/jvm_tasty_guarded_typed_matches/GuardedTypedMatches.scala").lines().map(|line| {
+        if line.starts_with("class Holder(") {holder=true;}
+        if line.contains("def choose") {
+            changed+=1;let mut result=line.replace("(x match", "(flag match");
+            for family in ["Int","Boolean","Long","Float","Double"] {
+                result=result.replace(&format!("case _:{family} if flag"),"case (true | false) | true if flag")
+                    .replace(&format!("case _:{family} if other"),"case false | true if other")
+                    .replace(&format!("case _:{family} if guard"),"case true | false if guard")
+                    .replace(&format!("case _:{family} =>"),"case (true | false) | false =>");
+            }result
+        }else if line.contains("def mixed(") {
+            changed+=1;line.replace("case true if flag","case true | true if flag")
+                .replace("case _:Boolean if other","case (false | true) | false if other")
+                .replace("case false => 13","case false | false => 13")
+        }else if line.contains("def soleBoolean(") {
+            changed+=1;line.replace("case _:Boolean => x","case (true | false) | true => x")
+        }else if holder && line.contains("def call") {
+            changed+=1;let start=line.find("(wideKey match").unwrap();let end=line.rfind(')').unwrap();let operand=&line[start..end];
+            format!("{}(flag match {{case true | false if other => {operand};case false | true => {operand}}}){}",&line[..start],&line[end..])
+        }else if line.contains("def putInt(") {
+            changed+=1;line.replace("(wideKey match {","(flag match {case true | false => (wideKey match {")
+                .replace("}),x)","})}),x)")
+        }else {line.to_owned()}
+    }).collect::<Vec<_>>();
+    assert_eq!(changed, 13);
+    lines.join("\n") + "\n"
+}
+
+fn write_fixture(label: &str) -> std::path::PathBuf {
+    let output = emit(&fixture_source());
+    let directory = std::env::temp_dir().join(format!(
+        "dotty-boolean-alternative-arguments-{label}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(directory.join("example")).unwrap();
+    for pair in output.classes() {
+        std::fs::write(
+            directory.join(pair.classfile_path()),
+            pair.classfile_bytes(),
+        )
+        .unwrap();
+        std::fs::write(directory.join(pair.tasty_path()), pair.tasty_bytes()).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn boolean_alternatives_execute_on_jdk21() {
+    if !super::jdk_available() {
+        return;
+    }
+    super::guarded_typed_match_arguments::execute_fixture_on_jdk21(write_fixture("java"));
+}
+
+#[test]
+fn boolean_alternatives_pinned_scala_consumes_original_and_isolated_from_tasty_output() {
+    if std::env::var("DOTTY_REQUIRE_SCALA_TASTY_CONSUMER").as_deref() != Ok("1") {
+        return;
+    }
+    let directory = write_fixture("scala");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/jvm_tasty_boolean_match_alternatives/run.py"
+        ))
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.contains("Original Rust Boolean-alternative match primitive argument calls accepted by pinned Scala 3.9"));
+    println!("{stdout}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
