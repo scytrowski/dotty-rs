@@ -155,6 +155,20 @@ impl ArgumentAudit<'_> {
             .ast
             .try_get(argument)
             .ok_or("stale primitive argument")?;
+        if let TreeKind::Block(block) = &node.kind {
+            if self.remaining == 0 || depth == dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT {
+                return Err("primitive argument expression exceeds the JVM audit limits".into());
+            }
+            let result = self.ast.try_get(block.expr).ok_or("stale block result")?;
+            if !block.stats.is_empty() || node.ty != result.ty {
+                return Err(
+                    "primitive argument block has statements or a different result type".into(),
+                );
+            }
+            // This genuine empty block adds no instructions or temporary slots.
+            // The child authenticates its category and complete code sequence.
+            return self.take(block.expr, expected, pc, depth + 1);
+        }
         if let TreeKind::Match(matched) = &node.kind {
             let count = matched.cases.len();
             // Bound allocation before following externally supplied case IDs.
@@ -1463,5 +1477,112 @@ mod tests {
             Err("match argument alternative exceeds the JVM depth limit".into())
         );
         assert_eq!(before, store.checkpoint());
+    }
+    #[test]
+    fn empty_blocks_preserve_peaks_and_slots_and_reject_malformed_wrappers_before_code() {
+        use dotty_core::ast::{Block, Literal, Tree};
+        let mut store = SemanticStore::new();
+        let definitions = Definitions::bootstrap(&mut store);
+        let Type::TypeRef {
+            target: dotty_core::TypeRefTarget::Symbol(class),
+            ..
+        } = store.types.get(definitions.int)
+        else {
+            panic!()
+        };
+        let class = *class;
+        let pool = ConstantPool::from_entries(vec![]);
+        for (value, expected, opcode) in [
+            (dotty_core::Constant::Int(0), JvmType::Int, 0x03),
+            (dotty_core::Constant::Boolean(false), JvmType::Boolean, 0x03),
+            (dotty_core::Constant::Long(0), JvmType::Long, 0x09),
+            (dotty_core::Constant::FloatBits(0), JvmType::Float, 0x0b),
+            (dotty_core::Constant::DoubleBits(0), JvmType::Double, 0x0e),
+        ] {
+            let ty = store.types.alloc(Type::Constant(value.clone()));
+            let before = store.checkpoint();
+            let mut original = AstArena::<Typed>::new();
+            let leaf = original.alloc(Tree {
+                kind: TreeKind::Literal(Literal { value }),
+                position: None,
+                ty,
+            });
+            let inner = original.alloc(Tree {
+                kind: TreeKind::Block(Block {
+                    stats: vec![],
+                    expr: leaf,
+                }),
+                position: None,
+                ty,
+            });
+            let root = original.alloc(Tree {
+                kind: TreeKind::Block(Block {
+                    stats: vec![],
+                    expr: inner,
+                }),
+                position: None,
+                ty,
+            });
+            let stale = original.alloc(original.get(leaf).clone());
+            for mutation in 0..5 {
+                let mut ast = AstArena::<Typed>::new();
+                for (_, node) in original.iter().take(3) {
+                    ast.alloc(node.clone());
+                }
+                if mutation == 2 {
+                    ast.get_mut(root).ty = definitions.unit;
+                } else if mutation != 0 {
+                    let TreeKind::Block(b) = &mut ast.get_mut(root).kind else {
+                        panic!()
+                    };
+                    match mutation {
+                        1 => b.stats.push(leaf),
+                        3 => b.expr = root,
+                        4 => b.expr = stale,
+                        _ => unreachable!(),
+                    };
+                }
+                let code = [opcode, opcode];
+                let mut audit = ArgumentAudit {
+                    pool: &pool,
+                    code: &code,
+                    store: &store,
+                    definitions: &definitions,
+                    ast: &ast,
+                    fields: &[],
+                    class,
+                    internal_name: "unused",
+                    parameters: &[],
+                    remaining: 128,
+                    next_local: 7,
+                    max_locals: 7,
+                };
+                let mut pc = 0;
+                if mutation == 0 {
+                    for end in [1, 2] {
+                        assert_eq!(
+                            audit.take(root, &expected, &mut pc, 0),
+                            Ok(u16::from(expected.slot_width()))
+                        );
+                        assert_eq!(pc, end);
+                    }
+                } else {
+                    let error = audit.take(root, &expected, &mut pc, 0).unwrap_err();
+                    assert_eq!(
+                        error,
+                        match mutation {
+                            1 | 2 =>
+                                "primitive argument block has statements or a different result type",
+                            3 => "primitive argument expression exceeds the JVM audit limits",
+                            4 => "stale block result",
+                            _ => unreachable!(),
+                        }
+                    );
+                    assert_eq!(pc, 0);
+                }
+                assert_eq!((audit.next_local, audit.max_locals), (7, 7));
+                assert_eq!(before, store.checkpoint());
+            }
+        }
     }
 }

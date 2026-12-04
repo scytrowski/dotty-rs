@@ -304,6 +304,14 @@ pub fn emit_paired_jvm_tasty_class(
 /// TASTy keeps the underlying pattern; no JVM instruction, temporary or frame is
 /// introduced. Existing typed/alternative wrappers retain their rules, including
 /// guards, source order and exhaustiveness.
+/// Empty-statements block values also work, including nested genuine wrappers
+/// around existing primitive operands. Preserve original BLOCK/result edges and
+/// exact source/typed bindings; the wrapper adds no instruction, temporary or
+/// frame. Its child retains evaluation order, exceptions, stack/local bounds and
+/// control flow. Every wrapper consumes node/depth budget, including in TASTy
+/// projection. Statements, declarations, assignments, returns and new nested calls
+/// remain excluded. Source-only blocks elided in Boolean conditions retain their
+/// unsupported shape; no typed block is manufactured.
 /// Unguarded wildcard prefixes, typed/wildcard alternatives, guarded final cases, qualified/aliased
 /// pattern types remain excluded.
 ///
@@ -313,7 +321,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example; class Sink {def accept(value: Int): Int = value};
 ///     class Client {
 ///       def send(divisor: Int,target: Sink): Int =
-///         target.accept((1 / divisor) match {case ((_)) => 7})}";
+///         target.accept({(1 / divisor) match {case ((_)) => 7}})}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

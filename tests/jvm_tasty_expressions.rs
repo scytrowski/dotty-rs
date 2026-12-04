@@ -500,3 +500,6 @@ mod single_wildcard_call_arguments;
 
 #[path = "support/parenthesized_match_patterns.rs"]
 mod parenthesized_match_patterns;
+
+#[path = "support/empty_block_call_arguments.rs"]
+mod empty_block_call_arguments;

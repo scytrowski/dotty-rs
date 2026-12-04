@@ -103,13 +103,23 @@ pub(super) fn lower_block_inner(
     context: &mut EncodingContext<'_>,
 ) -> Result<AstLabel, PickleError> {
     let ExpressionState { depth, budget } = state;
+    // Empty blocks can now nest in call operands. Charge each genuine wrapper
+    // in the projection depth budget, even though it emits no JVM instructions.
+    let result_depth = if block.stats.is_empty() {
+        depth + 1
+    } else {
+        depth
+    };
     let expression = lower_expression_inner(
         store,
         ast,
         block.expr,
         method,
         parameters,
-        ExpressionState { depth, budget },
+        ExpressionState {
+            depth: result_depth,
+            budget,
+        },
         context,
     )?;
     let mut fields = vec![AstField::Tree(expression)];

@@ -895,9 +895,9 @@ fn lower_expression_inner(
                     let node = ast
                         .try_get(argument)
                         .ok_or(PickleError::InvalidTypedTree { tree: argument })?;
-                    if matches!(node.kind, TreeKind::If(_) | TreeKind::Typed(_) | TreeKind::Match(_)) {
+                    if matches!(node.kind, TreeKind::If(_) | TreeKind::Typed(_) | TreeKind::Match(_) | TreeKind::Block(_)) {
                         // Preserve the validated callee category for control-flow
-                        // and ascribed arguments, including singleton operands.
+                        // and ascribed/empty-block arguments, including singletons.
                         let SymbolInfo::Complete(signature_type) = store.symbols.get(target).info else {
                             return Err(PickleError::IncompleteSymbol {
                                 symbol: target, info: store.symbols.get(target).info,
