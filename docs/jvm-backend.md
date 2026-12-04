@@ -1,5 +1,8 @@
 # JVM backend boundary
 
+Guarded plain wildcard cases in primitive call arguments follow
+[the guarded wildcard match contract](jvm-guarded-wildcard-match-arguments.md).
+
 Guarded typed primitive cases in call arguments follow
 [the guarded typed match contract](jvm-guarded-typed-match-arguments.md).
 

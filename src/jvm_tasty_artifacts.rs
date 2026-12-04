@@ -281,8 +281,11 @@ pub fn emit_paired_jvm_tasty_class(
 /// may precede the final case and mix with literal/alternative prefixes. A false
 /// guard continues at the next case; a selected body skips all remaining guards.
 /// Guard-only prefixes have no literal comparison or selector reload. Boolean
-/// coverage counts only unguarded literals. Plain guarded wildcard prefixes,
-/// Boolean/typed/wildcard alternatives, guarded final cases, qualified/aliased
+/// coverage counts only unguarded literals. Plain wildcard prefixes
+/// `case _ if condition => body` also work for all five primitive selector families,
+/// retaining their original canonical pattern types and source bindings. Their
+/// guards promise no coverage and add no selector reload or literal comparison.
+/// Unguarded wildcard prefixes, Boolean/typed/wildcard alternatives, guarded final cases, qualified/aliased
 /// pattern types and a lone plain wildcard remain excluded.
 ///
 /// ```
@@ -290,7 +293,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// use dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch;
 /// let source = "package example; class Sink {def accept(value: Double): Double = value};
 ///     class Client {private val selector: Float = -0.0f;
-///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _: Float if false => x; case _: Float => -0.0d}): Double)}";
+///       def send(x: Double,target: Sink): Double = target.accept(((selector: Float) match {case (0.0f | -0.0f) | 1.0f if true => (x: Double); case _ if false => x; case _: Float => -0.0d}): Double)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

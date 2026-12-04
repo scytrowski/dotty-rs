@@ -488,3 +488,6 @@ mod typed_match_fallbacks;
 
 #[path = "support/guarded_typed_match_arguments.rs"]
 mod guarded_typed_match_arguments;
+
+#[path = "support/guarded_wildcard_match_arguments.rs"]
+mod guarded_wildcard_match_arguments;

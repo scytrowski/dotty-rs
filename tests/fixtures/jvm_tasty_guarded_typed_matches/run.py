@@ -16,7 +16,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def main():
+def main(*, feature="guarded_typed_matches", description="guarded-typed match"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
     candidate = parser.parse_args().candidate
@@ -43,7 +43,7 @@ def main():
                            classpath=f"{sidecars.parent}:{toolchain.runtime_classpath}")
         assert sorted(p.relative_to(rebuilt) for p in rebuilt.rglob("*.class")) == sorted(
             p.relative_to(candidate) for p in originals if p.suffix == ".class")
-        results = {"feature": "guarded_typed_matches"}
+        results = {"feature": feature}
         for label, producer in [("original", candidate), ("from_tasty", rebuilt)]:
             cp = f"{producer}:{toolchain.runtime_classpath}"
             out = work / label
@@ -63,7 +63,7 @@ def main():
         assert all(digest(p) == sha for p, sha in before.items())
         results["original_sha256"] = {str(p.relative_to(candidate)): sha for p, sha in before.items()}
         print(json.dumps(results, sort_keys=True))
-        print("Original Rust guarded-typed match primitive argument calls accepted by pinned Scala 3.9")
+        print(f"Original Rust {description} primitive argument calls accepted by pinned Scala 3.9")
 
 
 if __name__ == "__main__":
