@@ -11,6 +11,7 @@ general source compiler, compiler session/driver, or source-compilation CLI.
 | --- | --- |
 | Cooperatively stop signature/body work while keeping typed failures separate | [`AnalysisControl`], [`CancellationToken`], [`AnalysisError`], [`typer::SourceTyper::controlled`] |
 | Parse a source and collect typed lexer/parser diagnostics | [`parse_source`], [`DetachedSource::bind`], [`ParsedSource`], [`SyntaxDiagnostic`] |
+| Cooperatively bind and name a source in its session | [`DetachedSource::bind_controlled`], [`ParsedSource::name_controlled`], [`ParsedSource::prepare_classes_recovering_calls_controlled`] |
 | Control scanning and parsing separately | [`lexer::ContextualScanner`], [`parser::parse_compilation_unit`], [`parser::DetachedParse`] |
 | Prepare one bound file and retain typed diagnostics | [`ParsedSource::prepare_classes`], [`ClassPreparation`], [`PreparationDiagnostic`] |
 | Name a bound file and inspect its declarations | [`ParsedSource::name`], [`NamedSource::into_classes`], [`NamedSource::project_classes`] |
@@ -2665,7 +2666,8 @@ let mut packages = Packages::new();
 let token = Arc::new(CancellationToken::new());
 let file = parse_source_controlled(SourceId::from_index(1),
     "class C { def value(): Int = 40 }", Default::default(), token.clone())?
-    .bind(&mut store.names).name("C.scala", &mut store, &mut packages)?
+    .bind_controlled(&mut store.names, token.as_ref())?
+    .name_controlled("C.scala", &mut store, &mut packages, token.as_ref())?
     .into_classes(&store)?;
 let sources = NamedClassSources::new([&file], &store)?;
 let mut arena = AstArena::new();
@@ -2751,7 +2753,19 @@ runs, contextual scanner construction and detached parsing. Recoverable lexer/
 parser issues retain their ADTs on successful completion. Interrupted parses
 return `AnalysisError::Cancelled` and no partial tree, issues or local names.
 Session names change only when the caller binds a completed detached result.
-Individual line-index/allocation, lookahead/feedback, sorting and name-binding
-helpers, per-file naming and backend emission still run to completion between
-checks. No incremental invalidation or cross-session identity is
-implied by cancellation support.
+[`DetachedSource::bind_controlled`] checks while interning names and remapping
+syntax and typed reports. Interruption drops that parse; names already interned
+remain valid. Reparse to retry with a fresh control in the same session.
+[`ParsedSource::name_controlled`] restores its naming transaction on interruption,
+including packages, scopes, declaration metadata and companion links, preserving
+earlier units. Ordinary typed errors stay in `AnalysisError::Failed`.
+[`ParsedSource::prepare_classes_controlled`] and
+[`ParsedSource::prepare_classes_recovering_calls_controlled`] use the same naming
+transaction and return original typed preparation findings on normal rejection.
+Successful naming commits before projection; subsequent read-only projection
+and recovery-record construction complete without another check or rollback.
+Guard publication against obsolete revisions even after successful preparation.
+Individual line-index/allocation, lookahead/feedback, sorting, node remapping,
+package-entry and synthesis helpers, post-commit projection and backend emission
+still complete between checks. No latency bound, incremental invalidation or
+cross-session identity is implied by cancellation support.

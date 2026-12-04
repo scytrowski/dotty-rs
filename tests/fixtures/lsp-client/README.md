@@ -524,7 +524,7 @@ index check, then reads fourth-parameter Boolean help from the completed third
 revision. The stdio regression sends rapid unfinished receiver/overload edits,
 checks current syntax diagnostics and signature help, and repairs the call to
 restore checked hover/definition. Both URI orders and encodings include CRLF
-and emoji. Individual naming/projection helpers still run to completion between checks;
+and emoji. Individual naming helpers and post-commit projection complete between checks;
 source parsing has the separate controlled entries described below. No
 cancellation deadline is implied.
 
@@ -537,5 +537,17 @@ Worker tests interrupt long comment scans and publish only a fresh revision.
 A stdio regression edits a provider through a long unclosed comment and repair,
 then checks cleared diagnostics, the current signature and exact definition
 range in both URI orders and UTF-8/UTF-16 with CRLF and emoji. Individual
-line-index/allocation, parser lookahead/feedback, sorting and name-binding
+line-index/allocation, parser lookahead/feedback, sorting and name-remapping
 helpers still run to completion between checkpoints.
+
+The same revision control now reaches `DetachedSource::bind_controlled` and
+`ParsedSource::prepare_classes_recovering_calls_controlled`, including the legacy
+unfinished-file naming route in `IncompleteCallIndex`. Interrupted binding drops
+syntax/reports while retaining harmless interned names. Interrupted naming rolls
+back its transaction; prior named units remain valid. Successful naming commits
+before read-only projection, which completes without another check. Both the
+worker's interruption handling and the existing revision publication guard stay
+necessary. A deterministic worker test derives budgets from the actual file,
+interrupts binding and the final naming check, then publishes only the current
+revision's symbol data. This fixture remains a protocol integration test, not a
+production server shipped as part of the library.
