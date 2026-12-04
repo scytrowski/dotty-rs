@@ -229,18 +229,19 @@ impl ArgumentAudit<'_> {
                     {
                         // The canonical wildcard's type authenticates the selector
                         // family even when no literal or typed pattern precedes it.
-                        wildcard_family = Some(
-                            match primitive_descriptor(self.definitions, pattern.ty) {
+                        wildcard_family =
+                            Some(match primitive_descriptor(self.definitions, pattern.ty) {
                                 Some("I") => JvmType::Int,
                                 Some("Z") => JvmType::Boolean,
                                 Some("J") => JvmType::Long,
                                 Some("F") => JvmType::Float,
                                 Some("D") => JvmType::Double,
                                 _ => {
-                                    return Err("match wildcard is not a canonical primitive".into());
+                                    return Err(
+                                        "match wildcard is not a canonical primitive".into()
+                                    );
                                 }
-                            },
-                        );
+                            });
                         Vec::new()
                     }
                     _ => return Err("match argument has an unsupported pattern".into()),
@@ -1197,6 +1198,15 @@ mod tests {
     }
     #[test]
     fn guarded_typed_prefix_audit_uses_no_literal_comparison_and_reuses_slots() {
+        guard_only_prefix_audit(false);
+    }
+
+    #[test]
+    fn guarded_plain_wildcard_audit_uses_no_comparison_and_reuses_slots() {
+        guard_only_prefix_audit(true);
+    }
+
+    fn guard_only_prefix_audit(plain: bool) {
         use dotty_core::ast::{CaseDef, Ident, Literal, Match, Tree, TypeTree, TypedExpr};
         use dotty_core::names::{Name, Namespace};
         for (constant, kind, selector_opcode, store_opcode, width) in [
@@ -1273,14 +1283,18 @@ mod tests {
                 position: None,
                 ty: family,
             });
-            let pattern = ast.alloc(Tree {
-                kind: TreeKind::Typed(TypedExpr {
-                    expr: wildcard,
-                    tpt,
-                }),
-                position: None,
-                ty: family,
-            });
+            let pattern = if plain {
+                wildcard
+            } else {
+                ast.alloc(Tree {
+                    kind: TreeKind::Typed(TypedExpr {
+                        expr: wildcard,
+                        tpt,
+                    }),
+                    position: None,
+                    ty: family,
+                })
+            };
             let fallback = ast.alloc(Tree {
                 kind: TreeKind::Ident(Ident {
                     name,

@@ -132,6 +132,16 @@ fn guarded_typed_match_arguments_compose_across_families_results_receivers_and_s
 
 #[test]
 fn guarded_typed_match_arguments_authenticate_exact_guards_frames_slots_and_bounds() {
+    authenticate_guard_only_matches(simple, SOURCE_ID, "GuardedTypedMatches.scala");
+}
+
+// Typed and plain wildcard guard prefixes have identical JVM instructions.
+// Share independent expectations, while each test keeps its own source/TASTy shape.
+pub(super) fn authenticate_guard_only_matches(
+    expression: impl Fn(&str) -> String,
+    source_id: SourceId,
+    file_name: &str,
+) {
     use dotty::classfile::{Attribute, ClassFile, Reader};
     use dotty_classfile::{
         bytecode::{FullFrame, StackMapTable, VerificationTypeInfo as V},
@@ -149,8 +159,13 @@ fn guarded_typed_match_arguments_authenticate_exact_guards_frames_slots_and_boun
         for (ty, descriptor, width) in super::if_call_arguments::TYPES {
             for injected in [false, true] {
                 for style in [0, 3, 4] {
-                    let text = source(selector, ty, &simple(selector), injected, style);
-                    let artifacts = super::binary_sibling_calls::owned_artifacts(&emit(&text));
+                    let text = source(selector, ty, &expression(selector), injected, style);
+                    let artifacts = super::binary_sibling_calls::owned_artifacts(
+                        &dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+                            &text, file_name, source_id,
+                        )
+                        .unwrap(),
+                    );
                     let bytes = &artifacts.classfiles[1].classfile_bytes;
                     let file = ClassFile::decode(&mut Reader::new(bytes)).unwrap();
                     let method = file
@@ -310,8 +325,8 @@ fn guarded_typed_match_arguments_authenticate_exact_guards_frames_slots_and_boun
                     let f = frames.bytes.as_ptr() as usize - bytes.as_ptr() as usize;
                     dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan(
                         &text,
-                        "GuardedTypedMatches.scala",
-                        SOURCE_ID,
+                        file_name,
+                        source_id,
                         |batch| {
                             let plans: Vec<_> =
                                 batch.classes.iter().map(|p| p.tasty_plan).collect();
@@ -357,7 +372,7 @@ fn guarded_typed_match_arguments_authenticate_exact_guards_frames_slots_and_boun
             }
         }
     }
-    println!("Rejected {corruptions} guarded typed-match code/bound/frame corruptions");
+    println!("Rejected {corruptions} guard-only match code/bound/frame corruptions");
 }
 
 #[test]

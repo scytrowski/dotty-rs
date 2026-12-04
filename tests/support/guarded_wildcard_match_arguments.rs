@@ -59,3 +59,146 @@ fn guarded_wildcard_match_arguments_preserve_patterns_guards_and_order() {
         }
     }
 }
+
+#[test]
+fn guarded_wildcard_match_arguments_compose_across_categories_receivers_and_slots() {
+    for (selector, literal) in [
+        ("Int", "0"),
+        ("Boolean", "true"),
+        ("Long", "0L"),
+        ("Float", "-0.0f"),
+        ("Double", "-0.0d"),
+    ] {
+        for (ty, _, _) in super::if_call_arguments::TYPES {
+            for expression in [
+                SIMPLE.to_owned(),
+                format!(
+                    "x match {{case {literal} if flag => value;case _ if other => this.seed;case _:{selector} if flag => value;case _:{selector} => this.seed}}"
+                ),
+                format!(
+                    "(x:{selector}) match {{case _ if (x match {{case _ if other => flag;case _ => other}}) => (if (flag) this.seed else value);case _ => value}}"
+                ),
+            ] {
+                for injected in [false, true] {
+                    for style in 0..6 {
+                        let text = source(selector, ty, &expression, injected, style);
+                        let output = emit(&text);
+                        let again = emit(&text);
+                        for (a, b) in output.classes().iter().zip(again.classes()) {
+                            assert_eq!(a.classfile_bytes(), b.classfile_bytes());
+                            assert_eq!(a.tasty_bytes(), b.tasty_bytes());
+                        }
+                    }
+                }
+            }
+            let text = source(selector, ty, SIMPLE, false, 0)
+                .replace(
+                    &format!("def accept(b: {ty}): {ty} = b"),
+                    &format!("def accept(b: {ty}): Unit = {{}}"),
+                )
+                .replace(&format!("target: Target): {ty}"), "target: Target): Unit");
+            emit(&text);
+        }
+    }
+    emit(&source(
+        "Boolean",
+        "Int",
+        "x match {case _ if flag => this.seed;case true => value;case false => this.seed}",
+        false,
+        0,
+    ));
+}
+
+#[test]
+fn guarded_wildcard_match_arguments_authenticate_exact_edges_frames_and_bounds() {
+    super::guarded_typed_match_arguments::authenticate_guard_only_matches(
+        |_| SIMPLE.to_owned(),
+        SOURCE_ID,
+        "GuardedWildcardMatches.scala",
+    );
+}
+
+#[test]
+fn guarded_wildcard_match_arguments_authenticate_bindings_types_guards_limits_and_exclusions() {
+    use dotty::core::{
+        SymbolId, TreeId,
+        ast::{AstArena, TreeKind, Typed, Untyped},
+    };
+    use dotty_tasty_pickler::{
+        ClassStatePicklePlan, PickleError, PickleLimits, ProjectionLimits, SourceTypedBindings,
+    };
+    struct Missing<'a>(&'a dyn SourceTypedBindings, TreeId<Untyped>);
+    impl SourceTypedBindings for Missing<'_> {
+        fn typed_at(&self, source: SourceId, tree: TreeId<Untyped>) -> Option<TreeId<Typed>> {
+            (tree != self.1)
+                .then(|| self.0.typed_at(source, tree))
+                .flatten()
+        }
+        fn planned_class_symbols(&self) -> &[SymbolId] {
+            self.0.planned_class_symbols()
+        }
+        fn planned_method_symbols(&self) -> &[SymbolId] {
+            self.0.planned_method_symbols()
+        }
+    }
+    for (selector, _, _) in super::if_call_arguments::TYPES {
+        let text = source(selector, "Int", SIMPLE, true, 0);
+        dotty::jvm_tasty_plan::with_paired_jvm_tasty_batch_plan(&text,"GuardedWildcardMatches.scala",SOURCE_ID,|batch| {
+            let checked=batch.classes[1].tasty_plan; let raw=checked.plan();let before=raw.store.checkpoint();
+            let root=batch.jvm_unit.classes[1].methods[0].body.unwrap();let TreeKind::Apply(call)=&raw.typed_ast.get(root).kind else {panic!()};let argument=call.args[0];
+            let TreeKind::Match(matched)=&raw.typed_ast.get(argument).kind else {panic!()};
+            let cases:Vec<_>=matched.cases.iter().map(|&id| {let TreeKind::CaseDef(c)=raw.typed_ast.get(id).kind else {panic!()};c}).collect();
+            for target in [matched.selector,cases[0].pattern,cases[0].guard.unwrap(),cases[1].pattern,cases[1].guard.unwrap(),cases[2].pattern] {
+                let removed=raw.source_ast.iter().find_map(|(id,_)|(raw.typed_bindings.typed_at(SOURCE_ID,id)==Some(target)).then_some(id)).unwrap();let missing=Missing(raw.typed_bindings,removed);
+                let candidate=ClassStatePicklePlan{typed_bindings:&missing,source:raw.source.clone(),constructor:raw.constructor.clone(),..*raw};
+                assert!(matches!(candidate.validate().and_then(|p|p.validate_method_bodies()),Err(PickleError::BodyBinding{tree,actual:None,..}) if tree==removed));assert_eq!(before,raw.store.checkpoint());
+            }
+            for mutation in 0..10 {
+                let mut ast=AstArena::<Typed>::new();for (_,node) in raw.typed_ast.iter(){ast.alloc(node.clone());}
+                match mutation {
+                    0=>ast.get_mut(cases[0].pattern).ty=raw.definitions.unit,
+                    1=>ast.get_mut(cases[1].pattern).ty=if selector=="Long" {raw.definitions.int} else {raw.definitions.long},
+                    2=>{let TreeKind::Ident(i)=&mut ast.get_mut(cases[0].pattern).kind else {panic!()};i.backquoted=true;},
+                    3=>{let TreeKind::Ident(i)=&mut ast.get_mut(cases[0].pattern).kind else {panic!()};let TreeKind::Ident(flag)=raw.typed_ast.get(cases[0].guard.unwrap()).kind else {panic!()};i.name=flag.name;},
+                    4=>ast.get_mut(cases[0].guard.unwrap()).ty=raw.definitions.long,
+                    5=>{let TreeKind::CaseDef(c)=&mut ast.get_mut(matched.cases[0]).kind else {panic!()};c.guard=None;},
+                    6=>{let TreeKind::CaseDef(c)=&mut ast.get_mut(matched.cases[2]).kind else {panic!()};c.guard=cases[0].guard;},
+                    7=>{let TreeKind::CaseDef(c)=&mut ast.get_mut(matched.cases[0]).kind else {panic!()};c.guard=Some(argument);},
+                    8=>{let TreeKind::Match(m)=&mut ast.get_mut(argument).kind else {panic!()};m.cases.swap(0,2);},
+                    9=>ast.get_mut(matched.selector).ty=raw.definitions.unit,
+                    _=>unreachable!(),
+                }
+                let candidate=ClassStatePicklePlan{typed_ast:&ast,source:raw.source.clone(),constructor:raw.constructor.clone(),..*raw};let error=candidate.validate().and_then(|p|p.validate_method_bodies()).unwrap_err();
+                match mutation {
+                    0|1|9=>assert!(matches!(error,PickleError::BodyType{..}),"{mutation}: {error:?}"),
+                    7=>assert!(matches!(error,PickleError::RepeatedExpression{..}),"{mutation}: {error:?}"),
+                    _=>assert!(matches!(error,PickleError::Unsupported{..}),"{mutation}: {error:?}"),
+                }
+                assert_eq!(before,raw.store.checkpoint());
+            }
+            for projection in [ProjectionLimits{max_items:1,..Default::default()},ProjectionLimits{max_expression_depth:1,..Default::default()}] {
+                let result=checked.pickle_with_limits(PickleLimits{projection,..Default::default()});
+                assert!(matches!(result,Err(PickleError::LimitExceeded{..})), "{projection:?}: {:?}", result.as_ref().err());assert_eq!(before,raw.store.checkpoint());
+            }
+            checked.pickle().unwrap();
+        }).unwrap();
+        for expression in [
+            "x match {case _ if flag => this.seed}",
+            "x match {case _ => this.seed;case _ => value}",
+            "x match {case _ if flag => this.seed;case _ if other => value}",
+            "x match {case _ => value}",
+            "x match {case n if flag => this.seed;case _ => value}",
+            "x match {case _ | _ if flag => this.seed;case _ => value}",
+        ] {
+            assert!(
+                dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(
+                    &source(selector, "Int", expression, false, 0),
+                    "Bounds.scala",
+                    SOURCE_ID
+                )
+                .is_err(),
+                "{expression}"
+            );
+        }
+    }
+}
