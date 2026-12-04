@@ -50,6 +50,7 @@ fn controlled_parses_keep_exact_ast_diagnostics_and_ranges_or_discard_every_part
         "import scala.language.postfixOps\nobject O { given Int = 7; extension (x: Int) def twice = x + x }",
         "class Broken { def f( = { val = ; ??? } /* 😀 */ }",
         "val x = s\"hello $name ${f(7)}\"; val xml = <a>{x}</a>",
+        "val f = (a: Int, b: Int) => a; val g = (x: Int) => x",
     ] {
         let expected = bind(DetachedParse::parse(
             SourceText::new(text).unwrap(),

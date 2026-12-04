@@ -264,7 +264,10 @@ where
                 self.advance();
                 break;
             }
-            if self.current_is_arrow() || self.current_is_context_arrow() {
+            if self.current().kind == TokenKind::Eof
+                || self.current_is_arrow()
+                || self.current_is_context_arrow()
+            {
                 self.report_issue(ParseIssue::Expression(
                     ExpressionIssue::ExpectedLambdaParameterCloseParen {
                         found: self.current().kind,
@@ -291,6 +294,7 @@ where
                 continue;
             }
             if self.accept(TokenKind::Punctuation(Punctuation::RightParen))
+                || self.current().kind == TokenKind::Eof
                 || self.current_is_arrow()
                 || self.current_is_context_arrow()
             {
@@ -623,6 +627,48 @@ mod tests {
     use crate::compilation_unit::tests::{parser_for, token};
     use dotty_core::ast::{Function, ValDef};
     use dotty_core::{HardKeyword, NameInterner, TextRange, Token, TokenValue};
+
+    #[test]
+    fn parenthesized_lambda_parameters_stop_at_eof_before_or_after_a_binding() {
+        for (text, expected_params, missing_close) in
+            [("(", 0, true), ("(a", 1, false), ("(a,", 1, true)]
+        {
+            let mut names = NameInterner::new();
+            let tokens =
+                std::iter::once(token(TokenKind::Punctuation(Punctuation::LeftParen), 0, 1))
+                    .chain((text.len() > 1).then(|| token(TokenKind::Identifier, 1, 2)))
+                    .chain(
+                        (text.len() > 2)
+                            .then(|| token(TokenKind::Punctuation(Punctuation::Comma), 2, 3)),
+                    )
+                    .chain(std::iter::once(token(
+                        TokenKind::Eof,
+                        text.len() as u32,
+                        text.len() as u32,
+                    )))
+                    .collect();
+            let mut parser = parser_for(text, tokens, &mut names);
+            let params = parser.parse_parenthesized_fun_params();
+            assert_eq!(params.len(), expected_params);
+            let [diagnostic] = parser.diagnostics() else {
+                panic!("expected one EOF report")
+            };
+            assert_eq!(
+                diagnostic.span(),
+                TextRange::new(text.len() as u32, text.len() as u32).unwrap()
+            );
+            let expected = if missing_close {
+                ExpressionIssue::ExpectedLambdaParameterCloseParen {
+                    found: TokenKind::Eof,
+                }
+            } else {
+                ExpressionIssue::ExpectedLambdaParameterSeparator {
+                    found: TokenKind::Eof,
+                }
+            };
+            assert_eq!(diagnostic.issue(), &ParseIssue::Expression(expected));
+        }
+    }
 
     #[test]
     fn parses_a_single_parameter_function_literal() {
