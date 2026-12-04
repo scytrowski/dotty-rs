@@ -26,6 +26,7 @@ mod compilation_unit;
 mod member_names;
 pub use member_names::{SourceMemberNames, SourceSelection, SourceTermName};
 mod context;
+mod controlled;
 mod cursor;
 mod definitions;
 mod detached;
