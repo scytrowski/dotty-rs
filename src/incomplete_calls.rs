@@ -179,7 +179,8 @@ impl IncompleteCallIndex {
 
     /// Builds the same provisional views as [`Self::build`] with cooperative
     /// control during recovered-file preparation, signature phases and typing
-    /// probes. Recovered naming checks inside its transaction; class projection,
+    /// probes. Recovered naming checks inside its transaction, and recovered-file
+    /// declaration collections use controlled indexing. Class projection,
     /// individual naming helpers and iterator callbacks finish between checks.
     /// No scan or parse runs here.
     ///

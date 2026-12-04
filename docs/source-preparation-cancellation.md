@@ -37,6 +37,10 @@ completed preparation result. Clients must guard publication by revision, as
 they do for the existing controlled analysis phases. A standalone projection
 cancellation API and whole-session rollback are outside this increment.
 
+Once named files are projected, [controlled declaration and file indexing](source-indexing-cancellation.md)
+can be retried on those borrowed inputs without naming them again. Interruption
+of that later read-only step leaves all preceding preparation commits intact.
+
 Checks cover spelling/node/diagnostic binding, naming AST validation, package
 traversal, declarations/parameters and the final commit. Allocation, individual
 remapping, package-entry, shape/comparison, synthesis, sorting, recovery

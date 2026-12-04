@@ -12,6 +12,7 @@ general source compiler, compiler session/driver, or source-compilation CLI.
 | Cooperatively stop signature/body work while keeping typed failures separate | [`AnalysisControl`], [`CancellationToken`], [`AnalysisError`], [`typer::SourceTyper::controlled`] |
 | Parse a source and collect typed lexer/parser diagnostics | [`parse_source`], [`DetachedSource::bind`], [`ParsedSource`], [`SyntaxDiagnostic`] |
 | Cooperatively bind and name a source in its session | [`DetachedSource::bind_controlled`], [`ParsedSource::name_controlled`], [`ParsedSource::prepare_classes_recovering_calls_controlled`] |
+| Cooperatively index already named classes and files | [`SourceDeclarationIndex::from_classes_controlled`], [`NamedClassSources::new_controlled`] |
 | Control scanning and parsing separately | [`lexer::ContextualScanner`], [`parser::parse_compilation_unit`], [`parser::DetachedParse`] |
 | Prepare one bound file and retain typed diagnostics | [`ParsedSource::prepare_classes`], [`ClassPreparation`], [`PreparationDiagnostic`] |
 | Name a bound file and inspect its declarations | [`ParsedSource::name`], [`NamedSource::into_classes`], [`NamedSource::project_classes`] |
@@ -2669,7 +2670,7 @@ let file = parse_source_controlled(SourceId::from_index(1),
     .bind_controlled(&mut store.names, token.as_ref())?
     .name_controlled("C.scala", &mut store, &mut packages, token.as_ref())?
     .into_classes(&store)?;
-let sources = NamedClassSources::new([&file], &store)?;
+let sources = NamedClassSources::new_controlled([&file], &store, token.as_ref())?;
 let mut arena = AstArena::new();
 let mut bindings = ClassHeaderBindings::default();
 let mut headers = ClassHeaderPhase::begin(&sources, &mut store, defs,
@@ -2769,3 +2770,49 @@ Individual line-index/allocation, lookahead/feedback, sorting, node remapping,
 package-entry and synthesis helpers, post-commit projection and backend emission
 still complete between checks. No latency bound, incremental invalidation or
 cross-session identity is implied by cancellation support.
+
+## Cancel indexing without naming the sources again
+
+[`SourceDeclarationIndex::from_classes_controlled`] and
+[`NamedClassSources::new_controlled`] build read-only views of already named
+classes. Interruption drops the new index; the borrowed files, store and previous
+views remain available. Retry with those exact inputs and a fresh control, without
+parsing, binding or naming again. No partially built collection escapes.
+Validation errors remain `AnalysisError::Failed` with the original
+[`SourceDeclarationIndexError`] or [`NamedClassSourcesError`], including duplicate
+empty files. File order and validation precedence match the ordinary builders.
+The final check precedes returning either a complete collection or a rejection.
+Iterator callbacks and individual allocation/lookup helpers finish between
+checks; their external side effects cannot be undone. Navigation stays lazy.
+All inputs and IDs still require the same session and unmodified source revision;
+cancellation neither invalidates old indexes nor makes them current after edits.
+
+```rust
+use dotty::{parse_source, AnalysisError, CancellationToken, NamedClassSources,
+    NamedClassSourcesError, SourceDeclarationIndex};
+use dotty::core::{Definitions, Packages, SemanticStore, SourceId};
+let mut store = SemanticStore::new();
+let _defs = Definitions::bootstrap(&mut store);
+let mut packages = Packages::new();
+let file = parse_source(SourceId::from_index(7),
+    "class A(val seed: Int); class B(val seed: Int)", Default::default())?
+    .bind(&mut store.names).name("Both.scala", &mut store, &mut packages)?
+    .into_classes(&store)?;
+let previous = NamedClassSources::new([&file], &store)?;
+let stopped = CancellationToken::new();
+stopped.cancel();
+assert!(matches!(NamedClassSources::new_controlled([&file], &store, &stopped),
+    Err(AnalysisError::Cancelled(_))));
+let fresh = CancellationToken::new();
+let retry = NamedClassSources::new_controlled([&file], &store, &fresh)?;
+let declarations = SourceDeclarationIndex::from_classes_controlled(
+    &store, retry.classes().map(|(_, class)| class), &fresh)?;
+for class in file.classes() {
+    let field = class.constructor_fields[0];
+    assert_eq!(declarations.get(field), previous.declarations().get(field));
+    assert_eq!(declarations.get(field).unwrap().class, class.symbol);
+}
+assert_eq!(NamedClassSources::new_controlled([&file, &file], &store, &fresh)
+    .unwrap_err(), AnalysisError::Failed(NamedClassSourcesError::DuplicateSource(file.source())));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
