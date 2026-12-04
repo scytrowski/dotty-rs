@@ -161,8 +161,9 @@ impl IncompleteCallIndex {
 
     /// Builds the same provisional views as [`Self::build`] with cooperative
     /// control during recovered-file preparation, signature phases and typing
-    /// probes. Naming/projection of an individual file and iterator callbacks
-    /// must return before the next checkpoint. No scan or parse runs here.
+    /// probes. Recovered naming checks inside its transaction; class projection,
+    /// individual naming helpers and iterator callbacks finish between checks.
+    /// No scan or parse runs here.
     ///
     /// Consumes the same-session disposable store/packages on every outcome.
     /// Interruption drops all in-progress views and returns no partial index;
@@ -201,12 +202,23 @@ impl IncompleteCallIndex {
             {
                 continue;
             }
-            if let Ok(named) = parsed.name_with_status(
-                filename,
-                &mut store,
-                &mut packages,
-                crate::namer::SourceParseStatus::Recovered,
-            ) && let Ok(projected) = named.project_classes(&store)
+            let status = crate::namer::SourceParseStatus::Recovered;
+            let named = match &control {
+                Some(control) => match parsed.name_with_status_controlled(
+                    filename,
+                    &mut store,
+                    &mut packages,
+                    status,
+                    control.as_ref(),
+                ) {
+                    Ok(named) => Ok(named),
+                    Err(crate::AnalysisError::Cancelled(error)) => return Err(error),
+                    Err(crate::AnalysisError::Failed(error)) => Err(error),
+                },
+                None => parsed.name_with_status(filename, &mut store, &mut packages, status),
+            };
+            if let Ok(named) = named
+                && let Ok(projected) = named.project_classes(&store)
             {
                 files.push(projected.file);
             }

@@ -1,4 +1,6 @@
 //! Preparing an individual bound source for ordinary-class analysis.
+#[cfg(test)]
+mod cancellation_tests;
 use crate::core::{Packages, SemanticStore, SourceId, SourceSpan, Span};
 use crate::namer::{NamerDiagnostic, NamerError};
 use crate::source_declarations::{DeclarationDiagnostic, DeclarationError};
@@ -110,6 +112,21 @@ pub enum ClassPreparation {
 }
 
 impl ParsedSource<SyntaxDiagnostic> {
+    /// Prepares bounded recovered calls with the naming cancellation contract
+    /// of [`Self::prepare_classes_controlled`]. Recovery classification and
+    /// post-commit class projection/recovery-record construction run to
+    /// completion between checks. Original syntax findings remain typed and in
+    /// phase order on normal rejection; interruption returns no findings/view.
+    pub fn prepare_classes_recovering_calls_controlled(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<ClassPreparation, crate::AnalysisCancelled> {
+        self.prepare_recovering_with_control(filename, store, packages, Some(control))
+    }
+
     /// Prepares clean input normally, or explicitly admits bounded unfinished
     /// calls in intact method bodies. All original syntax reports are returned
     /// before naming/projection reports. Recovered bodies are identified by
@@ -123,11 +140,23 @@ impl ParsedSource<SyntaxDiagnostic> {
         store: &mut SemanticStore,
         packages: &mut Packages,
     ) -> ClassPreparation {
+        self.prepare_recovering_with_control(filename, store, packages, None)
+            .expect("ordinary preparation cannot be cancelled")
+    }
+
+    fn prepare_recovering_with_control(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+        control: Option<&dyn crate::AnalysisControl>,
+    ) -> Result<ClassPreparation, crate::AnalysisCancelled> {
+        crate::analysis_control::check(control)?;
         if self.diagnostics.is_empty() {
-            return self.prepare_classes(filename, store, packages);
+            return self.prepare_with_control(filename, store, packages, control);
         }
         let Some(recovery) = self.call_body_recovery() else {
-            return self.prepare_classes(filename, store, packages);
+            return self.prepare_with_control(filename, store, packages, control);
         };
         let source = self.syntax.call_names.source();
         let mut findings: Vec<_> = self
@@ -137,12 +166,16 @@ impl ParsedSource<SyntaxDiagnostic> {
             .map(PreparationDiagnostic::Syntax)
             .collect();
         let syntax = self.syntax.diagnostics.clone();
-        match self.name_with_status(
-            filename,
-            store,
-            packages,
-            crate::namer::SourceParseStatus::Recovered,
-        ) {
+        let status = crate::namer::SourceParseStatus::Recovered;
+        let named = match control {
+            Some(control) => {
+                self.name_with_status_controlled(filename, store, packages, status, control)
+            }
+            None => self
+                .name_with_status(filename, store, packages, status)
+                .map_err(crate::AnalysisError::Failed),
+        };
+        match named {
             Ok(named) => {
                 let mut prepared = ClassPreparation::from_named(named, store);
                 match &mut prepared {
@@ -173,9 +206,10 @@ impl ParsedSource<SyntaxDiagnostic> {
                         *diagnostics = findings;
                     }
                 }
-                prepared
+                Ok(prepared)
             }
-            Err(error) => {
+            Err(crate::AnalysisError::Cancelled(error)) => Err(error),
+            Err(crate::AnalysisError::Failed(error)) => {
                 match error {
                     NameSourceError::Rejected(issues) => {
                         findings.extend(issues.into_iter().map(PreparationDiagnostic::Naming))
@@ -190,10 +224,10 @@ impl ParsedSource<SyntaxDiagnostic> {
                             .map(PreparationDiagnostic::Syntax),
                     ),
                 }
-                ClassPreparation::Rejected {
+                Ok(ClassPreparation::Rejected {
                     source,
                     diagnostics: findings,
-                }
+                })
             }
         }
     }
@@ -213,26 +247,66 @@ impl ParsedSource<SyntaxDiagnostic> {
         store: &mut SemanticStore,
         packages: &mut Packages,
     ) -> ClassPreparation {
+        self.prepare_with_control(filename, store, packages, None)
+            .expect("ordinary preparation cannot be cancelled")
+    }
+
+    /// Names and projects this bound file with cooperative control during the
+    /// naming transaction. Cancellation restores only this naming transaction;
+    /// earlier units and interned names remain. Reparse/rebind with a fresh
+    /// control to retry in the same session. Syntax/naming/projection failures
+    /// retain the original typed [`ClassPreparation`] findings.
+    /// Successful naming commits at its final checkpoint. Subsequent read-only
+    /// projection completes without another check or rollback, including on
+    /// projection rejection. A cancellation requested after that commit may
+    /// therefore return success; clients must still guard revision publication.
+    /// Individual naming helpers finish between checkpoints; this is not a
+    /// preemption or latency guarantee. Supply the original filename, and the
+    /// same store/packages whose names were used for binding.
+    pub fn prepare_classes_controlled(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<ClassPreparation, crate::AnalysisCancelled> {
+        self.prepare_with_control(filename, store, packages, Some(control))
+    }
+
+    fn prepare_with_control(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+        control: Option<&dyn crate::AnalysisControl>,
+    ) -> Result<ClassPreparation, crate::AnalysisCancelled> {
         let source = self.syntax.call_names.source();
-        let diagnostics = match self.name(filename, store, packages) {
-            Ok(file) => return ClassPreparation::from_named(file, store),
-            Err(NameSourceError::Syntax(parsed)) => parsed
+        let named = match control {
+            Some(control) => self.name_controlled(filename, store, packages, control),
+            None => self
+                .name(filename, store, packages)
+                .map_err(crate::AnalysisError::Failed),
+        };
+        let diagnostics = match named {
+            Ok(file) => return Ok(ClassPreparation::from_named(file, store)),
+            Err(crate::AnalysisError::Cancelled(error)) => return Err(error),
+            Err(crate::AnalysisError::Failed(NameSourceError::Syntax(parsed))) => parsed
                 .diagnostics
                 .into_iter()
                 .map(PreparationDiagnostic::Syntax)
                 .collect(),
-            Err(NameSourceError::Rejected(issues)) => issues
+            Err(crate::AnalysisError::Failed(NameSourceError::Rejected(issues))) => issues
                 .into_iter()
                 .map(PreparationDiagnostic::Naming)
                 .collect(),
-            Err(NameSourceError::Namer { source, error }) => {
+            Err(crate::AnalysisError::Failed(NameSourceError::Namer { source, error })) => {
                 vec![PreparationDiagnostic::NamerFailure { source, error }]
             }
         };
-        ClassPreparation::Rejected {
+        Ok(ClassPreparation::Rejected {
             source,
             diagnostics,
-        }
+        })
     }
 }
 
