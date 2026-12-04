@@ -1,9 +1,7 @@
 use std::sync::OnceLock;
 
 use dotty_core::diagnostics::DiagnosticSeverity;
-use dotty_core::source::{
-    LineIndex, SourceTextError, TextRange, TextRangeError, is_line_break_char,
-};
+use dotty_core::source::{LineIndex, TextRange, TextRangeError, is_line_break_char};
 use dotty_core::token::{HardKeyword, Punctuation, ScannerEvent, Token, TokenKind, TokenSource};
 
 use crate::token_buffer::TokenBuffer;
@@ -56,7 +54,33 @@ struct FeedbackRegion {
 impl ContextualScanner {
     /// Scans source text into parser-facing tokens.
     pub fn new(source: &str) -> Result<Self, RawLexerError> {
+        Self::new_with_control(source, None)
+    }
+
+    /// Constructs the same parser-facing stream and typed lexer diagnostics as
+    /// [`Self::new`], polling shared control during raw scanning, line-prefix
+    /// indexing and token/layout construction, and before returning the stream.
+    /// Interruption returns no partial scanner or syntax diagnostic. Restart
+    /// from the source with a fresh control. The returned scanner does not
+    /// retain this control; use the parser's controlled entry for token use.
+    /// Individual line-index/projection/allocation helpers must return before
+    /// the next checkpoint. No stable poll count or latency is promised.
+    pub fn new_controlled(
+        source: &str,
+        control: std::sync::Arc<dyn dotty_core::AnalysisControl>,
+    ) -> Result<Self, dotty_core::AnalysisError<RawLexerError>> {
+        Self::new_with_control(source, Some(control)).map_err(crate::controlled::classify)
+    }
+
+    fn new_with_control(
+        source: &str,
+        control: Option<std::sync::Arc<dyn dotty_core::AnalysisControl>>,
+    ) -> Result<Self, RawLexerError> {
+        crate::controlled::check(control.as_deref())?;
         let mut raw_lexer = RawLexer::new(source)?;
+        if let Some(control) = &control {
+            raw_lexer = raw_lexer.with_analysis_control(control.clone());
+        }
         let mut items = Vec::new();
         while let Some(item) = raw_lexer.next()? {
             let eof = matches!(
@@ -73,9 +97,16 @@ impl ContextualScanner {
         }
 
         let mut diagnostics = raw_lexer.diagnostics().to_vec();
-        let indentation = IndentationIndex::new(source)?;
-        let tokens = build_tokens(source, &indentation, &items, &mut diagnostics)?;
-        Ok(Self {
+        crate::controlled::check(control.as_deref())?;
+        let indentation = IndentationIndex::new_with_control(source, control.as_deref())?;
+        let tokens = build_tokens(
+            source,
+            &indentation,
+            &items,
+            &mut diagnostics,
+            control.as_deref(),
+        )?;
+        let result = Self {
             source: source.to_owned(),
             indentation,
             tokens,
@@ -85,7 +116,9 @@ impl ContextualScanner {
             feedback_regions: Vec::new(),
             delimiter_closed_indents: Vec::new(),
             synthetic_closed_regions: Vec::new(),
-        })
+        };
+        crate::controlled::check(control.as_deref())?;
+        Ok(result)
     }
 
     /// Returns the diagnostics collected by the raw and contextual stages.
@@ -1167,6 +1200,7 @@ fn build_tokens(
     lines: &IndentationIndex,
     items: &[RawItem],
     diagnostics: &mut Vec<LexerDiagnostic>,
+    control: Option<&dyn dotty_core::AnalysisControl>,
 ) -> Result<TokenBuffer, RawLexerError> {
     let mut tokens = Vec::new();
     let mut trivia = Vec::new();
@@ -1181,6 +1215,7 @@ fn build_tokens(
     let mut xml = XmlState::default();
 
     for (item_index, item) in items.iter().enumerate() {
+        crate::controlled::check(control)?;
         match item {
             RawItem::Trivia(current) => trivia.push(current),
             RawItem::Token(raw) => {
@@ -1389,6 +1424,7 @@ fn build_tokens(
 
                 if raw.kind == RawTokenKind::Eof {
                     while indentation_stack.len() > 1 {
+                        crate::controlled::check(control)?;
                         indentation_stack.pop();
                         tokens.insert(
                             tokens.len() - 1,
@@ -1405,7 +1441,7 @@ fn build_tokens(
 
     let mut tokens = TokenBuffer::from(tokens);
     classify_end_markers(source, &mut tokens);
-
+    crate::controlled::check(control)?;
     Ok(tokens)
 }
 
@@ -2179,18 +2215,27 @@ struct IndentationIndex {
 }
 
 impl IndentationIndex {
-    fn new(source: &str) -> Result<Self, SourceTextError> {
+    #[cfg(test)]
+    fn new(source: &str) -> Result<Self, RawLexerError> {
+        Self::new_with_control(source, None)
+    }
+
+    fn new_with_control(
+        source: &str,
+        control: Option<&dyn dotty_core::AnalysisControl>,
+    ) -> Result<Self, RawLexerError> {
+        crate::controlled::check(control)?;
         let lines = LineIndex::new(source)?;
-        let prefix_ends = (0..lines.line_count())
-            .map(|line| {
-                let start = lines.line_start(line).expect("indexed line");
-                let width = source.as_bytes()[start as usize..]
-                    .iter()
-                    .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                    .count();
-                start + width as u32
-            })
-            .collect();
+        let mut prefix_ends = Vec::with_capacity(lines.line_count());
+        for line in 0..lines.line_count() {
+            crate::controlled::check(control)?;
+            let start = lines.line_start(line).expect("indexed line");
+            let width = source.as_bytes()[start as usize..]
+                .iter()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count();
+            prefix_ends.push(start + width as u32);
+        }
         Ok(Self { lines, prefix_ends })
     }
 
@@ -6803,3 +6848,6 @@ case A => a"#,
         );
     }
 }
+
+#[cfg(test)]
+mod cancellation_tests;

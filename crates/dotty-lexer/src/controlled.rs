@@ -68,14 +68,26 @@ impl ControlledRawLexer<'_> {
     /// interruption every subsequent call returns cancellation too.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<RawItem>, AnalysisError<RawLexerError>> {
-        self.inner.next().map_err(|error| match error {
-            RawLexerError::AnalysisCancelled => AnalysisError::Cancelled(AnalysisCancelled),
-            error => AnalysisError::Failed(error),
-        })
+        self.inner.next().map_err(classify)
     }
     /// Borrows issues observed so far, possibly from an interrupted item. These
     /// are partial evidence; cancellation does not certify a complete scan.
     pub fn diagnostics(&self) -> &[LexerDiagnostic] {
         self.inner.diagnostics()
+    }
+}
+
+pub(crate) fn check(control: Option<&dyn AnalysisControl>) -> Result<(), RawLexerError> {
+    control.map_or(Ok(()), |control| {
+        control
+            .check()
+            .map_err(|_| RawLexerError::AnalysisCancelled)
+    })
+}
+
+pub(crate) fn classify(error: RawLexerError) -> AnalysisError<RawLexerError> {
+    match error {
+        RawLexerError::AnalysisCancelled => AnalysisError::Cancelled(AnalysisCancelled),
+        error => AnalysisError::Failed(error),
     }
 }
