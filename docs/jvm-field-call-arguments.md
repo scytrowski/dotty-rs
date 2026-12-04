@@ -1,5 +1,8 @@
 # Primitive field call arguments
 
+The subsequent [parenthesized leaf contract](jvm-parenthesized-leaf-arguments.md)
+removes the direct primitive leaf parentheses exclusion recorded by this increment.
+
 The later [Boolean argument contract](jvm-boolean-call-arguments.md) also admits
 private Boolean field leaves inside !, &, | and ^ call operands.
 
