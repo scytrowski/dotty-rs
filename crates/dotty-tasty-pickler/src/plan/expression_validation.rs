@@ -654,6 +654,24 @@ impl Validator<'_, '_> {
                 seen,
             );
         }
+        if value_type == self.plan.definitions.boolean
+            && let TreeKind::Block(block) = &source_node.kind
+            && block.stats.is_empty()
+            && !matches!(typed_node.kind, TreeKind::Block(_))
+        {
+            // Expected Boolean completion maps this source-only wrapper and
+            // its result to the same genuine typed root. Do not visit it twice.
+            self.source_typed_binding(source, typed)?;
+            self.span(source_node.position)?;
+            return self.primitive_call_argument_shape(
+                block.expr,
+                typed,
+                method,
+                value_type,
+                depth + 1,
+                seen,
+            );
+        }
         if !seen.insert(typed) {
             return Err(PickleError::RepeatedExpression { tree: typed });
         }
@@ -1889,6 +1907,15 @@ impl Validator<'_, '_> {
             .typed_ast
             .try_get(typed_id)
             .ok_or(PickleError::InvalidTypedTree { tree: typed_id })?;
+        if let TreeKind::Block(block) = &source.kind
+            && block.stats.is_empty()
+            && !matches!(typed.kind, TreeKind::Block(_))
+        {
+            self.source_typed_binding(source_id, typed_id)?;
+            self.span(source.position)?;
+            self.charge(1)?;
+            return self.validate_if_condition(block.expr, typed_id, method, depth + 1, visited);
+        }
         if matches!(source.kind, TreeKind::Apply(_))
             && let TreeKind::Apply(application) = &typed.kind
             && self.is_same_class_call_function(application.function)

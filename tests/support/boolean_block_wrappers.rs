@@ -14,5 +14,14 @@ fn emit(text: &str) -> dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts 
 
 #[test]
 fn boolean_block_wrappers_work_in_call_conditions() {
-    emit(&super::if_call_arguments::source("Int", SIMPLE, false, 0));
+    for (ty, _, _) in super::if_call_arguments::TYPES {
+        emit(&super::if_call_arguments::source(ty, SIMPLE, false, 0));
+        // Move the previous sprint's exact source-only condition negative.
+        emit(&super::if_call_arguments::source(
+            ty,
+            "{if ({flag && other}) x else this.seed}",
+            false,
+            0,
+        ));
+    }
 }
