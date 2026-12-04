@@ -153,9 +153,15 @@ pub fn analyze_with_classpath_controlled(
         uris.push(uri.clone());
         let result: &mut FileResult = results.entry(source).or_default();
         let filename = uri.rsplit('/').next().unwrap_or(uri);
-        let parsed = match dotty::parse_source(source, doc.text.as_str(), Default::default()) {
+        let parsed = match dotty::parse_source_controlled(
+            source,
+            doc.text.as_str(),
+            Default::default(),
+            control.clone(),
+        ) {
             Ok(parsed) => parsed.bind(&mut store.names),
-            Err(error) => {
+            Err(dotty::AnalysisError::Cancelled(error)) => return Err(error),
+            Err(dotty::AnalysisError::Failed(error)) => {
                 result.problems.push(Problem::Scan(error));
                 continue;
             }
