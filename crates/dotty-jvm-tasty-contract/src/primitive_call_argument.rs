@@ -1369,4 +1369,88 @@ mod tests {
             assert_eq!(before, store.checkpoint());
         }
     }
+    #[test]
+    fn boolean_alternative_collection_preserves_order_duplicates_and_bounds() {
+        use dotty_core::ast::{Alternative, Literal, Tree};
+        let mut store = SemanticStore::new();
+        let definitions = Definitions::bootstrap(&mut store);
+        let Type::TypeRef {
+            target: TypeRefTarget::Symbol(class),
+            ..
+        } = store.types.get(definitions.int)
+        else {
+            panic!()
+        };
+        let class = *class;
+        let mut ast = AstArena::<Typed>::new();
+        let leaves = [false, true].map(|value| {
+            let value = dotty_core::Constant::Boolean(value);
+            let ty = store.types.alloc(Type::Constant(value.clone()));
+            ast.alloc(Tree {
+                kind: TreeKind::Literal(Literal { value }),
+                position: None,
+                ty,
+            })
+        });
+        let nested = ast.alloc(Tree {
+            kind: TreeKind::Alternative(Alternative {
+                alternatives: leaves.to_vec(),
+            }),
+            position: None,
+            ty: definitions.boolean,
+        });
+        let pattern = ast.alloc(Tree {
+            kind: TreeKind::Alternative(Alternative {
+                alternatives: vec![nested, leaves[1]],
+            }),
+            position: None,
+            ty: definitions.boolean,
+        });
+        let before = store.checkpoint();
+        let pool = ConstantPool::from_entries(vec![]);
+        let mut audit = ArgumentAudit {
+            pool: &pool,
+            code: &[],
+            store: &store,
+            definitions: &definitions,
+            ast: &ast,
+            fields: &[],
+            class,
+            internal_name: "unused",
+            parameters: &[],
+            remaining: 4,
+            next_local: 1,
+            max_locals: 1,
+        };
+        let mut values = Vec::new();
+        assert_eq!(
+            audit.collect_literal_alternatives(pattern, definitions.boolean, 0, &mut values),
+            Ok(())
+        );
+        assert_eq!(
+            values,
+            vec![
+                dotty_core::Constant::Boolean(false),
+                dotty_core::Constant::Boolean(true),
+                dotty_core::Constant::Boolean(true)
+            ]
+        );
+        assert_eq!(audit.remaining, 0);
+        audit.remaining = 0;
+        assert_eq!(
+            audit.collect_literal_alternatives(pattern, definitions.boolean, 0, &mut Vec::new()),
+            Err("match argument has an invalid or oversized primitive alternative".into())
+        );
+        audit.remaining = 4;
+        assert_eq!(
+            audit.collect_literal_alternatives(
+                pattern,
+                definitions.boolean,
+                dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT,
+                &mut Vec::new()
+            ),
+            Err("match argument alternative exceeds the JVM depth limit".into())
+        );
+        assert_eq!(before, store.checkpoint());
+    }
 }
