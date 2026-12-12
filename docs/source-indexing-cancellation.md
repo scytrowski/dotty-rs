@@ -42,7 +42,10 @@ These are separate read-only operations after
 [signature/body analysis](cooperative-analysis-cancellation.md). Existing
 per-file projection keeps its documented helper boundary; recovered-call
 classification now has [controlled read-only admission](call-recovery-cancellation.md).
-These operations do not make an entire compiler session atomic.
+These operations do not make an entire compiler session atomic. The later
+[controlled navigation builder](source-navigation-cancellation.md) prepares lazy
+per-file caches when a query index needs them; these collection builders still
+leave navigation untouched.
 
 ## Client integration and verification
 

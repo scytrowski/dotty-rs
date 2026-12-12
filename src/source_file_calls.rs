@@ -84,10 +84,13 @@ impl SourceFileCalls {
 
     /// Builds the same navigation data as [`Self::new`] with cooperative checks
     /// at entry, between classes and members, and before returning, including
-    /// validation failures. Cancellation drops the unfinished index and retains
-    /// no partial results. The owned names are consumed on every outcome;
-    /// the borrowed arena, naming index and class views remain unchanged.
-    /// All inputs must belong to one unchanged naming session.
+    /// validation failures. Rejections retain the original [`DeclarationError`]
+    /// in [`crate::AnalysisError::Failed`]. Cancellation drops the unfinished
+    /// index and retains no partial results. The owned names are consumed on
+    /// every outcome; the borrowed arena, naming index and class views remain
+    /// unchanged.
+    /// All inputs must belong to one unchanged naming session. For retryable
+    /// shared parsed metadata, use [`crate::NamedClassSource::navigation_controlled`].
     /// Allocations and individual lookups finish between checks; poll counts and
     /// cancellation latency are not stable guarantees.
     pub fn new_controlled(

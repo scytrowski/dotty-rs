@@ -207,6 +207,8 @@ impl NamedClassSource {
     /// subsequent queries. Shares the original parsed tokens and AST. Signature
     /// completion and class planning can skip this operation entirely.
     /// Inconsistent bindings or positions yield [`DeclarationError::InvalidBinding`].
+    /// Complete successes and failures are cached. Concurrent cold readers may
+    /// duplicate preparation before sharing the first complete result.
     pub fn navigation(&self) -> Result<&SourceFileCalls, DeclarationError> {
         let cached = self.navigation.get().unwrap_or_else(|| {
             // Prepare outside OnceLock's initializer: concurrent readers never
