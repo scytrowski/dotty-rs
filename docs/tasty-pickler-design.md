@@ -1,5 +1,8 @@
 # Source semantic TASTy pickler: minimal Scala 3.9 contract
 
+Parenthesized primitive call leaves follow
+[the parenthesized leaf argument contract](jvm-parenthesized-leaf-arguments.md).
+
 Primitive block arguments and empty Boolean condition wrappers follow
 [the empty block argument contract](jvm-empty-block-call-arguments.md) and
 [Boolean condition wrappers](jvm-boolean-block-wrappers.md).

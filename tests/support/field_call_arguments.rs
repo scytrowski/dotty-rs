@@ -2,7 +2,7 @@ use dotty::core::SourceId;
 
 const SOURCE_ID: SourceId = SourceId::from_index(2510);
 
-fn source(
+pub(super) fn source(
     ty: &str,
     literal: &str,
     mutable: bool,
@@ -293,11 +293,7 @@ fn field_arguments_preserve_shadowing_determinism_and_unsupported_boundaries() {
         dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(source, "Stable.scala", SOURCE_ID)
             .unwrap();
     assert_eq!(a, b);
-    for expression in [
-        "(seed)",
-        "{val local: Int = seed;local}",
-        "target.accept(seed)",
-    ] {
+    for expression in ["{val local: Int = seed;local}", "target.accept(seed)"] {
         let text = self::source("Int", "7", true, false, false, Some(expression));
         assert!(
             dotty::jvm_tasty_artifacts::emit_paired_jvm_tasty_batch(

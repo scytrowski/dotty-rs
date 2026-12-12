@@ -42,8 +42,8 @@ excluded. Bounded argument and match restrictions remain unchanged. Source-only
 blocks elided by Boolean-condition completion were excluded by this increment;
 [the subsequent Boolean wrapper increment](jvm-boolean-block-wrappers.md) handles
 them without manufacturing typed nodes. This increment authenticates genuine
-source/typed BLOCK pairs. Direct parenthesized leaf operands
-retain their existing restriction outside these block values.
+source/typed BLOCK pairs. Direct parenthesized leaf operands were outside this
+increment; see the subsequent [leaf parentheses contract](jvm-parenthesized-leaf-arguments.md).
 
 ## Focused and compatibility evidence
 

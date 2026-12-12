@@ -218,9 +218,11 @@ pub fn emit_paired_jvm_tasty_class(
 /// formal; binary calls permit zero through two, in any source order. Field
 /// receivers retain unused primitive formals. The call must be the exact typed
 /// method-body root, including transparent source parentheses. Parentheses
-/// around or within computed Int/Boolean arguments are supported. Standalone
-/// parenthesized
-/// leaves, local/converted operands, other computed
+/// around or within computed Int/Boolean arguments are supported. Nested
+/// leaf parentheses also work for all five primitive families: retain each
+/// source binding/identity and charge depth/items before validating the canonical
+/// literal/formal/current-this field once. No typed/TASTy wrapper or extra JVM
+/// code/local/frame is introduced. Local/converted operands, other computed
 /// expressions and new nested sibling
 /// calls remain excluded. Literal values, singleton types and encoded
 /// constant pushes retain exact bits, including the sign of floating zero.
@@ -325,7 +327,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example; class Sink {def accept(value: Int): Int = value};
 ///     class Client {
 ///       def send(divisor: Int,target: Sink): Int =
-///         target.accept(if ({{divisor != 0}}) 7 else 9)}";
+///         target.accept(((divisor)))}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

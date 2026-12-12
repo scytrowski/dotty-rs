@@ -506,3 +506,6 @@ mod empty_block_call_arguments;
 
 #[path = "support/boolean_block_wrappers.rs"]
 mod boolean_block_wrappers;
+
+#[path = "support/parenthesized_leaf_arguments.rs"]
+mod parenthesized_leaf_arguments;

@@ -1024,9 +1024,13 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// zero through one primitive caller formal for unary calls, and zero through
 /// two for binary calls, in any source order. Field receivers retain existing
 /// unused primitive formals. Whole-call parentheses and parentheses around or
-/// within computed Int/Boolean arguments are transparent. Standalone parenthesized
-/// leaves,
-/// local operands, other computed expressions,
+/// within computed Int/Boolean arguments are transparent. Nested source parentheses
+/// around literal, caller-formal and current-this field arguments also work for
+/// all five primitive families. Authenticate each wrapper's binding/source identity
+/// and consume source depth/items before validating the original leaf once;
+/// retain canonical types, literal bits and field/formal identity. No typed/TASTy
+/// wrapper or extra JVM instruction, local or frame is introduced.
+/// Local operands, other computed expressions,
 /// conversions, new nested call
 /// positions and result adaptation remain excluded.
 /// Injected receiver fields may coexist with literal-initialized primitive fields;
