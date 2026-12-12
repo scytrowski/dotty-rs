@@ -509,3 +509,6 @@ mod boolean_block_wrappers;
 
 #[path = "support/parenthesized_leaf_arguments.rs"]
 mod parenthesized_leaf_arguments;
+
+#[path = "support/numeric_block_wrappers.rs"]
+mod numeric_block_wrappers;

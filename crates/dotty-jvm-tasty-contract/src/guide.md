@@ -240,6 +240,15 @@ block. Code, bounds and frames equal the corresponding unwrapped condition.
 Nonempty source wrappers and new operand/call families retain their restrictions.
 See the Boolean block wrapper contract in the repository docs.
 
+Empty numeric source blocks elided by expected-value completion also work around
+existing Int/Long/Float/Double leaves, including nested primitive ascriptions in
+bounded sibling-call arguments. Authenticate every wrapper/result binding and
+source identity, and charge source depth/items before validating the canonical
+expression once. Preserve genuine typed BLOCKs; aliases add no typed/TASTy node
+or JVM instruction, local or frame. Statements and new computed-operand shapes
+retain their restrictions. See the numeric block wrapper contract in the
+repository docs.
+
 Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded
 final cases and qualified/aliased types remain excluded.
 See the guarded typed/wildcard match argument contracts in the repository docs.

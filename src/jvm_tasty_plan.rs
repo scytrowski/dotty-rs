@@ -1015,6 +1015,13 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// result to the same canonical typed root. Preserve any genuine typed BLOCK;
 /// no additional typed or TASTy block is manufactured. JVM code/frames stay equal
 /// to the corresponding unwrapped condition.
+/// Empty numeric source blocks elided by expected-value completion also work
+/// around existing Int/Long/Float/Double leaves, including nested primitive
+/// ascriptions in bounded sibling-call operands. Authenticate each wrapper and
+/// consume source depth/items before validating the canonical expression once.
+/// Preserve genuine typed BLOCKs; aliases add no typed/TASTy node, JVM
+/// instruction, local or frame. Statements and new computed-operand shapes
+/// retain their restrictions.
 /// Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded final
 /// cases and qualified/aliased types remain excluded;
 /// other patterns and selector families retain their restrictions.

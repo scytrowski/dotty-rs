@@ -63,3 +63,6 @@ opt-level=1/debug=0; this is a validation timing, not a performance comparison.
 
 Int bitwise conjunction now composes with the argument subset through
 [the mask argument extension](jvm-int-mask-call-arguments.md).
+
+Empty numeric source blocks inside these ascriptions are now covered by
+[the numeric block wrapper extension](jvm-numeric-block-wrappers.md).

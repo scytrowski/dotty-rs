@@ -37,7 +37,8 @@ five primitive selector/result families, both receiver forms, six layouts and
 primitive/Unit callees. Bounded argument restrictions remain: statements,
 declarations, assignments, local returns, reference/Unit operands and new nested
 calls are excluded. Existing ordinary statement-block support is unaffected.
-No new source-only numeric wrapper contract is introduced.
+This increment did not add numeric aliases; the subsequent
+[numeric block wrapper contract](jvm-numeric-block-wrappers.md) covers them.
 
 No typer, JVM lowering or encoded-code audit change is needed. The canonical typed
 condition already generates the correct code. Preserve its instruction order,
