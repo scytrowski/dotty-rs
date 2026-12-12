@@ -179,7 +179,9 @@ impl IncompleteCallIndex {
 
     /// Builds the same provisional views as [`Self::build`] with cooperative
     /// control during recovered-file preparation, signature phases and typing
-    /// probes. Recovered naming checks inside its transaction, and recovered-file
+    /// probes and requested provider navigation. Complete navigation data may
+    /// remain cached in borrowed source files after interruption. Recovered
+    /// naming checks inside its transaction, and recovered-file
     /// declaration collections use controlled indexing. Class projection,
     /// individual naming helpers and iterator callbacks finish between checks.
     /// No scan or parse runs here.
@@ -371,6 +373,7 @@ impl IncompleteCallIndex {
         control: crate::analysis_control::Control,
     ) -> Result<Self, crate::AnalysisCancelled> {
         crate::analysis_control::check(control.as_deref())?;
+        let navigation = controlled::Navigation::new(control.as_deref());
         let mut index = Self::default();
         for file in files {
             crate::analysis_control::check(control.as_deref())?;
@@ -471,10 +474,11 @@ impl IncompleteCallIndex {
                     typer.inspect_method_expression(owner, tree, |probe, context| {
                         let found = if matches!(&file.ast().get(tree).kind,
                             TreeKind::Apply(call) if matches!(file.ast().get(call.function).kind, TreeKind::Apply(_))) {
-                            progressed_candidates(file, tree, list, all, probe, context)
+                            progressed_candidates(file, tree, list, all, &navigation, probe, context)
                         } else {
-                            prefix_candidates(file, tree, list, all, probe, context)
+                            prefix_candidates(file, tree, list, all, &navigation, probe, context)
                         };
+                        if navigation.check().is_err() { return (None, Vec::new()); }
                         let mut signatures = HashMap::new();
                         if let Some(found) = &found
                             && found.len() == 1
@@ -482,7 +486,7 @@ impl IncompleteCallIndex {
                         {
                             signatures.insert(chain.applications()[0], Arc::clone(&found[0].signature));
                         }
-                        let completed = completed_candidates(file, all, probe, &mut signatures);
+                        let completed = completed_candidates(file, all, &navigation, probe, &mut signatures);
                         (found, completed)
                     })
                 {
@@ -492,6 +496,7 @@ impl IncompleteCallIndex {
                     if let Some(found) = found { matches.insert(tree, found); }
                 }
             }
+            navigation.check()?;
             index.files.insert(
                 file.source(),
                 FileCandidates {
@@ -501,7 +506,7 @@ impl IncompleteCallIndex {
                 },
             );
         }
-        crate::analysis_control::check(control.as_deref())?;
+        navigation.check()?;
         Ok(index)
     }
 
@@ -656,6 +661,7 @@ fn prefix_candidates(
     tree: TreeId<Untyped>,
     list: &CallArgumentList,
     all: &NamedClassSources<'_>,
+    navigation: &controlled::Navigation<'_>,
     typer: &mut SourceTyper<'_>,
     context: ExpressionContext,
 ) -> Option<Vec<CandidatePrefix>> {
@@ -664,7 +670,7 @@ fn prefix_candidates(
         return None;
     };
     if matches!(file.ast().get(app.function).kind, TreeKind::TypeApply(_)) {
-        return explicit_candidates(file, tree, list, all, typer, context);
+        return explicit_candidates(file, tree, list, all, navigation, typer, context);
     }
     let methods = match &file.ast().get(app.function).kind {
         TreeKind::Ident(_) => {
@@ -706,6 +712,7 @@ fn prefix_candidates(
     let prefix = written_types(typer, context, file, list, &app.args);
     let mut found = Vec::new();
     for (method, member) in methods {
+        navigation.check().ok()?;
         let receiver_ty = match member {
             Some(member) => match typer.member_type_on(&member) {
                 Ok(ty) => Some(ty),
@@ -720,7 +727,8 @@ fn prefix_candidates(
         if overloaded && callable.is_none_or(|ty| has_non_strict_formal(typer.store(), ty)) {
             return None;
         }
-        let Some(signature) = candidate_signature(method, receiver_ty, None, all, typer.store())
+        let Some(signature) =
+            candidate_signature(method, receiver_ty, None, all, navigation, typer.store())
         else {
             continue;
         };
@@ -789,6 +797,7 @@ fn candidate_signature(
     receiver_ty: Option<TypeId>,
     instantiation: Option<&crate::core::MethodInstantiation>,
     all: &NamedClassSources<'_>,
+    navigation: &controlled::Navigation<'_>,
     store: &SemanticStore,
 ) -> Option<Arc<CallSignatureCandidate>> {
     capture_candidate_signature(
@@ -796,6 +805,7 @@ fn candidate_signature(
         receiver_ty,
         instantiation.map(CandidateSubstitution::Checked),
         all,
+        navigation,
         store,
     )
 }
@@ -805,12 +815,12 @@ fn capture_candidate_signature(
     receiver_ty: Option<TypeId>,
     instantiation: Option<CandidateSubstitution<'_>>,
     all: &NamedClassSources<'_>,
+    navigation: &controlled::Navigation<'_>,
     store: &SemanticStore,
 ) -> Option<Arc<CallSignatureCandidate>> {
     let (provider, _) = all.declaration(method)?;
-    let target = provider
-        .navigation()
-        .ok()?
+    let target = navigation
+        .get(provider)?
         .target(provider.source(), method)?;
     let crate::core::SymbolInfo::Complete(declaration_ty) = *store.symbols.info(method) else {
         return None;
@@ -895,6 +905,7 @@ fn explicit_candidates(
     tree: TreeId<Untyped>,
     list: &CallArgumentList,
     all: &NamedClassSources<'_>,
+    navigation: &controlled::Navigation<'_>,
     typer: &mut SourceTyper<'_>,
     context: ExpressionContext,
 ) -> Option<Vec<CandidatePrefix>> {
@@ -915,11 +926,13 @@ fn explicit_candidates(
     let types = written_types(typer, context, file, list, &app.args);
     let mut found = Vec::new();
     for candidate in &candidates {
+        navigation.check().ok()?;
         let Some(signature) = capture_candidate_signature(
             candidate.method,
             Some(candidate.receiver_type),
             Some(CandidateSubstitution::Explicit(candidate)),
             all,
+            navigation,
             typer.store(),
         ) else {
             continue;
@@ -946,6 +959,7 @@ fn progressed_candidates(
     tree: TreeId<Untyped>,
     list: &CallArgumentList,
     all: &NamedClassSources<'_>,
+    navigation: &controlled::Navigation<'_>,
     typer: &mut SourceTyper<'_>,
     context: ExpressionContext,
 ) -> Option<Vec<CandidatePrefix>> {
@@ -969,6 +983,7 @@ fn progressed_candidates(
         Some(checked.instantiation.map_or(checked.callable, |e| e.binder)),
         checked.instantiation,
         all,
+        navigation,
         typer.store(),
     )?;
     let current = signature.clauses.get(clause)?;
@@ -1001,6 +1016,7 @@ fn progressed_candidates(
 fn completed_candidates(
     file: &NamedClassSource,
     all: &NamedClassSources<'_>,
+    navigation: &controlled::Navigation<'_>,
     typer: &SourceTyper<'_>,
     signatures: &mut HashMap<TreeId<Untyped>, Arc<CallSignatureCandidate>>,
 ) -> Vec<(TreeId<Untyped>, CandidatePrefix)> {
@@ -1012,6 +1028,9 @@ fn completed_candidates(
         .iter()
         .filter(|list| list.unfinished.is_none() && list.constructor.is_none())
     {
+        if navigation.check().is_err() {
+            break;
+        }
         let Some(checked) = crate::source_call_bindings::checked_application_with_bindings(
             list.application,
             file.source(),
@@ -1030,6 +1049,7 @@ fn completed_candidates(
                 Some(checked.instantiation.map_or(checked.callable, |e| e.binder)),
                 checked.instantiation,
                 all,
+                navigation,
                 typer.store(),
             ) else {
                 continue;

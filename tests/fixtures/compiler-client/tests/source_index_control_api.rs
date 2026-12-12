@@ -137,3 +137,56 @@ fn controlled_source_indexing_retries_without_renaming_and_keeps_fields_in_their
         ))
     );
 }
+
+#[test]
+fn navigation_can_retry_the_same_file_and_keeps_overload_tokens() {
+    let text = "class A { def take(n: Int): Int = n; def take(b: Boolean): Int = 7 }; class B { def value(): Int = 40 }";
+    let probe = Budget::new(usize::MAX);
+    let mut store = SemanticStore::new();
+    let mut packages = Packages::new();
+    named(7, text, &mut store, &mut packages)
+        .navigation_controlled(&probe)
+        .unwrap();
+    for allowed in 0..probe.calls.load(Ordering::Relaxed) {
+        let mut store = SemanticStore::new();
+        let file = named(7, text, &mut store, &mut Packages::new());
+        let before = store.checkpoint();
+        assert!(matches!(
+            file.navigation_controlled(&Budget::new(allowed)),
+            Err(AnalysisError::Cancelled(AnalysisCancelled))
+        ));
+        let calls = file
+            .navigation_controlled(&CancellationToken::new())
+            .unwrap();
+        assert!(std::ptr::eq(calls, file.navigation().unwrap()));
+        for (method, at) in file.classes()[0]
+            .methods()
+            .zip([text.find("take").unwrap(), text.rfind("take").unwrap()])
+        {
+            let name = calls.call_names().method_name(method.tree).unwrap();
+            assert_eq!(name.start(), at as u32);
+            assert_eq!(name.end(), at as u32 + 4);
+        }
+        assert_eq!(store.checkpoint(), before);
+        // A new edited revision owns its own metadata; an earlier cache remains valid.
+        let edited = named(
+            8,
+            "class Edited { def latest(): Int = 3 }",
+            &mut store,
+            &mut Packages::new(),
+        );
+        let latest = edited
+            .navigation_controlled(&CancellationToken::new())
+            .unwrap();
+        assert!(!std::ptr::eq(calls, latest));
+        assert_eq!(
+            latest
+                .call_names()
+                .method_name(edited.classes()[0].methods().next().unwrap().tree)
+                .unwrap()
+                .start(),
+            19
+        );
+        assert!(std::ptr::eq(calls, file.navigation().unwrap()));
+    }
+}

@@ -186,10 +186,12 @@ impl ResolvedMemberIndex {
     }
 
     /// Builds the same owned views as [`Self::build`], observing cancellation
-    /// between files, declarations and indexed uses, and before publication.
+    /// between files, declarations and indexed uses, during lazy navigation
+    /// preparation, and before publication.
     /// All input stores/arenas must belong to one unmodified session. Inputs
     /// are borrowed read-only; interruption drops the unfinished index, leaves
-    /// earlier indexes and inputs intact, and returns no partial views.
+    /// earlier indexes and semantic inputs intact, and returns no partial views.
+    /// Complete per-file navigation data may remain cached for a retry.
     /// Poll counts and latency are not stable guarantees; individual
     /// projection/sorting helpers run to completion. Retry with a fresh control.
     pub fn build_controlled(
@@ -239,9 +241,13 @@ impl ResolvedMemberIndex {
         let mut valid_files = Vec::new();
         for file in sources.files() {
             crate::analysis_control::check(control)?;
-            let navigation = match file.navigation() {
+            let navigation = match control.map_or_else(
+                || file.navigation().map_err(crate::AnalysisError::Failed),
+                |control| file.navigation_controlled(control),
+            ) {
                 Ok(navigation) => navigation,
-                Err(error) => {
+                Err(crate::AnalysisError::Cancelled(error)) => return Err(error),
+                Err(crate::AnalysisError::Failed(error)) => {
                     index.diagnostics.push(error.diagnostic(file.ast()));
                     continue;
                 }
