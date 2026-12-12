@@ -1475,4 +1475,113 @@ mod cancellation_tests {
         let (_, _, next) = ws.job();
         assert!(next.check().is_ok());
     }
+
+    #[test]
+    fn worker_discards_interrupted_recovery_queries_and_preparation_before_naming() {
+        let text =
+            "class C {\r\n def editing(): Int = /* 😀 */ only(7,\r\n def good(): Int = 40\r\n}";
+        let probe = Arc::new(Budget {
+            allowed: usize::MAX,
+            calls: AtomicUsize::new(0),
+        });
+        let mut store = dotty::core::SemanticStore::new();
+        dotty::core::Definitions::bootstrap(&mut store);
+        let parsed = dotty::parse_source_controlled(
+            dotty::core::SourceId::from_index(0),
+            text,
+            Default::default(),
+            probe.clone(),
+        )
+        .unwrap()
+        .bind_controlled(&mut store.names, probe.as_ref())
+        .unwrap();
+        let bound_count = probe.calls.load(Ordering::Relaxed);
+        assert!(
+            parsed
+                .supports_call_recovery_controlled(probe.as_ref())
+                .unwrap()
+        );
+        let queried_count = probe.calls.load(Ordering::Relaxed);
+        let dotty::ClassPreparation::Prepared { file, diagnostics } = parsed
+            .prepare_classes_recovering_calls_controlled(
+                "C.scala",
+                &mut store,
+                &mut dotty::core::Packages::new(),
+                probe.as_ref(),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(file.recovered_bodies().len(), 1);
+        assert!(!diagnostics.is_empty());
+        let old: Documents = [(
+            "file:///C.scala".into(),
+            Document {
+                version: 1,
+                text: Arc::new(DocumentText::new(text.into()).unwrap()),
+            },
+        )]
+        .into();
+        let latest: Documents = [(
+            "file:///C.scala".into(),
+            Document {
+                version: 3,
+                text: Arc::new(
+                    DocumentText::new("class C { def current(): Int = 40 }".into()).unwrap(),
+                ),
+            },
+        )]
+        .into();
+        let (send, jobs) = unbounded();
+        let (done, completed) = unbounded();
+        let handle = thread::spawn(move || worker(jobs, done, None));
+        let half_query = (queried_count - bound_count) / 2;
+        // Analysis entry and the first file check precede this probe. Admission
+        // and preparation's private classifier have the same check boundaries.
+        let budgets: Vec<_> = [2 + bound_count + half_query, 2 + queried_count + half_query]
+            .into_iter()
+            .map(|allowed| {
+                Arc::new(Budget {
+                    allowed,
+                    calls: AtomicUsize::new(0),
+                })
+            })
+            .collect();
+        for (i, budget) in budgets.iter().enumerate() {
+            send.send((
+                i as u64 + 1,
+                old.clone(),
+                budget.clone() as Arc<dyn AnalysisControl>,
+            ))
+            .unwrap();
+        }
+        send.send((
+            3,
+            latest,
+            Arc::new(dotty::CancellationToken::new()) as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        drop(send);
+        handle.join().unwrap();
+        assert!(
+            budgets
+                .iter()
+                .all(|b| b.calls.load(Ordering::Relaxed) > b.allowed)
+        );
+        let results: Vec<_> = completed.try_iter().collect();
+        let [(3, current)] = &results[..] else {
+            panic!("interrupted recovery must not publish")
+        };
+        assert!(current.files.values().all(|f| f.problems.is_empty()));
+        assert_eq!(
+            &*current
+                .members
+                .symbol_info_at(current.source("file:///C.scala").unwrap(), 14)
+                .unwrap()
+                .1
+                .name,
+            "current"
+        );
+    }
 }

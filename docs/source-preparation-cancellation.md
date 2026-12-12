@@ -14,7 +14,7 @@ accepted semantic subset. Stores remain exclusively mutated by their owner.
 | `DetachedSource::bind_controlled` | Original typed lexer/parser findings in stable byte order | Same retained-name policy. No partial parse or findings escape, including interruption after diagnostic sorting. |
 | `name_compilation_unit_with_diagnostics_controlled` | `NamingOutcome`, or `AnalysisError::Failed(NamerError)` | `AnalysisError::Cancelled` rolls back this unit's naming transaction and returns no index or source report. Original AST can be retried in the same session. |
 | `ParsedSource::name_controlled` | `NamedSource`, or `AnalysisError::Failed(NameSourceError)` | Same naming rollback, consumes the parse on every outcome; reparse/rebind to retry. |
-| `prepare_classes_controlled` / `prepare_classes_recovering_calls_controlled` | Original typed `ClassPreparation` and diagnostics | Cancellation during naming rolls back that transaction. Successful naming commits before projection/recovery-record construction; those helpers complete without another check. |
+| `prepare_classes_controlled` / `prepare_classes_recovering_calls_controlled` | Original typed `ClassPreparation` and diagnostics | Recovered-call classification can stop before naming, without changing the store. Cancellation during naming rolls back that transaction. Successful naming commits before projection/recovery-record construction; those helpers complete without another check. |
 
 Binding does not roll back interned names. This matches the existing semantic
 store rollback policy and avoids invalidating older IDs or copying the session
@@ -43,9 +43,13 @@ of that later read-only step leaves all preceding preparation commits intact.
 
 Checks cover spelling/node/diagnostic binding, naming AST validation, package
 traversal, declarations/parameters and the final commit. Allocation, individual
-remapping, package-entry, shape/comparison, synthesis, sorting, recovery
-classification, rollback and post-commit projection helpers finish between
+remapping, package-entry, shape/comparison, synthesis, sorting,
+rollback and post-commit projection helpers finish between
 checks. There is no stable check count, preemption or latency guarantee.
+
+[Recovered-call classification](call-recovery-cancellation.md) now checks through
+diagnostic provenance, call-list indexing and bounded method-body traversal. It
+borrows its original parse and returns no partial admission data on interruption.
 
 ## Regression evidence
 

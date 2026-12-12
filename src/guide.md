@@ -1595,6 +1595,41 @@ assert!(diagnostics.iter().all(|d| matches!(d, dotty::PreparationDiagnostic::Syn
 ```
 
 
+[`ParsedSource::supports_call_recovery_controlled`] checks the same admission
+read-only and returns `AnalysisCancelled` when interrupted, distinct from
+`Ok(false)` for ordinary ineligible syntax. Diagnostics retain their original
+ADT payloads and byte ranges. Retry the same unmodified bound parse with a fresh
+control. Ownership uses canonical application/tree provenance, not diagnostic
+positions: findings can point at the next method declaration. The classifier
+indexes that provenance once and traverses each eligible method once for all
+requested applications, preserving the 64-level/4096-node body limits.
+`prepare_classes_recovering_calls_controlled` uses this controlled classification
+before entering naming. Its later naming and post-commit projection keep their
+separate state guarantees; cancellation is not whole-session rollback.
+
+```rust
+use dotty::{parse_source, AnalysisCancelled, CancellationToken, ClassPreparation};
+use dotty::core::{Packages, SemanticStore, SourceId};
+let mut store = SemanticStore::new();
+let mut packages = Packages::new();
+let parsed = parse_source(SourceId::from_index(7),
+    "class A { def editing(): Int = add( }", Default::default())?.bind(&mut store.names);
+let reports = parsed.diagnostics.clone();
+let stopped = CancellationToken::new();
+stopped.cancel();
+assert_eq!(parsed.supports_call_recovery_controlled(&stopped), Err(AnalysisCancelled));
+assert_eq!(parsed.diagnostics, reports);
+let fresh = CancellationToken::new();
+assert!(parsed.supports_call_recovery_controlled(&fresh)?);
+let ClassPreparation::Prepared { file, diagnostics } = parsed
+    .prepare_classes_recovering_calls_controlled("A.scala", &mut store, &mut packages, &fresh)?
+else { return Err("recovery rejected".into()) };
+assert_eq!(file.recovered_bodies().len(), 1);
+assert!(diagnostics.iter().all(|d| matches!(d, dotty::PreparationDiagnostic::Syntax(_))));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+
 Recovered methods with explicit intact result types can still complete their
 signatures. Inference from a withheld body returns the typed
 `MemberSignatureError::BodyUnavailable` cause; the signature report and

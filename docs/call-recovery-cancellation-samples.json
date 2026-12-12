@@ -1,0 +1,76 @@
+{
+  "baseline": "34c081c2018974554a44648e9e0c39df52a9d8f8",
+  "source": "e10d4448853fcc8bc4137a29a20cb33b34f9c698",
+  "recovery_source_sha256": "701a1ba19305a894faed5e0384548ad690a865101170dd0536e323d7f9e9887a",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "cpu": 0,
+  "rounds": 3,
+  "samples": 9,
+  "baseline_supplied": true,
+  "binaries": {
+    "baseline": "30b90ac0e5fe111ea889dcc4a6063063807099c2934401cf2da53ccc311232f9",
+    "current": "678187f63eec65cebb48a3ddb3b236758260817e9f1ca8309110dd34c5e00a2c"
+  },
+  "summary": {
+    "1": {
+      "before": {
+        "samples": 27,
+        "median_ns": 58680,
+        "min_ns": 53530,
+        "max_ns": 76994
+      },
+      "current": {
+        "samples": 27,
+        "median_ns": 70823,
+        "min_ns": 63689,
+        "max_ns": 83246
+      },
+      "after": {
+        "samples": 27,
+        "median_ns": 57528,
+        "min_ns": 51547,
+        "max_ns": 74740
+      }
+    },
+    "16": {
+      "before": {
+        "samples": 27,
+        "median_ns": 13234937,
+        "min_ns": 11995103,
+        "max_ns": 24528979
+      },
+      "current": {
+        "samples": 27,
+        "median_ns": 1468844,
+        "min_ns": 1306409,
+        "max_ns": 1765259
+      },
+      "after": {
+        "samples": 27,
+        "median_ns": 12684816,
+        "min_ns": 11737601,
+        "max_ns": 13191216
+      }
+    },
+    "64": {
+      "before": {
+        "samples": 27,
+        "median_ns": 205912362,
+        "min_ns": 169800592,
+        "max_ns": 237509237
+      },
+      "current": {
+        "samples": 27,
+        "median_ns": 5794881,
+        "min_ns": 4316119,
+        "max_ns": 6398504
+      },
+      "after": {
+        "samples": 27,
+        "median_ns": 201244942,
+        "min_ns": 162255649,
+        "max_ns": 279827521
+      }
+    }
+  }
+}

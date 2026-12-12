@@ -40,8 +40,9 @@ The builders leave navigation lazy and do not load a classpath or run typing.
 These are separate read-only operations after
 [source preparation](source-preparation-cancellation.md) and before
 [signature/body analysis](cooperative-analysis-cancellation.md). Existing
-per-file projection and recovery classification keep their documented helper
-boundaries; this increment does not make an entire compiler session atomic.
+per-file projection keeps its documented helper boundary; recovered-call
+classification now has [controlled read-only admission](call-recovery-cancellation.md).
+These operations do not make an entire compiler session atomic.
 
 ## Client integration and verification
 

@@ -57,6 +57,39 @@ fn compile(
         .map(|(i, (filename, text))| {
             let source = SourceId::from_index(i as u32);
             if cancel_signature && *filename == "A.scala" {
+                let editing = parse_source(
+                    source,
+                    "class A {\n def editing(): Int = only(7,\n def good(): Int = 40\n}",
+                    Default::default(),
+                )
+                .unwrap()
+                .bind(&mut store.names);
+                let probe = Checkpoints::new(usize::MAX);
+                assert!(editing.supports_call_recovery_controlled(&probe).unwrap());
+                let count = probe.calls.load(Ordering::Relaxed);
+                for allowed in [0, count / 2, count - 1] {
+                    assert_eq!(
+                        editing.supports_call_recovery_controlled(&Checkpoints::new(allowed)),
+                        Err(AnalysisCancelled)
+                    );
+                }
+                let before = store.checkpoint();
+                let old = format!("{:?};{:?}", store.symbols, store.scopes);
+                let mark = packages.mark();
+                assert!(matches!(
+                    editing.prepare_classes_recovering_calls_controlled(
+                        filename,
+                        &mut store,
+                        &mut packages,
+                        &Checkpoints::new(count / 2),
+                    ),
+                    Err(AnalysisCancelled)
+                ));
+                assert_eq!(store.checkpoint(), before);
+                assert_eq!(format!("{:?};{:?}", store.symbols, store.scopes), old);
+                assert_eq!(packages.mark(), mark);
+            }
+            if cancel_signature && *filename == "A.scala" {
                 let names: Vec<_> = store.names.spellings().map(str::to_owned).collect();
                 assert!(matches!(
                     parse_source_controlled(

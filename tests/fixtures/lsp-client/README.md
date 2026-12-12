@@ -559,3 +559,14 @@ header/member/body work. Its original validation failures remain typed
 Legacy unfinished-call analysis also uses controlled source collections.
 Already named files and prior indexes remain unchanged by interrupted indexing;
 the fixture still discards obsolete sessions and checks revision publication.
+
+The legacy/admitted-recovery decision now calls
+`ParsedSource::supports_call_recovery_controlled` with the revision token.
+`prepare_classes_recovering_calls_controlled` also controls classification before
+naming. `Ok(false)` preserves the normal ineligible route and original typed
+syntax findings; `AnalysisCancelled` drops the revision. The classifier indexes
+diagnostic/application provenance once and walks each eligible method once,
+retaining its existing ownership/depth/work limits. A worker test interrupts both
+the preliminary query and preparation's classification, then publishes only a
+fresh revision. Existing protocol tests keep their UTF-8/UTF-16, CRLF/non-BMP,
+diagnostic, navigation and signature-help coverage.
