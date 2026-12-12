@@ -47,6 +47,38 @@ impl Validator<'_, '_> {
             })
     }
 
+    // Expected-value completion can map an empty source block and its result
+    // to the same canonical typed root. Authenticate/charge the source edge,
+    // without marking that typed root visited before its genuine expression.
+    fn numeric_source_block_result(
+        &mut self,
+        source_id: TreeId<Untyped>,
+        typed_id: TreeId<Typed>,
+    ) -> Result<Option<TreeId<Untyped>>, PickleError> {
+        let source = self.source_tree(source_id)?;
+        let typed = self
+            .plan
+            .typed_ast
+            .try_get(typed_id)
+            .ok_or(PickleError::InvalidTypedTree { tree: typed_id })?;
+        if let TreeKind::Block(block) = &source.kind
+            && block.stats.is_empty()
+            && block.expr != source_id
+            && (!matches!(typed.kind, TreeKind::Block(_))
+                || self
+                    .plan
+                    .typed_bindings
+                    .typed_at(self.plan.source.id, block.expr)
+                    == Some(typed_id))
+        {
+            self.source_typed_binding(source_id, typed_id)?;
+            self.span(source.position)?;
+            self.charge(1)?;
+            return Ok(Some(block.expr));
+        }
+        Ok(None)
+    }
+
     fn validate_int_expression(
         &mut self,
         source_id: TreeId<Untyped>,
@@ -68,6 +100,9 @@ impl Validator<'_, '_> {
             .typed_ast
             .try_get(typed_id)
             .ok_or(PickleError::InvalidTypedTree { tree: typed_id })?;
+        if let Some(result) = self.numeric_source_block_result(source_id, typed_id)? {
+            return self.validate_int_expression(result, typed_id, method, depth + 1, visited);
+        }
         match (&source.kind, &typed.kind) {
             (TreeKind::PhaseSpecific(UntypedNode::Parens(parens)), _) => {
                 self.source_typed_binding(source_id, typed_id)?;
@@ -654,7 +689,14 @@ impl Validator<'_, '_> {
                 seen,
             );
         }
-        if value_type == self.plan.definitions.boolean
+        if [
+            self.plan.definitions.int,
+            self.plan.definitions.boolean,
+            self.plan.definitions.long,
+            self.plan.definitions.float,
+            self.plan.definitions.double,
+        ]
+        .contains(&value_type)
             && let TreeKind::Block(block) = &source_node.kind
             && block.stats.is_empty()
             && block.expr != source
@@ -2532,6 +2574,24 @@ impl Validator<'_, '_> {
             .typed_ast
             .try_get(body)
             .ok_or(PickleError::InvalidTypedTree { tree: body })?;
+        if [
+            p.definitions.int,
+            p.definitions.long,
+            p.definitions.float,
+            p.definitions.double,
+        ]
+        .contains(&result_type)
+            && let Some(result) = self.numeric_source_block_result(rhs, body)?
+        {
+            return self.validate_method_expression_inner(
+                Some(result),
+                Some(body),
+                method,
+                result_type,
+                depth + 1,
+                (visited, require_constructor_result_identity),
+            );
+        }
         if [
             p.definitions.int,
             p.definitions.boolean,
