@@ -115,6 +115,21 @@ impl SourceFileCalls {
         )
     }
 
+    pub(crate) fn from_parse_controlled(
+        parse: &Arc<ParseResult>,
+        index: &SourceSemanticIndex,
+        classes: &[SourceClass],
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisError<DeclarationError>> {
+        Self::build_controlled(
+            CallNames::Parsed(Arc::clone(parse)),
+            &parse.ast,
+            index,
+            classes,
+            control,
+        )
+    }
+
     fn build_controlled(
         names: CallNames,
         ast: &AstArena<Untyped>,
