@@ -85,6 +85,7 @@ pub use named_class_sources::{NamedClassSources, NamedClassSourcesError};
 mod named_source;
 pub use named_source::{
     ClassProjection, ClassProjectionError, NameSourceError, NamedClassSource, NamedSource,
+    RecoveredNameSourceError,
 };
 
 mod call_recovery;

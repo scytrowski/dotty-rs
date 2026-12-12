@@ -54,6 +54,29 @@ impl std::error::Error for NameSourceError {
     }
 }
 
+/// Failure of opt-in recovered naming, retaining earlier admitted syntax findings.
+/// The original naming/admission error remains typed in [`Self::error`].
+/// Cancellation is carried separately by [`crate::AnalysisError::Cancelled`].
+#[derive(Debug)]
+pub struct RecoveredNameSourceError {
+    /// Original admission or naming failure. `Syntax` retains the rejected parse.
+    pub error: NameSourceError,
+    /// Syntax findings admitted before entering naming, in stable byte order.
+    /// Empty for clean input and admission rejection; in the latter case the
+    /// original reports belong to the parse in [`NameSourceError::Syntax`].
+    pub syntax_diagnostics: Vec<SyntaxDiagnostic>,
+}
+impl std::fmt::Display for RecoveredNameSourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+impl std::error::Error for RecoveredNameSourceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 impl ParsedSource<SyntaxDiagnostic> {
     /// Names this bound file with cooperative control and typed failures.
     /// Cancellation returns `AnalysisError::Cancelled` and restores the naming
@@ -85,6 +108,83 @@ impl ParsedSource<SyntaxDiagnostic> {
             SourceParseStatus::Clean,
             control,
         )
+    }
+
+    /// Names clean input or intact method headers around admitted unfinished calls.
+    /// Uses the same bounded provenance rules as
+    /// [`Self::supports_call_recovery_controlled`]. Unrelated syntax failures return
+    /// [`NameSourceError::Syntax`] with the original parse before naming. Original
+    /// typed findings remain available through [`NamedSource::syntax_diagnostics`],
+    /// including when naming fails via [`RecoveredNameSourceError`].
+    ///
+    /// Checks classification and the naming transaction. Cancellation before commit
+    /// returns [`crate::AnalysisError::Cancelled`] and preserves earlier units;
+    /// naming interruption rolls back this unit. This consumes the parse on every
+    /// outcome; reparse/rebind to retry naming in the same session. Once naming
+    /// commits, canonical recovery binding and diagnostic copying finish without
+    /// further checks before publication. A later cancellation does not undo that
+    /// commit. Recovered method bodies are marked unavailable before this returns,
+    /// while their intact headers remain usable for signatures. All IDs, store and
+    /// packages must belong to the binding session. For retryable post-commit work,
+    /// pass the result to [`NamedSource::project_classes_controlled`].
+    pub fn name_recovering_calls_controlled(
+        self,
+        filename: &str,
+        store: &mut SemanticStore,
+        packages: &mut Packages,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<NamedSource, crate::AnalysisError<RecoveredNameSourceError>> {
+        if self.diagnostics.is_empty() {
+            return self
+                .name_controlled(filename, store, packages, control)
+                .map_err(|error| match error {
+                    crate::AnalysisError::Cancelled(error) => {
+                        crate::AnalysisError::Cancelled(error)
+                    }
+                    crate::AnalysisError::Failed(error) => {
+                        crate::AnalysisError::Failed(RecoveredNameSourceError {
+                            error,
+                            syntax_diagnostics: Vec::new(),
+                        })
+                    }
+                });
+        }
+        let recovery = self
+            .call_body_recovery_controlled(control)
+            .map_err(crate::AnalysisError::Cancelled)?;
+        let Some(recovery) = recovery else {
+            return Err(crate::AnalysisError::Failed(RecoveredNameSourceError {
+                error: NameSourceError::Syntax(Box::new(self)),
+                syntax_diagnostics: Vec::new(),
+            }));
+        };
+        let Self {
+            syntax,
+            diagnostics,
+        } = self;
+        let named = Self {
+            syntax,
+            diagnostics: Vec::new(),
+        }
+        .name_with_status_controlled(
+            filename,
+            store,
+            packages,
+            SourceParseStatus::Recovered,
+            control,
+        );
+        match named {
+            Ok(named) => Ok(named.with_call_recovery(recovery, diagnostics, store)),
+            Err(crate::AnalysisError::Cancelled(error)) => {
+                Err(crate::AnalysisError::Cancelled(error))
+            }
+            Err(crate::AnalysisError::Failed(error)) => {
+                Err(crate::AnalysisError::Failed(RecoveredNameSourceError {
+                    error,
+                    syntax_diagnostics: diagnostics,
+                }))
+            }
+        }
     }
 
     /// Names the intact result of [`crate::DetachedSource::bind`] in the store
@@ -165,6 +265,8 @@ fn finish_naming(
             syntax: Arc::new(syntax),
             index,
             diagnostics,
+            syntax_diagnostics: Vec::new(),
+            recovery: Vec::new(),
         }),
         NamingOutcome::Rejected { diagnostics } => Err(NameSourceError::Rejected(diagnostics)),
     }
@@ -177,6 +279,8 @@ pub struct NamedSource {
     syntax: Arc<ParseResult>,
     index: Box<SourceSemanticIndex>,
     diagnostics: Vec<NamerDiagnostic>,
+    syntax_diagnostics: Vec<SyntaxDiagnostic>,
+    recovery: Vec<crate::RecoveredMethodBody>,
 }
 
 /// An ordinary-class projection of one named file, in source declaration order.
@@ -332,6 +436,48 @@ impl<E: std::error::Error + 'static> std::error::Error for ClassProjectionError<
 }
 
 impl NamedSource {
+    fn with_call_recovery(
+        mut self,
+        recovery: Vec<crate::call_recovery::BodyRecovery>,
+        diagnostics: Vec<SyntaxDiagnostic>,
+        store: &SemanticStore,
+    ) -> Self {
+        use crate::core::{SourceDefinition, SymbolKind};
+        let source = self.source();
+        for body in recovery {
+            let Some(symbol) = self.index.symbol_at(source, body.method) else {
+                continue;
+            };
+            if !store.symbols.contains(symbol)
+                || store.symbols.get(symbol).kind != SymbolKind::Method
+                || self.index.definition_of(symbol)
+                    != Some(SourceDefinition::Canonical {
+                        source,
+                        tree: body.method,
+                    })
+            {
+                continue;
+            }
+            // Naming has committed; bind only canonical method identities. This
+            // local index is not exposed until all availability marks are ready.
+            self.index.mark_body_unavailable(symbol);
+            self.recovery.push(crate::RecoveredMethodBody {
+                declaration: crate::source_declarations::Declaration {
+                    symbol,
+                    tree: body.method,
+                },
+                applications: body.applications.into_boxed_slice(),
+                diagnostics: body
+                    .diagnostics
+                    .into_iter()
+                    .map(|i| SyntaxDiagnostic::Parser(self.syntax.diagnostics[i].clone()))
+                    .collect(),
+            });
+        }
+        self.syntax_diagnostics = diagnostics;
+        self
+    }
+
     /// Projects ordinary top-level classes with the same session's store, using
     /// [`source_classes`]. On rejection the error returns this entire named unit.
     /// Projection reads the store and preserves all committed naming state.
@@ -473,6 +619,14 @@ impl NamedSource {
         &self.index
     }
 
+    /// Original typed syntax findings admitted by
+    /// [`ParsedSource::name_recovering_calls_controlled`], in the bound parse's
+    /// stable byte order. Empty for strict clean naming. Retain these reports
+    /// when publishing a partial source; they do not certify its recovered bodies.
+    pub fn syntax_diagnostics(&self) -> &[SyntaxDiagnostic] {
+        &self.syntax_diagnostics
+    }
+
     /// Diagnostics committed by the namer on success, in emission order.
     pub fn diagnostics(&self) -> &[NamerDiagnostic] {
         &self.diagnostics
@@ -483,6 +637,7 @@ impl NamedSource {
 mod tests {
     mod navigation_control;
     mod projection_control;
+    mod recovered_naming;
     use super::*;
     use crate::core::{Packages, SemanticStore, TreeKind};
 
