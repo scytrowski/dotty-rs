@@ -51,9 +51,10 @@ candidates cannot swallow interruption. The disposable semantic session remains
 consumed on all outcomes; retry that consuming API in a fresh session. Earlier
 checked indexes stay readable. This is not whole-session rollback.
 
-Class projection after committed naming, individual parameter/type projection
-and sorting helpers, backend emission and external callbacks retain their own
-boundaries. This increment does not add a compiler driver, scheduling policy or
+[Staged class projection after committed naming](source-projection-cancellation.md)
+now has its own controlled boundary and ownership recovery. The consuming source
+preparation convenience methods, individual parameter/type projection and sorting
+helpers, backend emission and external callbacks retain their own boundaries. This increment does not add a compiler driver, scheduling policy or
 production LSP server.
 
 ## Regression evidence

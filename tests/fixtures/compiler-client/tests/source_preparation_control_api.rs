@@ -72,3 +72,67 @@ fn controlled_binding_retry_keeps_typed_reports_and_source_rejection_never_becom
         assert_eq!(store.checkpoint(), before);
     }
 }
+
+#[test]
+fn committed_named_source_survives_projection_cancellation_without_renaming() {
+    let text = "class A(val seed: Int) { def value(): Int = seed }; trait Unsupported; class B";
+    let make = |store: &mut SemanticStore| {
+        parse_source(SourceId::from_index(7), text, Default::default())
+            .unwrap()
+            .bind(&mut store.names)
+            .name("A.scala", store, &mut Packages::new())
+            .unwrap()
+    };
+    let mut store = SemanticStore::new();
+    let named = make(&mut store);
+    let probe = Budget::new(usize::MAX);
+    let prepared = dotty::ClassPreparation::from_named_controlled(named, &store, &probe).unwrap();
+    assert!(matches!(prepared, dotty::ClassPreparation::Prepared { .. }));
+    for allowed in 0..probe.calls.load(Ordering::Relaxed) {
+        let mut store = SemanticStore::new();
+        let named = make(&mut store);
+        let syntax = named.syntax() as *const _;
+        let before = store.checkpoint();
+        let failure =
+            dotty::ClassPreparation::from_named_controlled(named, &store, &Budget::new(allowed))
+                .unwrap_err();
+        assert_eq!(failure.error, AnalysisCancelled);
+        assert!(std::ptr::eq(syntax, failure.named.syntax()));
+        assert_eq!(store.checkpoint(), before);
+        let dotty::ClassPreparation::Prepared { file, diagnostics } =
+            dotty::ClassPreparation::from_named_controlled(
+                *failure.named,
+                &store,
+                &CancellationToken::new(),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(std::ptr::eq(syntax, file.named().syntax()));
+        let names = file
+            .classes()
+            .iter()
+            .map(|class| {
+                store
+                    .names
+                    .resolve(store.symbols.get(class.symbol).name.text())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["A", "B"]);
+        let [dotty::PreparationDiagnostic::Declaration(report)] = diagnostics.as_slice() else {
+            panic!()
+        };
+        assert!(matches!(
+            report.error,
+            dotty::source_declarations::DeclarationError::Unsupported { .. }
+        ));
+        assert_eq!(report.error.source_id(), file.source());
+        let range = report.location.unwrap().span().range();
+        assert_eq!(
+            &text[range.start() as usize..range.end() as usize],
+            "trait Unsupported"
+        );
+        assert_eq!(store.checkpoint(), before);
+    }
+}

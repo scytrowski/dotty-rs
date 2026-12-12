@@ -192,3 +192,47 @@ fn projection_runs_after_naming_commit_without_a_late_cancellation_rollback() {
     assert_ne!(store.checkpoint(), before);
     assert_eq!(budget.check(), Err(AnalysisCancelled));
 }
+
+#[test]
+fn already_named_preparation_retries_after_commit_and_keeps_ordered_typed_findings() {
+    let text = "class A; trait Unsupported; class B { def value(): Int = 7 }";
+    let mut store = SemanticStore::new();
+    let named = bound(text, &mut store)
+        .name("A.scala", &mut store, &mut Packages::new())
+        .unwrap();
+    let probe = Budget::new(usize::MAX);
+    let result = ClassPreparation::from_named_controlled(named, &store, &probe).unwrap();
+    assert!(matches!(result, ClassPreparation::Prepared { .. }));
+    for allowed in 0..probe.calls.load(Ordering::Relaxed) {
+        let mut store = SemanticStore::new();
+        let named = bound(text, &mut store)
+            .name("A.scala", &mut store, &mut Packages::new())
+            .unwrap();
+        let before = format!("{:?};{:?}", store.symbols, store.scopes);
+        let failure = ClassPreparation::from_named_controlled(named, &store, &Budget::new(allowed))
+            .unwrap_err();
+        assert_eq!(failure.error, AnalysisCancelled);
+        assert_eq!(format!("{:?};{:?}", store.symbols, store.scopes), before);
+        let ClassPreparation::Prepared { file, diagnostics } =
+            ClassPreparation::from_named_controlled(
+                *failure.named,
+                &store,
+                &CancellationToken::new(),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(file.classes().len(), 2);
+        let [PreparationDiagnostic::Declaration(report)] = diagnostics.as_slice() else {
+            panic!("expected one typed projection finding")
+        };
+        assert!(matches!(report.error, DeclarationError::Unsupported { .. }));
+        let range = report.location.unwrap().span().range();
+        assert_eq!(
+            &text[range.start() as usize..range.end() as usize],
+            "trait Unsupported"
+        );
+        assert_eq!(format!("{:?};{:?}", store.symbols, store.scopes), before);
+    }
+}

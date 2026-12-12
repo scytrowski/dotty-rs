@@ -5,7 +5,10 @@ use crate::core::{
     SymbolFlags, SymbolId, SymbolInfo, SymbolKind, SymbolOrigin, Template, Tree, TreeId, TreeKind,
     Type, TypeRefTarget, Untyped, Visibility,
 };
-use std::fmt;
+use std::{convert::Infallible, fmt};
+
+#[cfg(test)]
+mod cancellation_tests;
 
 /// A canonical declaration tree and its symbol in the naming session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,16 +209,74 @@ pub(crate) fn read_source_classes(
     source: SourceId,
     index: &SourceSemanticIndex,
     store: &SemanticStore,
-    mut unsupported: impl FnMut(DeclarationError) -> Result<(), DeclarationError>,
+    unsupported: impl FnMut(DeclarationError) -> Result<(), DeclarationError>,
 ) -> Result<Vec<SourceClass>, DeclarationError> {
+    read_with_check(ast, root, source, index, store, unsupported, || {
+        Ok::<(), Infallible>(())
+    })
+    .map_err(|error| match error {
+        ReadError::Declaration(error) => error,
+        ReadError::Stopped(never) => match never {},
+    })
+}
+
+/// Reads the same strict ordinary-class subset as [`source_classes`] with
+/// cooperative checks between declarations, constructor clauses/parameters,
+/// parent trees and body members, and before returning success or rejection.
+/// Cancellation drops the unfinished view; borrowed AST, naming index and store
+/// remain unchanged and can be retried with a fresh control. All inputs must
+/// belong to the same naming session. Original declaration failures remain in
+/// [`crate::AnalysisError::Failed`]; cancellation supplies no source diagnostic.
+/// Individual lookups, allocations and copies finish between checks. No latency
+/// bound or stable poll count is promised.
+pub fn source_classes_controlled(
+    ast: &AstArena<Untyped>,
+    root: TreeId<Untyped>,
+    source: SourceId,
+    index: &SourceSemanticIndex,
+    store: &SemanticStore,
+    control: &dyn crate::AnalysisControl,
+) -> Result<Vec<SourceClass>, crate::AnalysisError<DeclarationError>> {
+    read_source_classes_controlled(ast, root, source, index, store, Err, control)
+}
+
+pub(crate) fn read_source_classes_controlled(
+    ast: &AstArena<Untyped>,
+    root: TreeId<Untyped>,
+    source: SourceId,
+    index: &SourceSemanticIndex,
+    store: &SemanticStore,
+    unsupported: impl FnMut(DeclarationError) -> Result<(), DeclarationError>,
+    control: &dyn crate::AnalysisControl,
+) -> Result<Vec<SourceClass>, crate::AnalysisError<DeclarationError>> {
+    let result = read_with_check(ast, root, source, index, store, unsupported, || {
+        control.check()
+    });
+    control.check().map_err(crate::AnalysisError::Cancelled)?;
+    result.map_err(|error| match error {
+        ReadError::Declaration(error) => crate::AnalysisError::Failed(error),
+        ReadError::Stopped(error) => crate::AnalysisError::Cancelled(error),
+    })
+}
+
+fn read_with_check<E>(
+    ast: &AstArena<Untyped>,
+    root: TreeId<Untyped>,
+    source: SourceId,
+    index: &SourceSemanticIndex,
+    store: &SemanticStore,
+    mut unsupported: impl FnMut(DeclarationError) -> Result<(), DeclarationError>,
+    check: impl Fn() -> Result<(), E>,
+) -> Result<Vec<SourceClass>, ReadError<E>> {
     let reader = Reader {
+        check,
         ast,
         source,
         index,
         store,
     };
     let TreeKind::PackageDef(package) = &reader.node(root)?.kind else {
-        return Err(DeclarationError::Unsupported { source, tree: root });
+        return Err(DeclarationError::Unsupported { source, tree: root }.into());
     };
     // Packages can be shared between sources and have no canonical definition tree.
     let owner = index
@@ -228,7 +289,9 @@ pub(crate) fn read_source_classes(
     for &tree in &package.stats {
         match reader.class(tree, owner) {
             Ok(class) => classes.push(class),
-            Err(error @ DeclarationError::Unsupported { .. }) => unsupported(error)?,
+            Err(ReadError::Declaration(error @ DeclarationError::Unsupported { .. })) => {
+                unsupported(error)?
+            }
             Err(error) => return Err(error),
         }
     }
@@ -268,7 +331,8 @@ pub(crate) fn named_class_template<'a>(
     if !store.symbols.contains(owner) || store.symbols.get(owner).kind != SymbolKind::Package {
         return None;
     }
-    let reader = Reader {
+    let reader: Reader<'_> = Reader {
+        check: || Ok(()),
         ast,
         source,
         index,
@@ -300,29 +364,45 @@ pub(crate) fn signature_fields(
     Some((source, fields))
 }
 
-pub(crate) struct Reader<'a> {
+#[derive(Debug, PartialEq, Eq)]
+enum ReadError<E> {
+    Declaration(DeclarationError),
+    Stopped(E),
+}
+impl<E> From<DeclarationError> for ReadError<E> {
+    fn from(error: DeclarationError) -> Self {
+        Self::Declaration(error)
+    }
+}
+
+pub(crate) struct Reader<'a, C = fn() -> Result<(), Infallible>> {
+    check: C,
     ast: &'a AstArena<Untyped>,
     source: SourceId,
     index: &'a SourceSemanticIndex,
     store: &'a SemanticStore,
 }
 
-impl<'a> Reader<'a> {
-    fn node(&self, tree: TreeId<Untyped>) -> Result<&'a Tree<Untyped>, DeclarationError> {
+impl<'a, E, C: Fn() -> Result<(), E>> Reader<'a, C> {
+    fn node(&self, tree: TreeId<Untyped>) -> Result<&'a Tree<Untyped>, ReadError<E>> {
+        (self.check)().map_err(ReadError::Stopped)?;
         self.ast
             .try_get(tree)
             .filter(|node| node.position.is_none_or(|p| p.source() == self.source))
-            .ok_or(DeclarationError::InvalidBinding {
-                source: self.source,
-                tree,
-            })
+            .ok_or(
+                DeclarationError::InvalidBinding {
+                    source: self.source,
+                    tree,
+                }
+                .into(),
+            )
     }
 
     fn declaration(
         &self,
         tree: TreeId<Untyped>,
         owner: SymbolId,
-    ) -> Result<Declaration, DeclarationError> {
+    ) -> Result<Declaration, ReadError<E>> {
         let source = self.source;
         let symbol = canonical_symbol(self.store, self.index, source, tree, owner)
             .ok_or(DeclarationError::InvalidBinding { source, tree })?;
@@ -333,13 +413,13 @@ impl<'a> Reader<'a> {
         &self,
         tree: TreeId<Untyped>,
         owner: SymbolId,
-    ) -> Result<(SymbolId, &'a Template<Untyped>), DeclarationError> {
+    ) -> Result<(SymbolId, &'a Template<Untyped>), ReadError<E>> {
         let source = self.source;
         let TreeKind::TypeDef(def) = &self.node(tree)?.kind else {
-            return Err(DeclarationError::Unsupported { source, tree });
+            return Err(DeclarationError::Unsupported { source, tree }.into());
         };
         let TreeKind::Template(template) = &self.node(def.rhs)?.kind else {
-            return Err(DeclarationError::Unsupported { source, tree });
+            return Err(DeclarationError::Unsupported { source, tree }.into());
         };
         let class = self.declaration(tree, owner)?.symbol;
         let symbol = self.store.symbols.get(class);
@@ -354,16 +434,12 @@ impl<'a> Reader<'a> {
                 )
                 .is_empty()
         {
-            return Err(DeclarationError::Unsupported { source, tree });
+            return Err(DeclarationError::Unsupported { source, tree }.into());
         }
         Ok((class, template))
     }
 
-    fn class(
-        &self,
-        tree: TreeId<Untyped>,
-        owner: SymbolId,
-    ) -> Result<SourceClass, DeclarationError> {
+    fn class(&self, tree: TreeId<Untyped>, owner: SymbolId) -> Result<SourceClass, ReadError<E>> {
         let (class, template) = self.class_template(tree, owner)?;
         let (constructor, constructor_fields) = self.constructor(class, template.constructor)?;
         for &parent in &template.parents {
@@ -387,30 +463,33 @@ impl<'a> Reader<'a> {
         &self,
         class: SymbolId,
         ctor_tree: TreeId<Untyped>,
-    ) -> Result<(SymbolId, Vec<SymbolId>), DeclarationError> {
+    ) -> Result<(SymbolId, Vec<SymbolId>), ReadError<E>> {
         let source = self.source;
         let ctor_error = DeclarationError::InvalidBinding {
             source,
             tree: ctor_tree,
         };
         let TreeKind::DefDef(ctor) = &self.node(ctor_tree)?.kind else {
-            return Err(ctor_error);
+            return Err(ctor_error.into());
         };
         let constructor = self.declaration(ctor_tree, class)?.symbol;
         if self.store.symbols.get(constructor).kind != SymbolKind::Constructor {
-            return Err(ctor_error);
+            return Err(ctor_error.into());
         }
 
         let mut constructor_fields = Vec::new();
-        for &tree in ctor.value_param_clauses.iter().flatten() {
-            if !matches!(self.node(tree)?.kind, TreeKind::ValDef(_)) {
-                return Err(DeclarationError::InvalidBinding { source, tree });
-            }
-            let id = self.declaration(tree, class)?.symbol;
-            match self.store.symbols.get(id).kind {
-                SymbolKind::Field => constructor_fields.push(id),
-                SymbolKind::Parameter => {}
-                _ => return Err(DeclarationError::InvalidBinding { source, tree }),
+        for clause in &ctor.value_param_clauses {
+            (self.check)().map_err(ReadError::Stopped)?;
+            for &tree in clause {
+                if !matches!(self.node(tree)?.kind, TreeKind::ValDef(_)) {
+                    return Err(DeclarationError::InvalidBinding { source, tree }.into());
+                }
+                let id = self.declaration(tree, class)?.symbol;
+                match self.store.symbols.get(id).kind {
+                    SymbolKind::Field => constructor_fields.push(id),
+                    SymbolKind::Parameter => {}
+                    _ => return Err(DeclarationError::InvalidBinding { source, tree }.into()),
+                }
             }
         }
         Ok((constructor, constructor_fields))
@@ -420,13 +499,13 @@ impl<'a> Reader<'a> {
         &self,
         tree: TreeId<Untyped>,
         class: SymbolId,
-    ) -> Result<ClassMember, DeclarationError> {
+    ) -> Result<ClassMember, ReadError<E>> {
         let source = self.source;
         Ok(match &self.node(tree)?.kind {
             TreeKind::ValDef(field) if field.rhs.is_some() => {
                 let decl = self.declaration(tree, class)?;
                 if self.store.symbols.get(decl.symbol).kind != SymbolKind::Field {
-                    return Err(DeclarationError::InvalidBinding { source, tree });
+                    return Err(DeclarationError::InvalidBinding { source, tree }.into());
                 }
                 ClassMember::Field(decl)
             }
@@ -435,12 +514,12 @@ impl<'a> Reader<'a> {
                 match self.store.symbols.get(decl.symbol).kind {
                     SymbolKind::Method => ClassMember::Method(decl),
                     SymbolKind::Constructor => {
-                        return Err(DeclarationError::Unsupported { source, tree });
+                        return Err(DeclarationError::Unsupported { source, tree }.into());
                     }
-                    _ => return Err(DeclarationError::InvalidBinding { source, tree }),
+                    _ => return Err(DeclarationError::InvalidBinding { source, tree }.into()),
                 }
             }
-            _ => return Err(DeclarationError::Unsupported { source, tree }),
+            _ => return Err(DeclarationError::Unsupported { source, tree }.into()),
         })
     }
 }

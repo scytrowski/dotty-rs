@@ -15,7 +15,7 @@ general source compiler, compiler session/driver, or source-compilation CLI.
 | Cooperatively index already named classes and files | [`SourceDeclarationIndex::from_classes_controlled`], [`NamedClassSources::new_controlled`] |
 | Control scanning and parsing separately | [`lexer::ContextualScanner`], [`parser::parse_compilation_unit`], [`parser::DetachedParse`] |
 | Prepare one bound file and retain typed diagnostics | [`ParsedSource::prepare_classes`], [`ClassPreparation`], [`PreparationDiagnostic`] |
-| Name a bound file and inspect its declarations | [`ParsedSource::name`], [`NamedSource::into_classes`], [`NamedSource::project_classes`] |
+| Name a bound file and inspect its declarations | [`ParsedSource::name`], [`NamedSource::into_classes`], [`NamedSource::project_classes`], [`NamedSource::project_classes_controlled`] |
 | Track constructor failures, header attempts and ready classes across files | [`ClassHeaderPhase`], [`ClassHeaderReport`] |
 | Prepare primary constructors and attempt class headers by class symbol | [`NamedClassSources::complete_constructor_signature`], [`NamedClassSources::try_complete_class_header_reported`], [`ClassHeaderBindings`] |
 | Select ready classes and track member signatures, retries and failures | [`NamedClassSources::member_signatures`], [`MemberSignaturePhase`], [`MemberSignatureReport`] |
@@ -2805,8 +2805,10 @@ Successful naming commits before projection; subsequent read-only projection
 and recovery-record construction complete without another check or rollback.
 Guard publication against obsolete revisions even after successful preparation.
 Individual line-index/allocation, lookahead/feedback, sorting, node remapping,
-package-entry and synthesis helpers, post-commit projection and backend emission
-still complete between checks. No latency bound, incremental invalidation or
+package-entry and synthesis helpers, the consuming preparation methods' post-commit
+projection and backend emission still complete between checks. For controlled
+projection after naming, use [`NamedSource::project_classes_controlled`] or
+[`ClassPreparation::from_named_controlled`] as a separate step. No latency bound, incremental invalidation or
 cross-session identity is implied by cancellation support.
 
 ## Cancel indexing without naming the sources again
@@ -2904,3 +2906,63 @@ cross-session identity guarantee. Use a new named source for an edited revision
 and retain the caller's publication version check. Allocations, individual
 lookups and cache publication complete between checks; there is no deadline or
 stable poll count.
+
+## Cancel class projection after naming has committed
+
+Use [`NamedSource::into_classes_controlled`] for strict ordinary classes, or
+[`NamedSource::project_classes_controlled`] to keep supported siblings and typed
+omission reports. Their [`ClassProjectionError`] retains the original named
+unit on both rejection and interruption; `error` distinguishes
+[`AnalysisError::Failed`] from [`AnalysisError::Cancelled`]. Retry the retained
+unit in its unchanged naming session without repeating naming.
+
+[`ClassPreparation::from_named_controlled`] additionally assembles original
+naming diagnostics and projection findings in phase order. Normal rejections
+are typed [`ClassPreparation`] values; only cancellation returns an error, with
+[`AnalysisCancelled`] and the entire named unit. No partial findings escape.
+
+```rust
+use dotty::{parse_source, AnalysisCancelled, AnalysisError, CancellationToken,
+    ClassPreparation, PreparationDiagnostic};
+use dotty::core::{Packages, SemanticStore, SourceId};
+use dotty::source_declarations::DeclarationError;
+
+let text = "class A; trait Unsupported; class B";
+let mut store = SemanticStore::new();
+let named = parse_source(SourceId::from_index(7), text, Default::default())?
+    .bind(&mut store.names)
+    .name("Models.scala", &mut store, &mut Packages::new())?;
+let committed = store.checkpoint();
+let cancelled = CancellationToken::new();
+cancelled.cancel();
+let interrupted = named.project_classes_controlled(&store, &cancelled).unwrap_err();
+assert_eq!(interrupted.error, AnalysisError::Cancelled(AnalysisCancelled));
+assert_eq!(store.checkpoint(), committed);
+let prepared = ClassPreparation::from_named_controlled(
+    *interrupted.named, &store, &CancellationToken::new())?;
+let ClassPreparation::Prepared { file, diagnostics } = prepared else {
+    return Err("expected supported siblings".into());
+};
+assert_eq!(file.classes().len(), 2);
+let [PreparationDiagnostic::Declaration(report)] = diagnostics.as_slice() else {
+    return Err("expected one typed omission".into());
+};
+assert!(matches!(report.error, DeclarationError::Unsupported { .. }));
+let range = report.location.unwrap().span().range();
+assert_eq!(&text[range.start() as usize..range.end() as usize], "trait Unsupported");
+assert_eq!(store.checkpoint(), committed);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+For borrowed inputs, [`source_declarations::source_classes_controlled`] reads
+canonical AST/index/store data and returns owned class views. Separate readers
+can share immutable inputs while using independent controls. Checks occur at
+nodes and constructor clauses/parameters, parents and members, and before the
+projection outcome. Individual allocation, copying and report-assembly helpers
+finish between checks; there is no latency bound or stable poll count.
+
+The older consuming `ParsedSource::prepare_classes_*_controlled` methods retain
+their naming rollback contract and complete their post-commit projection without
+another check. The staged workflow above provides post-commit interruption with
+ownership recovery. Neither workflow makes a whole session atomic or transfers
+IDs across edits/sessions. Keep the caller's document-version publication guard.

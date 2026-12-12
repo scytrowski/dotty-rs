@@ -182,8 +182,9 @@ impl IncompleteCallIndex {
     /// probes and requested provider navigation. Complete navigation data may
     /// remain cached in borrowed source files after interruption. Recovered
     /// naming checks inside its transaction, and recovered-file
-    /// declaration collections use controlled indexing. Class projection,
-    /// individual naming helpers and iterator callbacks finish between checks.
+    /// declaration collections use controlled indexing. Legacy recovered class
+    /// projection also observes control. Individual naming/projection helpers
+    /// and iterator callbacks finish between checks.
     /// No scan or parse runs here.
     ///
     /// Consumes the same-session disposable store/packages on every outcome.
@@ -238,10 +239,23 @@ impl IncompleteCallIndex {
                 },
                 None => parsed.name_with_status(filename, &mut store, &mut packages, status),
             };
-            if let Ok(named) = named
-                && let Ok(projected) = named.project_classes(&store)
-            {
-                files.push(projected.file);
+            if let Ok(named) = named {
+                let projected = match &control {
+                    None => named.project_classes(&store).ok(),
+                    Some(control) => {
+                        match named.project_classes_controlled(&store, control.as_ref()) {
+                            Ok(projected) => Some(projected),
+                            Err(crate::ClassProjectionError {
+                                error: crate::AnalysisError::Cancelled(error),
+                                ..
+                            }) => return Err(error),
+                            Err(_) => None,
+                        }
+                    }
+                };
+                if let Some(projected) = projected {
+                    files.push(projected.file);
+                }
             }
         }
         let index = Self::default();

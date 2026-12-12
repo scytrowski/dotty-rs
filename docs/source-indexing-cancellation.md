@@ -40,7 +40,9 @@ The builders leave navigation lazy and do not load a classpath or run typing.
 These are separate read-only operations after
 [source preparation](source-preparation-cancellation.md) and before
 [signature/body analysis](cooperative-analysis-cancellation.md). Existing
-per-file projection keeps its documented helper boundary; recovered-call
+consuming per-file preparation keeps its documented helper boundary;
+[staged class projection](source-projection-cancellation.md) can be interrupted
+while retaining the named unit for retry. Recovered-call
 classification now has [controlled read-only admission](call-recovery-cancellation.md).
 These operations do not make an entire compiler session atomic. The later
 [controlled navigation builder](source-navigation-cancellation.md) prepares lazy
