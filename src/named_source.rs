@@ -308,7 +308,9 @@ pub struct ClassProjection {
 /// A rejected or interrupted class projection, retaining its original named unit.
 /// Naming has already committed successfully. The default payload is the original
 /// declaration rejection; controlled projections use [`crate::AnalysisError`] to
-/// distinguish interruption. Retry the retained unit in the same naming session.
+/// distinguish interruption; [`crate::ClassPreparation::from_named_controlled`]
+/// carries [`crate::AnalysisCancelled`] directly. Retry the retained unit in the
+/// same naming session.
 #[derive(Debug)]
 pub struct ClassProjectionError<E = DeclarationError> {
     /// Original typed rejection or operational interruption for this attempt.

@@ -524,7 +524,8 @@ index check, then reads fourth-parameter Boolean help from the completed third
 revision. The stdio regression sends rapid unfinished receiver/overload edits,
 checks current syntax diagnostics and signature help, and repairs the call to
 restore checked hover/definition. Both URI orders and encodings include CRLF
-and emoji. Individual naming helpers and post-commit projection complete between checks;
+and emoji. Individual naming helpers and the recovered-call convenience
+preparation's post-commit projection complete between checks;
 source parsing has the separate controlled entries described below. No
 cancellation deadline is implied.
 
@@ -544,13 +545,15 @@ The same revision control now reaches `DetachedSource::bind_controlled` and
 `ParsedSource::prepare_classes_recovering_calls_controlled`, including the legacy
 unfinished-file naming route in `IncompleteCallIndex`. Interrupted binding drops
 syntax/reports while retaining harmless interned names. Interrupted naming rolls
-back its transaction; prior named units remain valid. Successful naming commits
-before read-only projection, which completes without another check. Both the
-worker's interruption handling and the existing revision publication guard stay
-necessary. A deterministic worker test derives budgets from the actual file,
-interrupts binding, the final naming check, declaration indexing and the final
-source-collection check, then publishes only the current
-revision's symbol data. This fixture remains a protocol integration test, not a
+back its transaction; prior named units remain valid. Clean files now separate
+`name_controlled` from `ClassPreparation::from_named_controlled`, observing control
+during post-commit class projection too. Interrupted disposable revisions drop
+the retained named unit with their session. The recovered-call convenience path
+keeps its existing post-commit boundary. Both interruption handling and the
+revision publication guard stay necessary. A deterministic worker test derives
+budgets from the actual file, interrupts binding, the final naming check, class
+projection, declaration indexing and the final source-collection check, then
+publishes only the current revision's symbol data. This fixture remains a protocol integration test, not a
 production server shipped as part of the library.
 
 `NamedClassSources::new_controlled` receives the same revision token before
@@ -578,3 +581,7 @@ remain after an outer analysis stops. A worker regression interrupts every
 observed checkpoint of a two-file analysis with cold caches, then publishes only
 the edited revision's complete signature and source target. See the
 [source navigation contract](../../../docs/source-navigation-cancellation.md).
+
+Class projection can also return its original `NamedSource` for a caller that
+retains the session and wants to retry without renaming. See the
+[projection and ownership contract](../../../docs/source-projection-cancellation.md).

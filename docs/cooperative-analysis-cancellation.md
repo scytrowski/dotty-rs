@@ -112,8 +112,10 @@ Already named files and classes have [controlled collection/index builders](sour
 that leave their inputs and old indexes intact on interruption.
 Lazy navigation now has [controlled preparation and cache retry](source-navigation-cancellation.md)
 inside checked and provisional index construction.
-Backend emission, individual naming/remapping/sorting helpers and post-commit
-projection still complete between checks. Caller-provided iterators/callbacks must also return
+[Staged class projection](source-projection-cancellation.md) now supports
+interruption and returns the original named unit for same-session retry.
+Backend emission, individual naming/remapping/sorting helpers and the consuming
+source-preparation methods' post-commit projection still complete between checks. Caller-provided iterators/callbacks must also return
 before the next check. Cancellation
 does not implement incremental invalidation, stable identities across sessions,
 a compiler driver or production LSP server. Existing fuel/recursion limits stay

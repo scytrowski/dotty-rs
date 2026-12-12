@@ -34,8 +34,10 @@ The naming commit is intentionally distinct from class projection. Projecting an
 unsupported declaration can return typed findings while keeping committed naming
 state. Cancellation requested after the final naming check may still yield a
 completed preparation result. Clients must guard publication by revision, as
-they do for the existing controlled analysis phases. A standalone projection
-cancellation API and whole-session rollback are outside this increment.
+they do for the existing controlled analysis phases. For post-commit interruption,
+[controlled class projection](source-projection-cancellation.md) now returns the
+entire named unit for retry. The consuming preparation methods above retain their
+original naming-only cancellation boundary. Whole-session rollback is separate.
 
 Once named files are projected, [controlled declaration and file indexing](source-indexing-cancellation.md)
 can be retried on those borrowed inputs without naming them again. Interruption
