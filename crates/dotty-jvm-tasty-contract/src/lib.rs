@@ -7683,3 +7683,6 @@ mod paired_block_shape_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ascribed_result_tests;
