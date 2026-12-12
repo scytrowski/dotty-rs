@@ -1224,6 +1224,87 @@ mod cancellation_tests {
     }
 
     #[test]
+    fn every_analysis_checkpoint_including_cold_navigation_discards_the_revision() {
+        let docs: Documents = [
+            (
+                "file:///Box.scala",
+                "class Box { def pick(old: Int): Int = old; def pick(flag: Boolean): Int = 7 }",
+            ),
+            (
+                "file:///Use.scala",
+                "class Use { def run(b: Box): Int = b.pick(40) }",
+            ),
+        ]
+        .into_iter()
+        .map(|(uri, text)| {
+            (
+                uri.into(),
+                Document {
+                    version: 1,
+                    text: Arc::new(DocumentText::new(text.into()).unwrap()),
+                },
+            )
+        })
+        .collect();
+        let probe = Arc::new(Budget {
+            calls: AtomicUsize::new(0),
+            allowed: usize::MAX,
+        });
+        let success = analyze_with_classpath_controlled(&docs, None, probe.clone()).unwrap();
+        assert!(success.files.values().all(|f| f.problems.is_empty()));
+        let count = probe.calls.load(Ordering::Relaxed);
+        assert!(count > 10);
+        let (send, jobs) = unbounded();
+        let (done, completed) = unbounded();
+        let handle = thread::spawn(move || worker(jobs, done, None));
+        // Each attempt owns fresh files and therefore cold navigation caches.
+        // Derive budgets from this input, without fixing public poll counts.
+        for allowed in 0..count {
+            send.send((
+                allowed as u64,
+                docs.clone(),
+                Arc::new(Budget {
+                    calls: AtomicUsize::new(0),
+                    allowed,
+                }) as Arc<dyn AnalysisControl>,
+            ))
+            .unwrap();
+        }
+        let mut latest = docs.clone();
+        latest.get_mut("file:///Box.scala").unwrap().text = Arc::new(DocumentText::new(
+            "class Box { def pick(latest: Int): Int = latest; def pick(flag: Boolean): Int = 7 }".into()
+        ).unwrap());
+        let revision = count as u64 + 1;
+        send.send((
+            revision,
+            latest,
+            Arc::new(dotty::CancellationToken::new()) as Arc<dyn AnalysisControl>,
+        ))
+        .unwrap();
+        drop(send);
+        handle.join().unwrap();
+        let results: Vec<_> = completed.try_iter().collect();
+        let [(published, result)] = results.as_slice() else {
+            panic!("cancelled navigation must not publish partial views")
+        };
+        assert_eq!(*published, revision);
+        assert!(result.files.values().all(|f| f.problems.is_empty()));
+        let source = result.source("file:///Use.scala").unwrap();
+        let at = docs["file:///Use.scala"]
+            .text
+            .as_str()
+            .find("(40)")
+            .unwrap() as u32
+            + 1;
+        let signature = result.members.call_signature_at(source, at).unwrap();
+        assert_eq!(&*signature.parameters[0].name, "latest");
+        assert_eq!(
+            signature.call.target.source,
+            result.source("file:///Box.scala").unwrap()
+        );
+    }
+
+    #[test]
     fn worker_discards_analyses_cancelled_at_provisional_index_publication() {
         let docs: Documents = [
             ("file:///Box.scala", "class Box[T] { def pick(a: T, b: Int, flag: Boolean, tail: Int): T = a }"),

@@ -207,15 +207,63 @@ impl NamedClassSource {
     /// subsequent queries. Shares the original parsed tokens and AST. Signature
     /// completion and class planning can skip this operation entirely.
     /// Inconsistent bindings or positions yield [`DeclarationError::InvalidBinding`].
+    /// Complete successes and failures are cached. Concurrent cold readers may
+    /// duplicate preparation before sharing the first complete result.
     pub fn navigation(&self) -> Result<&SourceFileCalls, DeclarationError> {
-        self.navigation
-            .get_or_init(|| {
+        let cached = self.navigation.get().unwrap_or_else(|| {
+            // Prepare outside OnceLock's initializer: concurrent readers never
+            // wait for another reader's complete per-file traversal.
+            let prepared =
                 SourceFileCalls::from_parse(&self.named.syntax, self.named.index(), self.classes())
-                    .map(Box::new)
-            })
+                    .map(Box::new);
+            self.navigation.get_or_init(|| prepared)
+        });
+        cached.as_ref().map(Box::as_ref).map_err(|e| *e)
+    }
+
+    /// Prepares or reuses [`Self::navigation`] with cooperative checks at entry,
+    /// between classes/members on a cold cache, and before returning a cached
+    /// result or publishing a newly prepared one. Returns the original typed
+    /// validation failure in [`crate::AnalysisError::Failed`].
+    ///
+    /// Cancellation leaves this attempt's unfinished result unpublished. Retry
+    /// on the same unchanged source with a fresh control; no reparsing, naming,
+    /// or semantic-store mutation is needed. Complete successes and structural
+    /// failures are cached; cancellation is never cached. Previously cached data
+    /// remains available, including results published by concurrent readers.
+    /// Concurrent cold readers may duplicate preparation and then share the
+    /// first published result. Original parsed tokens and AST remain shared.
+    /// Individual lookups/allocations and cache publication finish between
+    /// checks; no latency bound or stable poll count is promised.
+    pub fn navigation_controlled(
+        &self,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<&SourceFileCalls, crate::AnalysisError<DeclarationError>> {
+        use crate::AnalysisError;
+        control.check().map_err(AnalysisError::Cancelled)?;
+        let cached = if let Some(cached) = self.navigation.get() {
+            control.check().map_err(AnalysisError::Cancelled)?;
+            cached
+        } else {
+            let prepared = match SourceFileCalls::from_parse_controlled(
+                &self.named.syntax,
+                self.named.index(),
+                self.classes(),
+                control,
+            ) {
+                Ok(calls) => Ok(Box::new(calls)),
+                Err(AnalysisError::Failed(error)) => Err(error),
+                Err(AnalysisError::Cancelled(error)) => {
+                    return Err(AnalysisError::Cancelled(error));
+                }
+            };
+            control.check().map_err(AnalysisError::Cancelled)?;
+            self.navigation.get_or_init(|| prepared)
+        };
+        cached
             .as_ref()
             .map(Box::as_ref)
-            .map_err(|e| *e)
+            .map_err(|error| AnalysisError::Failed(*error))
     }
 
     /// File ID used by the typer for the declarations in this view.
@@ -367,6 +415,7 @@ impl NamedSource {
 
 #[cfg(test)]
 mod tests {
+    mod navigation_control;
     use super::*;
     use crate::core::{Packages, SemanticStore, TreeKind};
 

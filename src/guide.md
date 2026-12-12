@@ -23,7 +23,7 @@ general source compiler, compiler session/driver, or source-compilation CLI.
 | Retain checked bodies for source navigation and JVM planning | [`CheckedClassBodies::record`], [`NamedClassSources::definition_at`], [`CheckedClassBodies::complete`] |
 | Resolve a checked call or field access and find its uses | [`NamedClassSources::resolved_call_at`], [`NamedClassSources::resolved_field_at`], [`ResolvedMemberIndex`] |
 | Inspect written type names, applied arguments and type parameter bounds | [`ResolvedMemberIndex::type_reference_at`], [`ResolvedMemberIndex::type_parameter_at`] |
-| Prepare direct-call navigation for an ordinary class file | [`NamedClassSource::navigation`], [`SourceFileCalls::definition_at`] |
+| Prepare direct-call navigation for an ordinary class file | [`NamedClassSource::navigation`], [`NamedClassSource::navigation_controlled`], [`SourceFileCalls::definition_at`] |
 | Check bodies of signature-ready members | [`MemberSignaturePhase::finish_with_body_work`], [`ClassBodyWork::members`], [`ClassBodyWork::check`] |
 | Type or check an ordinary class by symbol | [`NamedClassSources::type_class_body`], [`NamedClassSources::check_class_body`], [`ClassBodyCheck::into_parts`] |
 | Complete signatures and type expressions/methods | [`typer::SourceTyper`], [`try_complete_member_signature`], [`check_class_body`] |
@@ -2775,6 +2775,9 @@ views. Their control is borrowed for synchronous projection.
 store/packages and share an `Arc` control with temporary typing drivers.
 Interruption returns no partial index; retry uses a fresh semantic session.
 Both paths keep the ordinary builders' result ordering and supported subsets.
+Their controlled navigation preparation checks between classes/members on a cold
+cache. Complete per-file caches may remain after the outer index is interrupted;
+unfinished navigation and cancellation are never cached.
 
 The controlled typer's inspection methods inherit control in lexical prefixes,
 parent constructor contexts and callback typing. They report interruption even
@@ -2851,3 +2854,53 @@ assert_eq!(NamedClassSources::new_controlled([&file, &file], &store, &fresh)
     .unwrap_err(), AnalysisError::Failed(NamedClassSourcesError::DuplicateSource(file.source())));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+## Cancel lazy navigation and retry the same named source
+
+[`NamedClassSource::navigation_controlled`] preserves
+[`source_declarations::DeclarationError`] in [`AnalysisError::Failed`] and returns cancellation separately. A cold traversal
+checks between classes and members; a warm query also checks before returning.
+An interrupted attempt publishes no cache entry. Retrying the same unchanged
+source needs a fresh control and retains the original parsed tokens and arena.
+Complete structural failures are cached just like complete successes.
+
+```rust
+use dotty::{parse_source, AnalysisCancelled, AnalysisError, CancellationToken};
+use dotty::core::{Packages, SemanticStore, SourceId};
+
+let text = "class A { def value(): Int = 40 }";
+let mut store = SemanticStore::new();
+let file = parse_source(SourceId::from_index(7), text, Default::default())?
+    .bind(&mut store.names)
+    .name("A.scala", &mut store, &mut Packages::new())?
+    .into_classes(&store)?;
+let cancelled = CancellationToken::new();
+cancelled.cancel();
+assert!(matches!(file.navigation_controlled(&cancelled),
+    Err(AnalysisError::Cancelled(AnalysisCancelled))));
+let calls = file.navigation_controlled(&CancellationToken::new())?;
+let method = file.classes()[0].methods().next().unwrap();
+assert_eq!(calls.call_names().method_name(method.tree).unwrap().start(),
+    text.find("value").unwrap() as u32);
+assert!(std::ptr::eq(calls, file.navigation()?));
+// A warm query still observes cancellation without deleting the cached result.
+assert!(matches!(file.navigation_controlled(&cancelled),
+    Err(AnalysisError::Cancelled(AnalysisCancelled))));
+assert!(std::ptr::eq(calls, file.navigation_controlled(&CancellationToken::new())?));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Concurrent cold readers may duplicate preparation and then share the first
+published complete result. Cancellation does not erase another reader's result.
+Controlled checked/provisional indexes use this API internally; complete file
+caches may remain after an interrupted outer operation. Provisional builders
+still consume their disposable semantic session, requiring a fresh session to
+retry. Unused provisional providers remain lazy.
+
+For independently assembled navigation metadata, [`SourceFileCalls::new_controlled`]
+consumes the supplied names on every outcome and borrows canonical same-session
+classes, naming index and AST. Neither API adds an incremental invalidation or
+cross-session identity guarantee. Use a new named source for an edited revision
+and retain the caller's publication version check. Allocations, individual
+lookups and cache publication complete between checks; there is no deadline or
+stable poll count.

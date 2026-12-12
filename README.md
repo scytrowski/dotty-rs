@@ -257,6 +257,8 @@ the current API documentation and focused regression tests.
   [parser compatibility](docs/parser-v0.1-compatibility.md),
   [namer compatibility](docs/namer-v0.1-compatibility.md), and
   [typer compatibility](docs/typer-v0.1-compatibility.md).
+- **Analysis control:** [signature/body cancellation](docs/cooperative-analysis-cancellation.md)
+  and [lazy source navigation](docs/source-navigation-cancellation.md).
 - **Binary formats and loading:** [TASTy format](docs/tasty-format-3.9.0.md),
   [semantic unpickler](docs/tasty-semantic-unpickler.md),
   [semantic pickler](docs/tasty-pickler-design.md),

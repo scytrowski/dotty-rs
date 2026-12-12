@@ -72,7 +72,35 @@ impl SourceFileCalls {
         index: &SourceSemanticIndex,
         classes: &[SourceClass],
     ) -> Result<Self, DeclarationError> {
-        Self::build(CallNames::Owned(names), ast, index, classes)
+        Self::build(
+            CallNames::Owned(names),
+            ast,
+            index,
+            classes,
+            || Ok(()),
+            std::convert::identity,
+        )
+    }
+
+    /// Builds the same navigation data as [`Self::new`] with cooperative checks
+    /// at entry, between classes and members, and before returning, including
+    /// validation failures. Rejections retain the original [`DeclarationError`]
+    /// in [`crate::AnalysisError::Failed`]. Cancellation drops the unfinished
+    /// index and retains no partial results. The owned names are consumed on
+    /// every outcome; the borrowed arena, naming index and class views remain
+    /// unchanged.
+    /// All inputs must belong to one unchanged naming session. For retryable
+    /// shared parsed metadata, use [`crate::NamedClassSource::navigation_controlled`].
+    /// Allocations and individual lookups finish between checks; poll counts and
+    /// cancellation latency are not stable guarantees.
+    pub fn new_controlled(
+        names: SourceCallNames,
+        ast: &AstArena<Untyped>,
+        index: &SourceSemanticIndex,
+        classes: &[SourceClass],
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisError<DeclarationError>> {
+        Self::build_controlled(CallNames::Owned(names), ast, index, classes, control)
     }
 
     pub(crate) fn from_parse(
@@ -85,54 +113,98 @@ impl SourceFileCalls {
             &parse.ast,
             index,
             classes,
+            || Ok(()),
+            std::convert::identity,
         )
     }
 
-    fn build(
+    pub(crate) fn from_parse_controlled(
+        parse: &Arc<ParseResult>,
+        index: &SourceSemanticIndex,
+        classes: &[SourceClass],
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisError<DeclarationError>> {
+        Self::build_controlled(
+            CallNames::Parsed(Arc::clone(parse)),
+            &parse.ast,
+            index,
+            classes,
+            control,
+        )
+    }
+
+    fn build_controlled(
         names: CallNames,
         ast: &AstArena<Untyped>,
         index: &SourceSemanticIndex,
         classes: &[SourceClass],
-    ) -> Result<Self, DeclarationError> {
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::AnalysisError<DeclarationError>> {
+        let result = Self::build(
+            names,
+            ast,
+            index,
+            classes,
+            || control.check().map_err(crate::AnalysisError::Cancelled),
+            crate::AnalysisError::Failed,
+        );
+        control.check().map_err(crate::AnalysisError::Cancelled)?;
+        result
+    }
+
+    fn build<E>(
+        names: CallNames,
+        ast: &AstArena<Untyped>,
+        index: &SourceSemanticIndex,
+        classes: &[SourceClass],
+        mut check: impl FnMut() -> Result<(), E>,
+        error: impl Fn(DeclarationError) -> E,
+    ) -> Result<Self, E> {
+        check()?;
         let tokens = names.tokens();
         let source = tokens.source();
         let mut ranges = Vec::with_capacity(classes.len());
         let mut targets = HashMap::new();
         let mut previous_end = 0;
         for class in classes {
+            check()?;
             let tree = class.tree;
             let invalid = DeclarationError::InvalidBinding { source, tree };
             if index.definition_of(class.symbol)
                 != Some(SourceDefinition::Canonical { source, tree })
             {
-                return Err(invalid);
+                return Err(error(invalid));
             }
-            let node = ast.try_get(tree).ok_or(invalid)?;
+            let node = ast.try_get(tree).ok_or_else(|| error(invalid))?;
             let position = node
                 .position
                 .filter(|p| p.source() == source)
-                .ok_or(invalid)?;
+                .ok_or_else(|| error(invalid))?;
             let range = position.span().range();
             if !matches!(node.kind, TreeKind::TypeDef(_))
                 || range.is_empty()
                 || range.start() < previous_end
             {
-                return Err(invalid);
+                return Err(error(invalid));
             }
-            for method in class.methods() {
+            for member in &class.members {
+                check()?;
+                let crate::source_declarations::ClassMember::Method(method) = member else {
+                    continue;
+                };
                 if let Some(name) = tokens.method_name(method.tree) {
                     let tree = method.tree;
                     let invalid = DeclarationError::InvalidBinding { source, tree };
                     if index.definition_of(method.symbol)
                         != Some(SourceDefinition::Canonical { source, tree })
                     {
-                        return Err(invalid);
+                        return Err(error(invalid));
                     }
                     let declaration = ast
                         .try_get(tree)
                         .and_then(|node| node.position)
                         .filter(|p| p.source() == source)
-                        .ok_or(invalid)?
+                        .ok_or_else(|| error(invalid))?
                         .span()
                         .range();
                     if name.start() < declaration.start()
@@ -140,7 +212,7 @@ impl SourceFileCalls {
                         || declaration.start() < range.start()
                         || declaration.end() > range.end()
                     {
-                        return Err(invalid);
+                        return Err(error(invalid));
                     }
                     targets.insert(
                         method.symbol,
@@ -436,6 +508,7 @@ impl crate::NamedClassSources<'_> {
 
 #[cfg(test)]
 mod tests {
+    mod cancellation;
     use super::*;
     use crate::core::{Packages, SourceId, SourceText};
     use crate::source_declarations::source_classes;
@@ -445,7 +518,16 @@ mod tests {
         SourceSemanticIndex,
         Vec<SourceClass>,
     ) {
-        let text = " class A {}  \nclass B {} ";
+        named_text(" class A {}  \nclass B {} ")
+    }
+
+    fn named_text(
+        text: &str,
+    ) -> (
+        crate::parser::ParseResult,
+        SourceSemanticIndex,
+        Vec<SourceClass>,
+    ) {
         let source = SourceId::from_index(3);
         let mut store = SemanticStore::new();
         let parsed = crate::parser::parse_compilation_unit(

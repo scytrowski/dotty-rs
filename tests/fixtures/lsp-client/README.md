@@ -570,3 +570,11 @@ retaining its existing ownership/depth/work limits. A worker test interrupts bot
 the preliminary query and preparation's classification, then publishes only a
 fresh revision. Existing protocol tests keep their UTF-8/UTF-16, CRLF/non-BMP,
 diagnostic, navigation and signature-help coverage.
+
+Controlled checked/provisional indexes also use
+`NamedClassSource::navigation_controlled` for requested lazy navigation data.
+Interrupted preparation never caches cancellation; completed per-file caches can
+remain after an outer analysis stops. A worker regression interrupts every
+observed checkpoint of a two-file analysis with cold caches, then publishes only
+the edited revision's complete signature and source target. See the
+[source navigation contract](../../../docs/source-navigation-cancellation.md).

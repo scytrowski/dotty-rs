@@ -66,7 +66,8 @@ class loading, checks store/resolver rollback, then retries in that same session
 `ResolvedMemberIndex::build_controlled` and `build_with_headers_controlled` borrow
 sources, bodies, headers, arena and store read-only. They poll between files,
 declarations, trees and uses and before returning. Cancellation drops the new
-index without changing those inputs or previous owned indexes. Retry uses the
+index without changing semantic inputs or previous owned indexes. Complete
+per-file navigation data may remain cached. Retry uses the
 same inputs and a fresh control. Successful results retain ordinary query and
 reference ordering, including earlier partial body evidence.
 
@@ -109,6 +110,8 @@ entries as well; see [their contract and measurements](source-parsing-cancellati
 Binding and naming now have [controlled preparation entries](source-preparation-cancellation.md).
 Already named files and classes have [controlled collection/index builders](source-indexing-cancellation.md)
 that leave their inputs and old indexes intact on interruption.
+Lazy navigation now has [controlled preparation and cache retry](source-navigation-cancellation.md)
+inside checked and provisional index construction.
 Backend emission, individual naming/remapping/sorting helpers and post-commit
 projection still complete between checks. Caller-provided iterators/callbacks must also return
 before the next check. Cancellation
