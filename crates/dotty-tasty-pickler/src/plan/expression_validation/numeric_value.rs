@@ -24,7 +24,9 @@ impl Validator<'_, '_> {
             .try_get(typed_id)
             .ok_or(PickleError::InvalidTypedTree { tree: typed_id })?;
         self.source_typed_binding(source_id, typed_id)?;
-        if let Some(result) = self.numeric_source_block_result(source_id, typed_id)? {
+        if matches!(source.kind, TreeKind::Block(_))
+            && let Some(result) = self.numeric_source_block_result(source_id, typed_id)?
+        {
             return self.validate_numeric_value(
                 result,
                 typed_id,

@@ -100,7 +100,9 @@ impl Validator<'_, '_> {
             .typed_ast
             .try_get(typed_id)
             .ok_or(PickleError::InvalidTypedTree { tree: typed_id })?;
-        if let Some(result) = self.numeric_source_block_result(source_id, typed_id)? {
+        if matches!(source.kind, TreeKind::Block(_))
+            && let Some(result) = self.numeric_source_block_result(source_id, typed_id)?
+        {
             return self.validate_int_expression(result, typed_id, method, depth + 1, visited);
         }
         match (&source.kind, &typed.kind) {
@@ -2581,6 +2583,7 @@ impl Validator<'_, '_> {
             p.definitions.double,
         ]
         .contains(&result_type)
+            && matches!(source_rhs.kind, TreeKind::Block(_))
             && let Some(result) = self.numeric_source_block_result(rhs, body)?
         {
             return self.validate_method_expression_inner(

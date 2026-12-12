@@ -18,7 +18,9 @@ fn control(ty: &str, value: &str, injected: bool, style: usize) -> String {
         .replace(&format!("({value})"), value)
 }
 type CodeFingerprint = (String, u16, u16, Vec<u8>, Vec<(String, Vec<u8>)>);
-fn code(output: &dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts) -> CodeFingerprint {
+pub(super) fn code(
+    output: &dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts,
+) -> CodeFingerprint {
     use dotty::classfile::{Attribute, ClassFile, Reader};
     let file = ClassFile::decode(&mut Reader::new(output.classes()[1].classfile_bytes())).unwrap();
     let method = file
