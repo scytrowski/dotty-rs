@@ -318,6 +318,13 @@ pub fn emit_paired_jvm_tasty_class(
 /// result to the same canonical typed root. Preserve any genuine typed BLOCK;
 /// no additional typed or TASTy block is manufactured. JVM code/frames stay equal
 /// to the corresponding unwrapped condition.
+/// Empty numeric source blocks elided by expected-value completion also work
+/// around existing Int/Long/Float/Double leaves, including nested primitive
+/// ascriptions in bounded sibling-call operands. Authenticate each wrapper and
+/// consume source depth/items before validating the canonical expression once.
+/// Preserve genuine typed BLOCKs; aliases add no typed/TASTy node, JVM
+/// instruction, local or frame. Statements and new computed-operand shapes
+/// retain their restrictions.
 /// Unguarded wildcard prefixes, typed/wildcard alternatives, guarded final cases, qualified/aliased
 /// pattern types remain excluded.
 ///
@@ -327,7 +334,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example; class Sink {def accept(value: Int): Int = value};
 ///     class Client {
 ///       def send(divisor: Int,target: Sink): Int =
-///         target.accept(((divisor)))}";
+///         target.accept(({{divisor}}:Int))}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

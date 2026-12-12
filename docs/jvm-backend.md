@@ -6,6 +6,8 @@ Parenthesized primitive call leaves follow
 Primitive block arguments and empty Boolean condition wrappers follow
 [the empty block argument contract](jvm-empty-block-call-arguments.md) and
 [Boolean condition wrappers](jvm-boolean-block-wrappers.md).
+Elided numeric source blocks are covered by
+[the numeric block wrapper contract](jvm-numeric-block-wrappers.md).
 
 Parenthesized primitive patterns in call arguments follow
 [the parenthesized pattern contract](jvm-parenthesized-match-patterns.md).
