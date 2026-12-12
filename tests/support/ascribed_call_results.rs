@@ -53,7 +53,7 @@ fn source(ty: &str, literal: &str, arity: usize, injected: bool, wrappers: usize
         body = format!("(({body}):{ty})");
     }
     format!(
-        "package example;class Target {{def accept({signature}):{ty}={value}}};class Reader{constructor} {{{field}def call({parameters}):{ty}={body}}}"
+        "package example;class Target {{def accept({signature}): {ty} = {value}}};class Reader{constructor} {{{field}def call({parameters}): {ty} = {body}}}"
     )
 }
 fn emit(text: &str) -> dotty::jvm_tasty_artifacts::PairedJvmTastyBatchArtifacts {
