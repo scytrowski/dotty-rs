@@ -335,7 +335,8 @@ impl ClassPreparation {
     ///
     /// Retry the retained unit in this same unchanged naming session with a fresh
     /// control. Naming has already committed and is never rerun or rolled back.
-    /// Checks occur during class projection; diagnostic copying and final report
+    /// Checks occur during class projection and recovery-record selection;
+    /// diagnostic copying and final report
     /// assembly finish between checks. IDs and source spans keep their original
     /// session/revision obligations, and callers must guard publication by version.
     pub fn from_named_controlled(
@@ -372,10 +373,17 @@ impl ClassPreparation {
         };
         let source = named.source();
         let mut diagnostics: Vec<_> = named
-            .diagnostics()
+            .syntax_diagnostics()
             .iter()
             .cloned()
-            .map(PreparationDiagnostic::Naming)
+            .map(PreparationDiagnostic::Syntax)
+            .chain(
+                named
+                    .diagnostics()
+                    .iter()
+                    .cloned()
+                    .map(PreparationDiagnostic::Naming),
+            )
             .collect();
         match projection {
             Ok(projection) => {

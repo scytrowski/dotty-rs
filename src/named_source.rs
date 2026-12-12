@@ -505,7 +505,8 @@ impl NamedSource {
     /// without parsing, binding or naming again. Naming state is already committed
     /// and is never rolled back here. Checks cover declarations, constructor
     /// clauses/parameters, parents and members, and the final outcome; individual
-    /// copies/lookups/allocations finish between checks. No latency or poll-count
+    /// recovery-record selection is also controlled; copying individual records,
+    /// lookups and allocations finish between checks. No latency or poll-count
     /// guarantee is provided. All IDs retain their original session obligations.
     pub fn into_classes_controlled(
         self,
@@ -521,7 +522,7 @@ impl NamedSource {
             store,
             control,
         );
-        self.with_classes(classes)
+        self.with_classes_controlled(classes, control)
     }
 
     /// Projects complete ordinary classes and retains one typed rejection for
@@ -560,6 +561,9 @@ impl NamedSource {
     /// [`Self::into_classes_controlled`]. A completed projection retains ordered
     /// typed diagnostics for omitted declarations. Interruption drops partial
     /// classes/rejections and returns the original named unit for another attempt.
+    /// Admitted recovery records are selected only for canonical methods in included
+    /// classes, in original declaration order. Availability marks and original syntax
+    /// findings survive interruption with the retained unit.
     /// Invalid bindings still reject the complete projection with their exact
     /// [`DeclarationError`] payload; naming state and its diagnostics stay intact.
     pub fn project_classes_controlled(
@@ -581,7 +585,7 @@ impl NamedSource {
             control,
         );
         Ok(ClassProjection {
-            file: self.with_classes(classes)?,
+            file: self.with_classes_controlled(classes, control)?,
             rejections,
         })
     }
@@ -591,17 +595,81 @@ impl NamedSource {
         classes: Result<Vec<SourceClass>, E>,
     ) -> Result<NamedClassSource, ClassProjectionError<E>> {
         match classes {
-            Ok(classes) => Ok(NamedClassSource {
-                named: self,
-                classes,
-                navigation: OnceLock::new(),
-                recovered_bodies: Vec::new(),
-            }),
+            Ok(classes) => {
+                let recovered_bodies = self
+                    .selected_recovery(&classes, None)
+                    .expect("ordinary recovery selection cannot be cancelled");
+                Ok(NamedClassSource {
+                    named: self,
+                    classes,
+                    navigation: OnceLock::new(),
+                    recovered_bodies,
+                })
+            }
             Err(error) => Err(ClassProjectionError {
                 error,
                 named: Box::new(self),
             }),
         }
+    }
+
+    fn with_classes_controlled(
+        self,
+        classes: Result<Vec<SourceClass>, crate::AnalysisError<DeclarationError>>,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<NamedClassSource, ClassProjectionError<crate::AnalysisError<DeclarationError>>>
+    {
+        let classes = match classes {
+            Ok(classes) => classes,
+            Err(error) => {
+                return Err(ClassProjectionError {
+                    error,
+                    named: Box::new(self),
+                });
+            }
+        };
+        match self.selected_recovery(&classes, Some(control)) {
+            Ok(recovered_bodies) => Ok(NamedClassSource {
+                named: self,
+                classes,
+                navigation: OnceLock::new(),
+                recovered_bodies,
+            }),
+            Err(error) => Err(ClassProjectionError {
+                error: crate::AnalysisError::Cancelled(error),
+                named: Box::new(self),
+            }),
+        }
+    }
+
+    fn selected_recovery(
+        &self,
+        classes: &[SourceClass],
+        control: Option<&dyn crate::AnalysisControl>,
+    ) -> Result<Vec<crate::RecoveredMethodBody>, crate::AnalysisCancelled> {
+        crate::analysis_control::check(control)?;
+        let mut selected = Vec::new();
+        // Clean and legacy sources keep their existing cheap projection path.
+        if !self.recovery.is_empty() {
+            let mut methods = std::collections::HashSet::new();
+            for class in classes {
+                crate::analysis_control::check(control)?;
+                for member in &class.members {
+                    crate::analysis_control::check(control)?;
+                    if let crate::source_declarations::ClassMember::Method(method) = member {
+                        methods.insert((method.symbol, method.tree));
+                    }
+                }
+            }
+            for body in &self.recovery {
+                crate::analysis_control::check(control)?;
+                if methods.contains(&(body.declaration.symbol, body.declaration.tree)) {
+                    selected.push(body.clone());
+                }
+            }
+        }
+        crate::analysis_control::check(control)?;
+        Ok(selected)
     }
 
     /// Source ID captured by the parser, including for a file without calls.

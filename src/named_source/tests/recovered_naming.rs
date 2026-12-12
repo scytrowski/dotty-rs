@@ -213,3 +213,100 @@ fn a_naming_rejection_preserves_the_original_syntax_findings_and_rolls_back() {
     assert_eq!(position.unwrap().source(), source);
     assert_eq!(store.checkpoint(), before);
 }
+
+#[test]
+fn every_projection_checkpoint_retains_recovery_provenance_for_same_session_retry() {
+    let mut store = SemanticStore::new();
+    let named = bound(TEXT, &mut store)
+        .name_recovering_calls_controlled(
+            "C.scala",
+            &mut store,
+            &mut Packages::new(),
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    let probe = Budget::new(usize::MAX);
+    let complete = named.project_classes_controlled(&store, &probe).unwrap();
+    assert_eq!(complete.file.recovered_bodies().len(), 2);
+    for allowed in 0..probe.calls.load(Ordering::Relaxed) {
+        let mut store = SemanticStore::new();
+        let named = bound(TEXT, &mut store)
+            .name_recovering_calls_controlled(
+                "C.scala",
+                &mut store,
+                &mut Packages::new(),
+                &CancellationToken::new(),
+            )
+            .unwrap();
+        let reports = named.syntax_diagnostics().to_vec();
+        let records = named.recovery.clone();
+        let syntax = Arc::clone(&named.syntax);
+        let before = format!("{:?};{:?};{:?}", named.index(), store.symbols, store.scopes);
+        let failure = named
+            .project_classes_controlled(&store, &Budget::new(allowed))
+            .unwrap_err();
+        assert_eq!(failure.error, AnalysisError::Cancelled(AnalysisCancelled));
+        assert!(Arc::ptr_eq(&syntax, &failure.named.syntax));
+        assert_eq!(failure.named.syntax_diagnostics(), reports);
+        assert_eq!(failure.named.recovery, records);
+        assert_eq!(
+            format!(
+                "{:?};{:?};{:?}",
+                failure.named.index(),
+                store.symbols,
+                store.scopes
+            ),
+            before
+        );
+        let crate::ClassPreparation::Prepared { file, diagnostics } =
+            crate::ClassPreparation::from_named_controlled(
+                *failure.named,
+                &store,
+                &CancellationToken::new(),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(file.recovered_bodies(), records);
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter_map(|d| match d {
+                    crate::PreparationDiagnostic::Syntax(d) => Some(d.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            reports
+        );
+        for body in file.recovered_bodies() {
+            assert!(file.index().body_is_unavailable(body.declaration.symbol));
+        }
+    }
+}
+
+#[test]
+fn projection_keeps_only_recovery_records_of_included_classes() {
+    let text = "class Omitted { 42; def one(): Int = take( }; class Kept { def one(): Int = take(\n def good(): Int = 7\n}";
+    let mut store = SemanticStore::new();
+    let named = bound(text, &mut store)
+        .name_recovering_calls_controlled(
+            "C.scala",
+            &mut store,
+            &mut Packages::new(),
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!(named.recovery.len(), 2);
+    let expected = named.recovery[1].clone();
+    let projection = named
+        .project_classes_controlled(&store, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(projection.file.classes().len(), 1);
+    assert_eq!(projection.file.recovered_bodies(), [expected]);
+    let [report] = projection.rejections.as_slice() else {
+        panic!()
+    };
+    let range = report.location.unwrap().span().range();
+    assert_eq!(&text[range.start() as usize..range.end() as usize], "42");
+}
