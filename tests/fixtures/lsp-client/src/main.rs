@@ -1424,7 +1424,8 @@ mod cancellation_tests {
     }
 
     #[test]
-    fn worker_discards_revisions_interrupted_during_binding_naming_and_source_indexing() {
+    fn worker_discards_revisions_interrupted_during_binding_naming_projection_and_source_indexing()
+    {
         let text = format!(
             "class C {{ {} }}",
             (0..64)
@@ -1449,24 +1450,27 @@ mod cancellation_tests {
             .bind_controlled(&mut store.names, probe.as_ref())
             .unwrap();
         let bound_count = probe.calls.load(Ordering::Relaxed);
-        let dotty::ClassPreparation::Prepared { file, diagnostics } = parsed
-            .prepare_classes_recovering_calls_controlled(
+        let named = parsed
+            .name_controlled(
                 "C.scala",
                 &mut store,
                 &mut dotty::core::Packages::new(),
                 probe.as_ref(),
             )
-            .unwrap()
+            .unwrap();
+        let named_count = probe.calls.load(Ordering::Relaxed);
+        let dotty::ClassPreparation::Prepared { file, diagnostics } =
+            dotty::ClassPreparation::from_named_controlled(named, &store, probe.as_ref()).unwrap()
         else {
             panic!("the checkpoint probe must prepare a complete class")
         };
         assert!(diagnostics.is_empty());
-        let named_count = probe.calls.load(Ordering::Relaxed);
+        let projected_count = probe.calls.load(Ordering::Relaxed);
         let _sources =
             dotty::NamedClassSources::new_controlled([&file], &store, probe.as_ref()).unwrap();
         let indexed_count = probe.calls.load(Ordering::Relaxed);
         assert!(parse_count < bound_count && bound_count < named_count);
-        assert!(named_count < indexed_count);
+        assert!(named_count < projected_count && projected_count < indexed_count);
         let old: Documents = [(
             "file:///C.scala".into(),
             Document {
@@ -1478,7 +1482,7 @@ mod cancellation_tests {
         let latest: Documents = [(
             "file:///C.scala".into(),
             Document {
-                version: 5,
+                version: 6,
                 text: Arc::new(
                     DocumentText::new("class C { def current(): Int = 40 }".into()).unwrap(),
                 ),
@@ -1491,7 +1495,8 @@ mod cancellation_tests {
         let budgets: Vec<_> = [
             2 + parse_count + (bound_count - parse_count) / 2,
             2 + named_count - 1,
-            2 + named_count + (indexed_count - named_count) / 2,
+            2 + named_count + (projected_count - named_count) / 2,
+            2 + projected_count + (indexed_count - projected_count) / 2,
             2 + indexed_count - 1,
         ]
         .into_iter()
@@ -1504,7 +1509,7 @@ mod cancellation_tests {
         .collect();
         // Two checks precede the first parse in analyze_with_classpath_controlled.
         // Derived budgets stop within binding, at naming's final check, within
-        // declaration indexing and at the final collection publication check.
+        // post-commit class projection, within declaration indexing and at the final collection publication check.
         for (i, budget) in budgets.iter().enumerate() {
             send.send((
                 i as u64 + 1,
@@ -1514,7 +1519,7 @@ mod cancellation_tests {
             .unwrap();
         }
         send.send((
-            5,
+            6,
             latest,
             Arc::new(dotty::CancellationToken::new()) as Arc<dyn AnalysisControl>,
         ))
@@ -1527,7 +1532,7 @@ mod cancellation_tests {
                 .all(|b| b.calls.load(Ordering::Relaxed) > b.allowed)
         );
         let results: Vec<_> = completed.try_iter().collect();
-        let [(5, current)] = &results[..] else {
+        let [(6, current)] = &results[..] else {
             panic!("interrupted preparation must never publish")
         };
         assert!(current.files.values().all(|f| f.problems.is_empty()));

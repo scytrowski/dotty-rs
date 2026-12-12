@@ -326,7 +326,50 @@ impl ClassPreparation {
         }
     }
 
+    /// Projects an already committed named file with cooperative control, then
+    /// assembles the same typed findings as ordinary source preparation. Unsupported
+    /// siblings are reported alongside supported classes; a structural rejection
+    /// yields [`Self::Rejected`]. Cancellation returns the complete original named
+    /// unit in [`crate::ClassProjectionError::named`], with [`crate::AnalysisCancelled`]
+    /// as its `error`, and no partial preparation result or diagnostics.
+    ///
+    /// Retry the retained unit in this same unchanged naming session with a fresh
+    /// control. Naming has already committed and is never rerun or rolled back.
+    /// Checks occur during class projection; diagnostic copying and final report
+    /// assembly finish between checks. IDs and source spans keep their original
+    /// session/revision obligations, and callers must guard publication by version.
+    pub fn from_named_controlled(
+        named: NamedSource,
+        store: &SemanticStore,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<Self, crate::ClassProjectionError<crate::AnalysisCancelled>> {
+        match named.project_classes_controlled(store, control) {
+            Ok(projection) => Ok(Self::from_projection(Ok(projection))),
+            Err(crate::ClassProjectionError {
+                error: crate::AnalysisError::Failed(error),
+                named,
+            }) => Ok(Self::from_projection(Err(crate::ClassProjectionError {
+                error,
+                named,
+            }))),
+            Err(crate::ClassProjectionError {
+                error: crate::AnalysisError::Cancelled(error),
+                named,
+            }) => Err(crate::ClassProjectionError { error, named }),
+        }
+    }
+
     pub(crate) fn from_named(named: NamedSource, store: &SemanticStore) -> Self {
+        Self::from_projection(named.project_classes(store))
+    }
+
+    fn from_projection(
+        projection: Result<crate::ClassProjection, crate::ClassProjectionError>,
+    ) -> Self {
+        let named = match &projection {
+            Ok(projection) => projection.file.named(),
+            Err(failure) => &failure.named,
+        };
         let source = named.source();
         let mut diagnostics: Vec<_> = named
             .diagnostics()
@@ -334,7 +377,7 @@ impl ClassPreparation {
             .cloned()
             .map(PreparationDiagnostic::Naming)
             .collect();
-        match named.project_classes(store) {
+        match projection {
             Ok(projection) => {
                 diagnostics.extend(
                     projection

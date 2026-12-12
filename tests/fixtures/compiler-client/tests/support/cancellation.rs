@@ -138,10 +138,38 @@ fn compile(
             } else {
                 parsed
             };
-            parsed
+            let named = parsed
                 .name_controlled(filename, &mut store, &mut packages, fresh().as_ref())
-                .unwrap()
-                .into_classes(&store)
+                .unwrap();
+            let named = if cancel_signature {
+                let before = store.checkpoint();
+                let source_ast = named.syntax().root;
+                let probe = Checkpoints::new(usize::MAX);
+                let _classes = source_declarations::source_classes_controlled(
+                    &named.syntax().ast,
+                    named.syntax().root,
+                    named.source(),
+                    named.index(),
+                    &store,
+                    &probe,
+                )
+                .unwrap();
+                let count = probe.calls.load(Ordering::Relaxed);
+                let failure = named
+                    .into_classes_controlled(&store, &Checkpoints::new(count / 2))
+                    .unwrap_err();
+                assert!(matches!(
+                    failure.error,
+                    AnalysisError::Cancelled(AnalysisCancelled)
+                ));
+                assert_eq!(failure.named.syntax().root, source_ast);
+                assert_eq!(store.checkpoint(), before);
+                *failure.named
+            } else {
+                named
+            };
+            named
+                .into_classes_controlled(&store, fresh().as_ref())
                 .unwrap()
         })
         .collect();

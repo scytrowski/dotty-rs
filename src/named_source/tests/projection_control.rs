@@ -136,3 +136,31 @@ fn structural_rejection_keeps_the_named_file_and_legacy_error_type_still_works()
     assert_eq!(legacy.error, expected);
     assert!(Arc::ptr_eq(&original, &legacy.named.syntax));
 }
+
+#[test]
+fn prepared_structural_failure_keeps_the_exact_declaration_report() {
+    let mut store = SemanticStore::new();
+    let mut file = named(TEXT, &mut store);
+    file.index = Box::default();
+    let expected = DeclarationError::InvalidBinding {
+        source: file.source(),
+        tree: file.syntax.root,
+    };
+    let location = expected.location(&file.syntax.ast);
+    let result =
+        crate::ClassPreparation::from_named_controlled(file, &store, &CancellationToken::new())
+            .unwrap();
+    let crate::ClassPreparation::Rejected {
+        source,
+        diagnostics,
+    } = result
+    else {
+        panic!()
+    };
+    assert_eq!(source, expected.source_id());
+    let [crate::PreparationDiagnostic::Declaration(report)] = diagnostics.as_slice() else {
+        panic!()
+    };
+    assert_eq!(report.error, expected);
+    assert_eq!(report.location, location);
+}

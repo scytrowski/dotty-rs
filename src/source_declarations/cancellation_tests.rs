@@ -178,3 +178,53 @@ fn projection_keeps_exact_typed_rejections_and_final_cancellation_precedes_them(
         );
     }
 }
+
+#[test]
+fn parallel_read_only_projections_share_inputs_and_independent_controls() {
+    let mut store = SemanticStore::new();
+    let named = named(
+        "class A(val seed: Int) { def value(): Int = seed }; class B",
+        &mut store,
+    );
+    let before = format!("{:?};{:?}", store.symbols, store.scopes);
+    let expected = snapshot(
+        &source_classes(
+            &named.syntax().ast,
+            named.syntax().root,
+            named.source(),
+            named.index(),
+            &store,
+        )
+        .unwrap(),
+    );
+    std::thread::scope(|scope| {
+        let joins: Vec<_> = (0..4)
+            .map(|i| {
+                let named = &named;
+                let store = &store;
+                scope.spawn(move || {
+                    source_classes_controlled(
+                        &named.syntax().ast,
+                        named.syntax().root,
+                        named.source(),
+                        named.index(),
+                        store,
+                        &Budget::new(if i == 0 { 0 } else { usize::MAX }),
+                    )
+                })
+            })
+            .collect();
+        for (i, join) in joins.into_iter().enumerate() {
+            let result = join.join().unwrap();
+            if i == 0 {
+                assert!(matches!(
+                    result,
+                    Err(AnalysisError::Cancelled(AnalysisCancelled))
+                ));
+            } else {
+                assert_eq!(snapshot(&result.unwrap()), expected);
+            }
+        }
+    });
+    assert_eq!(format!("{:?};{:?}", store.symbols, store.scopes), before);
+}

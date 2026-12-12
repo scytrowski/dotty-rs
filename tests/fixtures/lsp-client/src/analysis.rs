@@ -132,6 +132,43 @@ pub fn analyze_with_classpath(
         .expect("a private fresh token is never cancelled")
 }
 
+// Clean files use separate naming and projection so control reaches the
+// post-commit traversal. This client discards interrupted disposable revisions;
+// a caller retaining a session can instead retry failure.named directly.
+fn prepare_clean_source(
+    parsed: dotty::ParsedSource<dotty::SyntaxDiagnostic>,
+    filename: &str,
+    store: &mut SemanticStore,
+    packages: &mut Packages,
+    control: &dyn dotty::AnalysisControl,
+) -> Result<dotty::ClassPreparation, dotty::AnalysisCancelled> {
+    use dotty::{AnalysisError, ClassPreparation, NameSourceError};
+    let source = parsed.syntax.call_names.source();
+    let diagnostics = match parsed.name_controlled(filename, store, packages, control) {
+        Ok(named) => {
+            return ClassPreparation::from_named_controlled(named, store, control)
+                .map_err(|failure| failure.error);
+        }
+        Err(AnalysisError::Cancelled(error)) => return Err(error),
+        Err(AnalysisError::Failed(NameSourceError::Rejected(issues))) => issues
+            .into_iter()
+            .map(PreparationDiagnostic::Naming)
+            .collect(),
+        Err(AnalysisError::Failed(NameSourceError::Namer { source, error })) => {
+            vec![PreparationDiagnostic::NamerFailure { source, error }]
+        }
+        Err(AnalysisError::Failed(NameSourceError::Syntax(parsed))) => parsed
+            .diagnostics
+            .into_iter()
+            .map(PreparationDiagnostic::Syntax)
+            .collect(),
+    };
+    Ok(ClassPreparation::Rejected {
+        source,
+        diagnostics,
+    })
+}
+
 /// Checks one disposable revision using the shared cooperative control.
 /// Interruption drops that revision without publishing partial diagnostics or indexes.
 pub fn analyze_with_classpath_controlled(
@@ -185,14 +222,23 @@ pub fn analyze_with_classpath_controlled(
             );
             unfinished.push((filename, parsed));
         } else {
-            let (file, diagnostics) = parsed
-                .prepare_classes_recovering_calls_controlled(
+            let prepared = if parsed.diagnostics.is_empty() {
+                prepare_clean_source(
+                    parsed,
                     filename,
                     &mut store,
                     &mut packages,
                     control.as_ref(),
-                )?
-                .into_parts();
+                )
+            } else {
+                parsed.prepare_classes_recovering_calls_controlled(
+                    filename,
+                    &mut store,
+                    &mut packages,
+                    control.as_ref(),
+                )
+            }?;
+            let (file, diagnostics) = prepared.into_parts();
             units.extend(file);
             result
                 .problems
