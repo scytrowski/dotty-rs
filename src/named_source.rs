@@ -6,7 +6,8 @@ use crate::namer::{
 };
 use crate::parser::ParseResult;
 use crate::source_declarations::{
-    DeclarationDiagnostic, DeclarationError, SourceClass, read_source_classes, source_classes,
+    DeclarationDiagnostic, DeclarationError, SourceClass, read_source_classes,
+    read_source_classes_controlled, source_classes, source_classes_controlled,
 };
 use crate::{ParsedSource, SourceFileCalls, SyntaxDiagnostic};
 use std::sync::{Arc, OnceLock};
@@ -304,22 +305,25 @@ pub struct ClassProjection {
     pub rejections: Vec<DeclarationDiagnostic>,
 }
 
-/// A rejected ordinary-class projection. Naming has already committed successfully.
+/// A rejected or interrupted class projection, retaining its original named unit.
+/// Naming has already committed successfully. The default payload is the original
+/// declaration rejection; controlled projections use [`crate::AnalysisError`] to
+/// distinguish interruption. Retry the retained unit in the same naming session.
 #[derive(Debug)]
-pub struct ClassProjectionError {
-    /// Original typed rejection and its declaration tree.
-    pub error: DeclarationError,
+pub struct ClassProjectionError<E = DeclarationError> {
+    /// Original typed rejection or operational interruption for this attempt.
+    pub error: E,
     /// Complete named file, still usable through its original index and syntax.
     pub named: Box<NamedSource>,
 }
 
-impl std::fmt::Display for ClassProjectionError {
+impl<E: std::fmt::Display> std::fmt::Display for ClassProjectionError<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.error.fmt(f)
     }
 }
 
-impl std::error::Error for ClassProjectionError {
+impl<E: std::error::Error + 'static> std::error::Error for ClassProjectionError<E> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.error)
     }
@@ -339,6 +343,35 @@ impl NamedSource {
             self.source(),
             &self.index,
             store,
+        );
+        self.with_classes(classes)
+    }
+
+    /// Projects [`Self::into_classes`]'s strict subset with cooperative control.
+    /// On any failure, including cancellation, returns this entire named unit in
+    /// [`ClassProjectionError::named`]. Its `error` is either the original
+    /// [`DeclarationError`] in [`crate::AnalysisError::Failed`] or operational
+    /// [`crate::AnalysisError::Cancelled`]. No partial class view escapes.
+    ///
+    /// Retry the retained unit with the same unchanged store and a fresh control,
+    /// without parsing, binding or naming again. Naming state is already committed
+    /// and is never rolled back here. Checks cover declarations, constructor
+    /// clauses/parameters, parents and members, and the final outcome; individual
+    /// copies/lookups/allocations finish between checks. No latency or poll-count
+    /// guarantee is provided. All IDs retain their original session obligations.
+    pub fn into_classes_controlled(
+        self,
+        store: &SemanticStore,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<NamedClassSource, ClassProjectionError<crate::AnalysisError<DeclarationError>>>
+    {
+        let classes = source_classes_controlled(
+            &self.syntax.ast,
+            self.syntax.root,
+            self.source(),
+            &self.index,
+            store,
+            control,
         );
         self.with_classes(classes)
     }
@@ -374,10 +407,41 @@ impl NamedSource {
         })
     }
 
-    fn with_classes(
+    /// Projects [`Self::project_classes`]'s supported siblings with the same
+    /// cancellation, ownership and same-session retry contract as
+    /// [`Self::into_classes_controlled`]. A completed projection retains ordered
+    /// typed diagnostics for omitted declarations. Interruption drops partial
+    /// classes/rejections and returns the original named unit for another attempt.
+    /// Invalid bindings still reject the complete projection with their exact
+    /// [`DeclarationError`] payload; naming state and its diagnostics stay intact.
+    pub fn project_classes_controlled(
         self,
-        classes: Result<Vec<SourceClass>, DeclarationError>,
-    ) -> Result<NamedClassSource, ClassProjectionError> {
+        store: &SemanticStore,
+        control: &dyn crate::AnalysisControl,
+    ) -> Result<ClassProjection, ClassProjectionError<crate::AnalysisError<DeclarationError>>> {
+        let mut rejections = Vec::new();
+        let classes = read_source_classes_controlled(
+            &self.syntax.ast,
+            self.syntax.root,
+            self.source(),
+            &self.index,
+            store,
+            |error| {
+                rejections.push(error.diagnostic(&self.syntax.ast));
+                Ok(())
+            },
+            control,
+        );
+        Ok(ClassProjection {
+            file: self.with_classes(classes)?,
+            rejections,
+        })
+    }
+
+    fn with_classes<E>(
+        self,
+        classes: Result<Vec<SourceClass>, E>,
+    ) -> Result<NamedClassSource, ClassProjectionError<E>> {
         match classes {
             Ok(classes) => Ok(NamedClassSource {
                 named: self,
@@ -416,6 +480,7 @@ impl NamedSource {
 #[cfg(test)]
 mod tests {
     mod navigation_control;
+    mod projection_control;
     use super::*;
     use crate::core::{Packages, SemanticStore, TreeKind};
 
