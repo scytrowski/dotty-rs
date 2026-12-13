@@ -46,14 +46,15 @@ before traversal stops. Representative controlled queries and internal admission
 records are interrupted at every observed checkpoint and retried on the same
 parse, preserving all syntax and diagnostics.
 
-Both external clients use the controlled preparation path. The compiler fixture
-still has one `dotty` dependency, distinguishes ineligibility from cancellation,
-preserves an earlier file on interruption, compares class bytes and executes
-`40` and `7` on JDK 21 in both source orders after retry. The LSP worker test
-interrupts both its preliminary query and preparation's second classification
-before naming, then publishes only a new revision. The LSP intentionally still
-classifies once for routing and again for consuming preparation; the optimization
-applies within each classification and introduces no cross-revision cache.
+Both external clients now use [staged recovered naming](staged-recovered-naming.md)
+and controlled projection. The compiler fixture still has one `dotty` dependency,
+preserves an earlier file on interruption, and executes `40` and `7` on JDK 21
+in both source orders after retry. The LSP worker interrupts admission, final
+naming and recovered projection, then publishes only a complete newer revision.
+Its current naming outcome also routes rejected syntax to the legacy provisional
+path, eliminating the earlier preliminary query followed by a second classifier.
+The classifier optimization below remains revision-specific measurement evidence;
+no cross-revision admission cache is introduced.
 
 ```sh
 cargo test -p dotty-rs --lib call_recovery --locked
@@ -64,7 +65,7 @@ DOTTY_CLASSFILE_REQUIRE_JDK=1 cargo test \
   --manifest-path tests/fixtures/compiler-client/Cargo.toml \
   --test multi_file controlled_compilation_retries --locked
 cargo test --manifest-path tests/fixtures/lsp-client/Cargo.toml \
-  worker_discards_interrupted_recovery --locked
+  worker_discards_recovered_revisions --locked
 ```
 
 ## Reproducible recovery-only measurement

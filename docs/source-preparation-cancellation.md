@@ -37,7 +37,10 @@ completed preparation result. Clients must guard publication by revision, as
 they do for the existing controlled analysis phases. For post-commit interruption,
 [controlled class projection](source-projection-cancellation.md) now returns the
 entire named unit for retry. The consuming preparation methods above retain their
-original naming-only cancellation boundary. Whole-session rollback is separate.
+original naming-only cancellation boundary. For bounded unfinished calls,
+[staged recovered naming](staged-recovered-naming.md) now carries syntax findings
+and unavailable-body provenance into that retryable projection. Whole-session
+rollback is separate.
 
 Once named files are projected, [controlled declaration and file indexing](source-indexing-cancellation.md)
 can be retried on those borrowed inputs without naming them again. Interruption

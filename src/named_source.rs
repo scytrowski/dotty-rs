@@ -274,6 +274,8 @@ fn finish_naming(
 
 /// The original parse and the semantic index built from its exact tree and source.
 /// Symbol and name IDs belong to the store used to bind and name this file.
+/// Staged recovered naming also retains original syntax findings and installs
+/// unavailable-body marks before exposing this unit to semantic clients.
 #[derive(Debug)]
 pub struct NamedSource {
     syntax: Arc<ParseResult>,
@@ -689,7 +691,9 @@ impl NamedSource {
 
     /// Original typed syntax findings admitted by
     /// [`ParsedSource::name_recovering_calls_controlled`], in the bound parse's
-    /// stable byte order. Empty for strict clean naming. Retain these reports
+    /// stable byte order. Empty for strict clean naming. Legacy consuming preparation
+    /// returns its syntax findings in [`crate::ClassPreparation`] instead.
+    /// Retain these reports
     /// when publishing a partial source; they do not certify its recovered bodies.
     pub fn syntax_diagnostics(&self) -> &[SyntaxDiagnostic] {
         &self.syntax_diagnostics

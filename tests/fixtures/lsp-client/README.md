@@ -524,8 +524,8 @@ index check, then reads fourth-parameter Boolean help from the completed third
 revision. The stdio regression sends rapid unfinished receiver/overload edits,
 checks current syntax diagnostics and signature help, and repairs the call to
 restore checked hover/definition. Both URI orders and encodings include CRLF
-and emoji. Individual naming helpers and the recovered-call convenience
-preparation's post-commit projection complete between checks;
+and emoji. Individual naming helpers and post-commit recovery binding finish
+between checks;
 source parsing has the separate controlled entries described below. No
 cancellation deadline is implied.
 
@@ -545,16 +545,16 @@ The same revision control now reaches `DetachedSource::bind_controlled` and
 `ParsedSource::prepare_classes_recovering_calls_controlled`, including the legacy
 unfinished-file naming route in `IncompleteCallIndex`. Interrupted binding drops
 syntax/reports while retaining harmless interned names. Interrupted naming rolls
-back its transaction; prior named units remain valid. Clean files now separate
-`name_controlled` from `ClassPreparation::from_named_controlled`, observing control
-during post-commit class projection too. Interrupted disposable revisions drop
-the retained named unit with their session. The recovered-call convenience path
-keeps its existing post-commit boundary. Both interruption handling and the
-revision publication guard stay necessary. A deterministic worker test derives
+back its transaction; prior named units remain valid. Clean and admitted recovered
+files now separate `name_recovering_calls_controlled` from
+`ClassPreparation::from_named_controlled`, observing control during post-commit
+class projection and recovery-record selection too. Interrupted disposable
+revisions drop the retained named unit with their session. Both interruption
+handling and the revision publication guard stay necessary. A deterministic worker test derives
 budgets from the actual file, interrupts binding, the final naming check, class
 projection, declaration indexing and the final source-collection check, then
-publishes only the current revision's symbol data. This fixture remains a protocol integration test, not a
-production server shipped as part of the library.
+publishes only the current revision's symbol data. The fixture is a protocol
+integration test; production clients live outside this library.
 
 `NamedClassSources::new_controlled` receives the same revision token before
 header/member/body work. Its original validation failures remain typed
@@ -563,16 +563,15 @@ Legacy unfinished-call analysis also uses controlled source collections.
 Already named files and prior indexes remain unchanged by interrupted indexing;
 the fixture still discards obsolete sessions and checks revision publication.
 
-The legacy/admitted-recovery decision now calls
-`ParsedSource::supports_call_recovery_controlled` with the revision token.
-`prepare_classes_recovering_calls_controlled` also controls classification before
-naming. `Ok(false)` preserves the normal ineligible route and original typed
-syntax findings; `AnalysisCancelled` drops the revision. The classifier indexes
-diagnostic/application provenance once and walks each eligible method once,
-retaining its existing ownership/depth/work limits. A worker test interrupts both
-the preliminary query and preparation's classification, then publishes only a
-fresh revision. Existing protocol tests keep their UTF-8/UTF-16, CRLF/non-BMP,
-diagnostic, navigation and signature-help coverage.
+The naming outcome selects the legacy/admitted-recovery route. It classifies
+unfinished-call provenance once and retains original typed parser findings with
+the named unit or its naming failure. Ineligible syntax returns the original
+parse for legacy probing. Canonical recovered bodies are unavailable before
+semantic work begins; post-commit projection can be cancelled and retried without
+naming again. Worker tests interrupt admission, final naming and projection.
+Existing protocol tests keep their UTF-8/UTF-16, CRLF/non-BMP, diagnostic,
+navigation and signature-help coverage. See the
+[staged recovered naming contract](../../../docs/staged-recovered-naming.md).
 
 Controlled checked/provisional indexes also use
 `NamedClassSource::navigation_controlled` for requested lazy navigation data.

@@ -64,12 +64,14 @@ bytes with an uninterrupted compilation and executes `40` and `7` on JDK 21
 in both source orders. Its separate public-API test keeps AST identity, class
 ownership/order and the exact typed omission range using only `dotty`.
 
-The LSP fixture uses staged controlled naming/preparation for clean files. Its
+The LSP fixture uses staged controlled naming/preparation for clean and
+[admitted recovered sources](staged-recovered-naming.md). Its
 worker budgets distinguish binding, final naming, post-commit projection and
 source indexing, publishing only a complete newer revision. Existing protocol
 tests retain diagnostics/navigation through edits, both URI orders, UTF-8/UTF-16,
-CRLF and non-BMP text. Admitted recovered-call convenience preparation keeps its
-existing boundary. The legacy disposable `IncompleteCallIndex` route separately
+CRLF and non-BMP text. Staged recovered projection retains original typed syntax
+findings and selects recovery records cooperatively. The older recovered-call
+convenience preparation keeps its existing boundary. The legacy disposable `IncompleteCallIndex` route separately
 uses controlled class projection after recovered naming; interrupted disposable
 sessions are dropped and retried fresh under that builder's existing contract.
 
