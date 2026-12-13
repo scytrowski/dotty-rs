@@ -11,7 +11,7 @@ general source compiler, compiler session/driver, or source-compilation CLI.
 | --- | --- |
 | Cooperatively stop signature/body work while keeping typed failures separate | [`AnalysisControl`], [`CancellationToken`], [`AnalysisError`], [`typer::SourceTyper::controlled`] |
 | Parse a source and collect typed lexer/parser diagnostics | [`parse_source`], [`DetachedSource::bind`], [`ParsedSource`], [`SyntaxDiagnostic`] |
-| Cooperatively bind and name a source in its session | [`DetachedSource::bind_controlled`], [`ParsedSource::name_controlled`], [`ParsedSource::prepare_classes_recovering_calls_controlled`] |
+| Cooperatively bind and name a source in its session | [`DetachedSource::bind_controlled`], [`ParsedSource::name_controlled`], [`ParsedSource::name_recovering_calls_controlled`] |
 | Cooperatively index already named classes and files | [`SourceDeclarationIndex::from_classes_controlled`], [`NamedClassSources::new_controlled`] |
 | Control scanning and parsing separately | [`lexer::ContextualScanner`], [`parser::parse_compilation_unit`], [`parser::DetachedParse`] |
 | Prepare one bound file and retain typed diagnostics | [`ParsedSource::prepare_classes`], [`ClassPreparation`], [`PreparationDiagnostic`] |
@@ -2966,3 +2966,61 @@ their naming rollback contract and complete their post-commit projection without
 another check. The staged workflow above provides post-commit interruption with
 ownership recovery. Neither workflow makes a whole session atomic or transfers
 IDs across edits/sessions. Keep the caller's document-version publication guard.
+
+## Keep recovered naming separate from retryable projection
+
+[`ParsedSource::name_recovering_calls_controlled`] names clean input or intact
+headers around admitted unfinished calls. It uses the same bounded admission as
+[`ParsedSource::supports_call_recovery_controlled`], without requiring a separate
+query. The returned [`NamedSource`] keeps original typed findings in
+[`NamedSource::syntax_diagnostics`] and marks recovered canonical bodies
+unavailable before exposing its index. Declared headers remain usable.
+
+On normal rejection, [`RecoveredNameSourceError`] retains the original
+[`NameSourceError`] and any earlier admitted syntax findings. Ineligible syntax
+keeps its entire parse in `NameSourceError::Syntax`; cancellation stays separate
+in [`AnalysisError::Cancelled`]. Naming interruption rolls back its transaction;
+the parse is consumed, so retry naming by reparsing/rebinding with a fresh control.
+After naming commit, canonical recovery binding and diagnostic copying finish
+without another check, before publishing a fully marked index.
+
+```rust
+use dotty::{parse_source, AnalysisCancelled, CancellationToken, ClassPreparation,
+    PreparationDiagnostic};
+use dotty::core::{Packages, SemanticStore, SourceId};
+
+let text = "class C { def take(a: Int, b: Int): Int = a;\n \
+    def editing(): Int = take(7,\n def good(): Int = 40\n}";
+let mut store = SemanticStore::new();
+let named = parse_source(SourceId::from_index(7), text, Default::default())?
+    .bind(&mut store.names)
+    .name_recovering_calls_controlled("C.scala", &mut store, &mut Packages::new(),
+        &CancellationToken::new())?;
+let reports = named.syntax_diagnostics().to_vec();
+assert!(!reports.is_empty());
+let committed = store.checkpoint();
+let cancelled = CancellationToken::new();
+cancelled.cancel();
+let stopped = ClassPreparation::from_named_controlled(named, &store, &cancelled)
+    .unwrap_err();
+assert_eq!(stopped.error, AnalysisCancelled);
+assert_eq!(stopped.named.syntax_diagnostics(), reports);
+let ClassPreparation::Prepared { file, diagnostics } =
+    ClassPreparation::from_named_controlled(*stopped.named, &store,
+        &CancellationToken::new())? else { return Err("expected a recovered class".into()); };
+let [body] = file.recovered_bodies() else { return Err("expected one recovered body".into()); };
+assert!(file.index().body_is_unavailable(body.declaration.symbol));
+assert_eq!(diagnostics.iter().filter_map(|d| match d {
+    PreparationDiagnostic::Syntax(d) => Some(d.clone()), _ => None,
+}).collect::<Vec<_>>(), reports);
+assert_eq!(store.checkpoint(), committed);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Controlled strict/tolerant projection checks recovery-record selection as well as
+class reading. Cancellation returns all original reports and marks with the named
+unit. Selection matches canonical symbol/tree pairs and retains only records of
+included classes. Individual record copies and report assembly complete between
+checks; publication still needs a document-version guard. All data belongs to
+one unchanged session. The consuming `prepare_classes_*` convenience methods
+retain their documented cancellation boundary.

@@ -41,15 +41,13 @@ fn analyze(text: &str, entry: &str, reverse: bool) -> Snapshot {
         let parsed = parse_source(source, text, Default::default())
             .unwrap()
             .bind(&mut store.names);
-        let (file, issues) = parsed
-            .prepare_classes_recovering_calls_controlled(
-                filename,
-                &mut store,
-                &mut packages,
-                &control,
-            )
-            .unwrap()
-            .into_parts();
+        let named = parsed
+            .name_recovering_calls_controlled(filename, &mut store, &mut packages, &control)
+            .unwrap();
+        let (file, issues) =
+            dotty::ClassPreparation::from_named_controlled(named, &store, &control)
+                .unwrap()
+                .into_parts();
         preparation.extend(issues);
         units.push(file.expect("only the call body needs recovery"));
     }

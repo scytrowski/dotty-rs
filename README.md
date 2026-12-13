@@ -259,6 +259,7 @@ the current API documentation and focused regression tests.
   [typer compatibility](docs/typer-v0.1-compatibility.md).
 - **Analysis control:** [signature/body cancellation](docs/cooperative-analysis-cancellation.md),
   [class projection](docs/source-projection-cancellation.md),
+  [staged recovered naming](docs/staged-recovered-naming.md),
   and [lazy source navigation](docs/source-navigation-cancellation.md).
 - **Binary formats and loading:** [TASTy format](docs/tasty-format-3.9.0.md),
   [semantic unpickler](docs/tasty-semantic-unpickler.md),
