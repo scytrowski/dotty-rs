@@ -8,6 +8,8 @@ Primitive block arguments and empty Boolean condition wrappers follow
 [Boolean condition wrappers](jvm-boolean-block-wrappers.md).
 Elided numeric source blocks are covered by
 [the numeric block wrapper contract](jvm-numeric-block-wrappers.md).
+Whole-call primitive/Unit result ascriptions are covered by
+[the ascribed call result contract](jvm-ascribed-call-results.md).
 
 Parenthesized primitive patterns in call arguments follow
 [the parenthesized pattern contract](jvm-parenthesized-match-patterns.md).

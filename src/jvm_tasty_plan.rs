@@ -1022,6 +1022,15 @@ pub fn with_paired_jvm_tasty_class_plan<R>(
 /// Preserve genuine typed BLOCKs; aliases add no typed/TASTy node, JVM
 /// instruction, local or frame. Statements and new computed-operand shapes
 /// retain their restrictions.
+/// Canonical unqualified Int/Boolean/Long/Float/Double/Unit ascriptions also work
+/// around the whole result of an existing zero/one/two-argument sibling call.
+/// Preserve every original TYPED/TypeTree and the same Apply/receiver/argument
+/// identities. Only the method's genuine TYPED result edges are followed;
+/// Blocks, branches, locals, returns and arguments gain no new call positions.
+/// Wrappers consume depth/items in validation and the encoded-code audit;
+/// code, bounds and frames stay unchanged. Unit requires a void callee and
+/// adds no result adaptation. Other type syntax/receiver/operand restrictions
+/// remain in force.
 /// Binders, unguarded wildcard prefixes, typed/wildcard alternatives, guarded final
 /// cases and qualified/aliased types remain excluded;
 /// other patterns and selector families retain their restrictions.

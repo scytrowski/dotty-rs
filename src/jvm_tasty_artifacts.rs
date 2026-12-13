@@ -325,6 +325,15 @@ pub fn emit_paired_jvm_tasty_class(
 /// Preserve genuine typed BLOCKs; aliases add no typed/TASTy node, JVM
 /// instruction, local or frame. Statements and new computed-operand shapes
 /// retain their restrictions.
+/// Canonical unqualified Int/Boolean/Long/Float/Double/Unit ascriptions also work
+/// around the whole result of an existing zero/one/two-argument sibling call.
+/// Preserve every original TYPED/TypeTree and the same Apply/receiver/argument
+/// identities. Only the method's genuine TYPED result edges are followed;
+/// Blocks, branches, locals, returns and arguments gain no new call positions.
+/// Wrappers consume depth/items in validation and the encoded-code audit;
+/// code, bounds and frames stay unchanged. Unit requires a void callee and
+/// adds no result adaptation. Other type syntax/receiver/operand restrictions
+/// remain in force.
 /// Unguarded wildcard prefixes, typed/wildcard alternatives, guarded final cases, qualified/aliased
 /// pattern types remain excluded.
 ///
@@ -334,7 +343,7 @@ pub fn emit_paired_jvm_tasty_class(
 /// let source = "package example; class Sink {def accept(value: Int): Int = value};
 ///     class Client {
 ///       def send(divisor: Int,target: Sink): Int =
-///         target.accept(({{divisor}}:Int))}";
+///         ((target.accept(({{divisor}}:Int)):Int):Int)}";
 /// let pairs = emit_paired_jvm_tasty_batch(source, "Choice.scala", SourceId::from_index(6))?;
 /// assert_eq!(pairs.classes().len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())

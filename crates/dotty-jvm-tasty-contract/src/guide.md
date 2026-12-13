@@ -240,6 +240,18 @@ block. Code, bounds and frames equal the corresponding unwrapped condition.
 Nonempty source wrappers and new operand/call families retain their restrictions.
 See the Boolean block wrapper contract in the repository docs.
 
+Canonical unqualified Int/Boolean/Long/Float/Double/Unit ascriptions also work
+around the whole result of an existing zero/one/two-argument sibling call.
+Preserve every original TYPED/TypeTree and the same Apply/receiver/argument IDs.
+Only the method's genuine TYPED result edges are followed; a Block, branch,
+local initializer, return or argument does not gain a new call position.
+Signature admission and body validation use the same canonical result root;
+the artifact audit charges wrappers/TypeTrees and validates the exact call
+beneath them with unchanged code, bounds and frames. Unit requires a void
+callee and adds no result adaptation. Other type syntax and receiver/operand
+families retain their restrictions. See the ascribed call result contract in
+the repository docs.
+
 Empty numeric source blocks elided by expected-value completion also work around
 existing Int/Long/Float/Double leaves, including nested primitive ascriptions in
 bounded sibling-call arguments. Authenticate every wrapper/result binding and
