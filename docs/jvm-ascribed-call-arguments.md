@@ -66,3 +66,6 @@ Int bitwise conjunction now composes with the argument subset through
 
 Empty numeric source blocks inside these ascriptions are now covered by
 [the numeric block wrapper extension](jvm-numeric-block-wrappers.md).
+
+Canonical primitive/Unit ascriptions around a whole sibling-call result are
+subsequently covered by [the result ascription extension](jvm-ascribed-call-results.md).

@@ -2753,7 +2753,8 @@ impl<'a> Validator<'_, 'a> {
                 .count();
             // Admit mixed signatures only for a bounded primitive sibling root.
             // Body validation authenticates the target and every formal owner.
-            let primitive_sibling_forwarder = method.body.and_then(|body| p.typed_ast.try_get(body))
+            let result_root = self.method_result_root(method);
+            let primitive_sibling_forwarder = result_root.and_then(|body| p.typed_ast.try_get(body))
                 .is_some_and(|body| matches!(&body.kind, TreeKind::Apply(call)
                     if matches!(call.args.len(),1|2) && call.kind==ApplyKind::Regular
                         && p.typed_ast.try_get(call.function).is_some_and(|function|
@@ -2767,7 +2768,7 @@ impl<'a> Validator<'_, 'a> {
                             && planned_class_parameters == 1
                             && (signature.params.len() == 2
                                 || (signature.params.len() == 3
-                                    && method.body.is_some_and(|body| {
+                                    && result_root.is_some_and(|body| {
                                         matches!(&p.typed_ast.get(body).kind,
                                         TreeKind::Apply(call) if call.args.len() == 2)
                                     })))

@@ -37,6 +37,7 @@ impl Validator<'_, '_> {
             );
         }
         if let TreeKind::PhaseSpecific(UntypedNode::Parens(parens)) = &source.kind {
+            self.span(source.position)?;
             self.charge(1)?;
             return self.validate_numeric_value(
                 parens.inner,

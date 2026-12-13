@@ -512,3 +512,6 @@ mod parenthesized_leaf_arguments;
 
 #[path = "support/numeric_block_wrappers.rs"]
 mod numeric_block_wrappers;
+
+#[path = "support/ascribed_call_results.rs"]
+mod ascribed_call_results;

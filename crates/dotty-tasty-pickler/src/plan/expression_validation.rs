@@ -1089,6 +1089,21 @@ impl Validator<'_, '_> {
         }
     }
 
+    // A result ascription preserves the whole method value. Follow only the
+    // original Typed result edges, never a Block, branch, local or argument.
+    // Signature admission uses the same root as call validation; complete body
+    // validation authenticates every source/typed wrapper before serialization.
+    pub(super) fn method_result_root(&self, method: &MethodPicklePlan) -> Option<TreeId<Typed>> {
+        let mut current = method.body?;
+        for _ in 0..=self.limits.expression_depth_limit() {
+            match &self.plan.typed_ast.try_get(current)?.kind {
+                TreeKind::Typed(cast) => current = cast.expr,
+                _ => return Some(current),
+            }
+        }
+        None
+    }
+
     fn validate_cross_class_primitive_call(
         &mut self,
         source_id: TreeId<Untyped>,
@@ -1116,7 +1131,7 @@ impl Validator<'_, '_> {
             || typed_apply.kind != ApplyKind::Regular
             || source_apply.args.len() != typed_apply.args.len()
             || source_apply.args.len() > 2
-            || (!source_apply.args.is_empty() && method.body != Some(typed_id))
+            || (!source_apply.args.is_empty() && self.method_result_root(method) != Some(typed_id))
             || typed.ty != result_type
             || ![
                 p.definitions.int,
@@ -2604,12 +2619,12 @@ impl Validator<'_, '_> {
             p.definitions.unit,
         ]
         .contains(&result_type)
-            // Added result families are bounded to the original method root.
-            // Parentheses share that typed root; local initializers do not.
-            && (result_type == p.definitions.int || method.body == Some(body))
+            // Added result families remain bounded to the original method result,
+            // including authenticated Typed edges. Other value positions do not qualify.
+            && (result_type == p.definitions.int || self.method_result_root(method) == Some(body))
             && node.ty == result_type
             && matches!(&node.kind, TreeKind::Apply(application)
-                if (application.args.is_empty() || (matches!(application.args.len(), 1 | 2) && method.body == Some(body)
+                if (application.args.is_empty() || (matches!(application.args.len(), 1 | 2) && self.method_result_root(method) == Some(body)
                     && p.typed_ast.try_get(application.function).is_some_and(|f|matches!(p.store.types.try_get(f.ty),Some(Type::TermRef {target:TermRefTarget::Symbol(target),..}) if p.typed_bindings.planned_method_symbols().contains(target)))))
                     && !self.is_same_class_call_function(application.function))
         {

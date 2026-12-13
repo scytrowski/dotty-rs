@@ -52,3 +52,6 @@ executable; Rust output is not claimed to be byte-identical to scalac output.
 One-primitive-argument forwarding is subsequently covered by
 [the unary sibling call contract](jvm-unary-primitive-calls.md); its argument
 and caller-signature extensions are separate from this noarg contract.
+
+Canonical primitive/Unit ascriptions around a whole sibling-call result are
+subsequently covered by [the result ascription extension](jvm-ascribed-call-results.md).

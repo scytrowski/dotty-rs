@@ -4733,7 +4733,7 @@ fn validate_primitive_sibling_call_code(
     class_file: &ClassFile<'_>,
     proof: &ValidatedJvmTastyClass<'_, '_, '_, '_>,
     caller: SymbolId,
-    root: TreeId<Typed>,
+    (root, result_wrappers): (TreeId<Typed>, usize),
     target: SymbolId,
     target_class: &JvmClassMetadata,
     all_metadata: &[JvmClassMetadata],
@@ -4890,14 +4890,16 @@ fn validate_primitive_sibling_call_code(
         fields: proof.metadata.fields(),
         class: proof.metadata.identity().symbol(),
         internal_name: proof.internal_name(),
-        remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET,
+        remaining: dotty_jvm::JVM_EXPRESSION_NODE_BUDGET
+            .checked_sub(result_wrappers * 2)
+            .ok_or("call result ascriptions exceed the JVM node budget")?,
         next_local: locals,
         max_locals: locals,
     };
     let mut stack = 1u16;
     let mut peak = 1u16;
     for (&argument, expected) in call.args.iter().zip(callee.descriptor().parameters()) {
-        peak = peak.max(stack + operands.take(argument, expected, &mut pc, 0)?);
+        peak = peak.max(stack + operands.take(argument, expected, &mut pc, result_wrappers)?);
         stack += u16::from(expected.slot_width());
     }
     if code.max_stack != peak || code.max_locals != operands.max_locals {
@@ -4929,6 +4931,53 @@ fn validate_primitive_sibling_call_code(
         return Err("primitive caller has instructions after the bounded return".into());
     }
     Ok(())
+}
+
+// Only canonical primitive/Unit result ascriptions are transparent to the
+// bounded whole-call audit. Preserve the actual AST, validate each TypeTree,
+// and keep wrapper depth/items in the operand auditor's existing budget.
+fn primitive_call_result_root(
+    ast: &AstArena<Typed>,
+    definitions: &Definitions,
+    root: TreeId<Typed>,
+) -> Result<(TreeId<Typed>, usize), String> {
+    let mut current = root;
+    let mut family = None;
+    for wrappers in 0..=dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT {
+        let node = ast.try_get(current).ok_or("stale call result ascription")?;
+        let TreeKind::Typed(cast) = &node.kind else {
+            return Ok((current, wrappers));
+        };
+        if ![
+            definitions.int,
+            definitions.boolean,
+            definitions.long,
+            definitions.float,
+            definitions.double,
+            definitions.unit,
+        ]
+        .contains(&node.ty)
+        {
+            return if wrappers == 0 {
+                Ok((root, 0))
+            } else {
+                Err("call result ascription changes its primitive family".into())
+            };
+        }
+        if wrappers == dotty_jvm::JVM_EXPRESSION_DEPTH_LIMIT {
+            return Err("call result ascription exceeds the JVM depth limit".into());
+        }
+        if family.is_some_and(|ty| ty != node.ty) {
+            return Err("call result ascription changes its primitive family".into());
+        }
+        family = Some(node.ty);
+        let tpt = ast.try_get(cast.tpt).ok_or("stale call result TypeTree")?;
+        if tpt.ty != node.ty || !matches!(tpt.kind, TreeKind::TypeTree(_)) {
+            return Err("call result TypeTree differs from its canonical primitive".into());
+        }
+        current = cast.expr;
+    }
+    Err("call result ascription exceeds the JVM depth limit".into())
 }
 
 fn validate_cross_class_call_code(
@@ -4964,6 +5013,8 @@ fn validate_cross_class_call_code(
             .typed_bindings
             .typed_at(tasty.source.id, rhs)
             .ok_or_else(|| format!("method {caller:?} has no canonical typed body"))?;
+        let (root, result_wrappers) =
+            primitive_call_result_root(tasty.typed_ast, tasty.definitions, root)?;
         let Some(root_tree) = tasty.typed_ast.try_get(root) else {
             return Err(format!("method {caller:?} has a stale typed body"));
         };
@@ -5190,7 +5241,7 @@ fn validate_cross_class_call_code(
                 class_file,
                 proof,
                 caller,
-                root,
+                (root, result_wrappers),
                 *target,
                 target_class_metadata,
                 &all_metadata,
@@ -7632,3 +7683,6 @@ mod paired_block_shape_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ascribed_result_tests;

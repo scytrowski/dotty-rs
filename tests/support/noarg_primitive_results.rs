@@ -268,11 +268,18 @@ fn noarg_bytecode_authenticates_return_bounds_receiver_and_method_reference() {
 fn noarg_result_extensions_keep_nested_calls_and_new_receiver_forms_rejected() {
     for (ty, literal) in RESULTS {
         let base = source(ty, literal, 0);
+        // Whole-call primitive/Unit ascriptions now retain their original TYPED
+        // nodes through the ascribed-result contract; other positions stay bounded.
+        emit_paired_jvm_tasty_batch(
+            &base.replace("= target.get()", &format!("= (target.get(): {ty})")),
+            "Results.scala",
+            SOURCE_ID,
+        )
+        .unwrap();
         for changed in [
             base.replace("read(target: Target)", "read(target: Target, unused: Int)"),
             base.replace("read(target: Target)", "read(unused: Long, target: Target)"),
             base.replace("= target.get()", "= return target.get()"),
-            base.replace("= target.get()", &format!("= (target.get(): {ty})")),
             base.replace("= target.get()", "= {target.get()}"),
             base.replace(
                 "= target.get()",
