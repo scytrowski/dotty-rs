@@ -7,6 +7,8 @@ mod class_planning;
 mod parsing;
 #[path = "support/pipeline_timing.rs"]
 mod pipeline_timing;
+#[path = "support/staged_recovery.rs"]
+mod staged_recovery;
 #[path = "support/typer_error_spans.rs"]
 mod typer_error_spans;
 

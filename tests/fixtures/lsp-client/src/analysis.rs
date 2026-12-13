@@ -132,43 +132,6 @@ pub fn analyze_with_classpath(
         .expect("a private fresh token is never cancelled")
 }
 
-// Clean files use separate naming and projection so control reaches the
-// post-commit traversal. This client discards interrupted disposable revisions;
-// a caller retaining a session can instead retry failure.named directly.
-fn prepare_clean_source(
-    parsed: dotty::ParsedSource<dotty::SyntaxDiagnostic>,
-    filename: &str,
-    store: &mut SemanticStore,
-    packages: &mut Packages,
-    control: &dyn dotty::AnalysisControl,
-) -> Result<dotty::ClassPreparation, dotty::AnalysisCancelled> {
-    use dotty::{AnalysisError, ClassPreparation, NameSourceError};
-    let source = parsed.syntax.call_names.source();
-    let diagnostics = match parsed.name_controlled(filename, store, packages, control) {
-        Ok(named) => {
-            return ClassPreparation::from_named_controlled(named, store, control)
-                .map_err(|failure| failure.error);
-        }
-        Err(AnalysisError::Cancelled(error)) => return Err(error),
-        Err(AnalysisError::Failed(NameSourceError::Rejected(issues))) => issues
-            .into_iter()
-            .map(PreparationDiagnostic::Naming)
-            .collect(),
-        Err(AnalysisError::Failed(NameSourceError::Namer { source, error })) => {
-            vec![PreparationDiagnostic::NamerFailure { source, error }]
-        }
-        Err(AnalysisError::Failed(NameSourceError::Syntax(parsed))) => parsed
-            .diagnostics
-            .into_iter()
-            .map(PreparationDiagnostic::Syntax)
-            .collect(),
-    };
-    Ok(ClassPreparation::Rejected {
-        source,
-        diagnostics,
-    })
-}
-
 /// Checks one disposable revision using the shared cooperative control.
 /// Interruption drops that revision without publishing partial diagnostics or indexes.
 pub fn analyze_with_classpath_controlled(
@@ -203,46 +166,62 @@ pub fn analyze_with_classpath_controlled(
                 continue;
             }
         };
-        if !parsed.diagnostics.is_empty()
-            && parsed
-                .syntax
-                .call_arguments
-                .unfinished_lists()
-                .next()
-                .is_some()
-            && !parsed.supports_call_recovery_controlled(control.as_ref())?
-        {
-            result.problems.extend(
-                parsed
-                    .diagnostics
-                    .iter()
-                    .cloned()
-                    .map(PreparationDiagnostic::Syntax)
-                    .map(Problem::Preparation),
-            );
-            unfinished.push((filename, parsed));
-        } else {
-            let prepared = if parsed.diagnostics.is_empty() {
-                prepare_clean_source(
-                    parsed,
-                    filename,
-                    &mut store,
-                    &mut packages,
-                    control.as_ref(),
-                )
-            } else {
-                parsed.prepare_classes_recovering_calls_controlled(
-                    filename,
-                    &mut store,
-                    &mut packages,
-                    control.as_ref(),
-                )
-            }?;
-            let (file, diagnostics) = prepared.into_parts();
-            units.extend(file);
-            result
-                .problems
-                .extend(diagnostics.into_iter().map(Problem::Preparation));
+        match parsed.name_recovering_calls_controlled(
+            filename,
+            &mut store,
+            &mut packages,
+            control.as_ref(),
+        ) {
+            Ok(named) => {
+                let (file, diagnostics) =
+                    dotty::ClassPreparation::from_named_controlled(named, &store, control.as_ref())
+                        .map_err(|failure| failure.error)?
+                        .into_parts();
+                units.extend(file);
+                result
+                    .problems
+                    .extend(diagnostics.into_iter().map(Problem::Preparation));
+            }
+            Err(dotty::AnalysisError::Cancelled(error)) => return Err(error),
+            Err(dotty::AnalysisError::Failed(failure)) => {
+                result.problems.extend(
+                    failure
+                        .syntax_diagnostics
+                        .into_iter()
+                        .map(PreparationDiagnostic::Syntax)
+                        .map(Problem::Preparation),
+                );
+                match failure.error {
+                    dotty::NameSourceError::Syntax(parsed) => {
+                        result.problems.extend(
+                            parsed
+                                .diagnostics
+                                .iter()
+                                .cloned()
+                                .map(PreparationDiagnostic::Syntax)
+                                .map(Problem::Preparation),
+                        );
+                        if parsed
+                            .syntax
+                            .call_arguments
+                            .unfinished_lists()
+                            .next()
+                            .is_some()
+                        {
+                            unfinished.push((filename, *parsed));
+                        }
+                    }
+                    dotty::NameSourceError::Rejected(issues) => result.problems.extend(
+                        issues
+                            .into_iter()
+                            .map(PreparationDiagnostic::Naming)
+                            .map(Problem::Preparation),
+                    ),
+                    dotty::NameSourceError::Namer { source, error } => result.problems.push(
+                        Problem::Preparation(PreparationDiagnostic::NamerFailure { source, error }),
+                    ),
+                }
+            }
         }
     }
     let (members, unfinished) =
@@ -378,6 +357,47 @@ mod tests {
     use dotty::SemanticIssue;
     use dotty::typer::TyperError;
     use dotty::{SyntaxDiagnostic, source_declarations::DeclarationDiagnostic};
+
+    #[test]
+    fn recovered_naming_failure_keeps_syntax_and_the_original_typed_namer_error() {
+        let uri = "file:///C.scala";
+        let docs = [(
+            uri.into(),
+            Document {
+                version: 1,
+                text: Arc::new(
+                    DocumentText::new(
+                        "class C { private[Missing] def editing(): Int = take( }".into(),
+                    )
+                    .unwrap(),
+                ),
+            },
+        )]
+        .into();
+        let result = analyze(&docs);
+        let problems = &result.files[uri].problems;
+        let (last, syntax) = problems.split_last().unwrap();
+        assert!(!syntax.is_empty());
+        assert!(syntax.iter().all(|p| matches!(
+            p,
+            Problem::Preparation(PreparationDiagnostic::Syntax(SyntaxDiagnostic::Parser(_)))
+        )));
+        let Problem::Preparation(PreparationDiagnostic::NamerFailure {
+            source,
+            error:
+                dotty::namer::NamerError::InvalidVisibilityQualifier {
+                    position,
+                    protected,
+                    ..
+                },
+        }) = last
+        else {
+            panic!("expected the recovered namer's original error")
+        };
+        assert_eq!(*source, result.source(uri).unwrap());
+        assert!(!protected);
+        assert_eq!(position.unwrap().source(), *source);
+    }
 
     #[test]
     fn naming_and_projection_rejections_remain_typed_until_publication() {
